@@ -10,6 +10,7 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import { exportRowsToExcel } from '../services/excelHelper';
 import {
+  formatHaitiNifLive,
   getProfessorCourseIds,
   getProfessorStudentIds,
   normalizeNifDigits,
@@ -24,6 +25,7 @@ import {
   StatusBadge,
   StudentAvatar,
 } from '../components/ui/CommonUI';
+import { HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 
 export const StudentsModule: React.FC = () => {
@@ -157,8 +159,8 @@ export const StudentsModule: React.FC = () => {
   const duplicateNifs = useMemo(() => {
     const counts: Record<string, number> = {};
     db.students.forEach((s) => {
-      const key = normalizeNifDigits(s.nif) || s.nif;
-      counts[key] = (counts[key] || 0) + 1;
+      const key = normalizeNifDigits(s.nif) || s.nif.trim();
+      if (key) counts[key] = (counts[key] || 0) + 1;
     });
     return new Set(
       Object.entries(counts)
@@ -631,10 +633,10 @@ export const StudentsModule: React.FC = () => {
                 <input
                   type="text"
                   required
-                  maxLength={14}
+                  maxLength={13}
                   value={formNif}
                   onChange={(e) => {
-                    setFormNif(e.target.value);
+                    setFormNif(formatHaitiNifLive(e.target.value, formNif));
                     if (formError) setFormError('');
                   }}
                   placeholder="004-812-339-1"
@@ -719,12 +721,11 @@ export const StudentsModule: React.FC = () => {
                 <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-slate-300">
                   Téléphone
                 </label>
-                <input
-                  type="text"
+                <HaitiPhoneInput
                   value={formTelephone}
-                  onChange={(e) => setFormTelephone(e.target.value)}
-                  placeholder="+509 3712-4500"
-                  className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  onChange={setFormTelephone}
+                  inputClassName="text-xs"
+                  className="text-xs"
                 />
               </div>
               <div>

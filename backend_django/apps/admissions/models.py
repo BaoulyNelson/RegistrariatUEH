@@ -87,6 +87,8 @@ class AdmissionCandidateProfile(models.Model):
     parent_nom_complet = models.CharField(max_length=180, blank=True, default='')
     parent_lien = models.CharField(max_length=60, blank=True, default='')
     parent_telephone = models.CharField(max_length=40, blank=True, default='')
+    # Base réservée d'une plage de 3 numéros consécutifs (ex: 315 -> 31501, 31502, 31503)
+    dossier_base = models.PositiveIntegerField(null=True, blank=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -254,9 +256,25 @@ class AdmissionApplication(models.Model):
         ordering = ['-date_soumission']
         verbose_name = 'Dossier de candidature UEH'
         verbose_name_plural = 'Dossiers de candidature UEH'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['candidate_profile', 'entity'],
+                name='uniq_admission_candidate_entity',
+            )
+        ]
 
     def __str__(self):
         return f'{self.numero_dossier} — {self.candidate_profile.nom} ({self.entity_id})'
+
+
+class AdmissionDossierSequence(models.Model):
+    """Compteur atomique côté serveur pour réserver des plages consécutives de 3 numéros par candidat."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    next_base = models.PositiveIntegerField(default=315)
+
+    class Meta:
+        db_table = 'gp7_admission_dossier_sequence'
 
 
 class AdmissionExamResult(models.Model):

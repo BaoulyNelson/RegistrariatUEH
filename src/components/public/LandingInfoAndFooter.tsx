@@ -26,16 +26,10 @@ import {
   Sun,
   UserCheck,
 } from 'lucide-react';
+import { getLandingCopy } from '../../i18n/landingTranslations';
 import { useGP7 } from '../../services/gp7Store';
-import {
-  LANDING_CONTACT_INFO,
-  LANDING_FAQ_ITEMS,
-  LANDING_HELP_GUIDES,
-  LANDING_LEGAL_DOCS,
-  LANDING_NEWS_ITEMS,
-  LandingNewsItem,
-  LegalDocItem,
-} from '../../data/landingData';
+import { LandingNewsItem, LegalDocItem } from '../../data/landingData';
+import { LanguageSelector } from '../ui/LanguageSelector';
 import { Modal } from '../ui/CommonUI';
 import { OfficialSealSvg } from '../ui/OfficialGraphics';
 
@@ -56,16 +50,19 @@ export const LandingInfoAndFooter: React.FC = () => {
     enterWorkspace,
     darkMode,
     toggleDarkMode,
+    language,
   } = useGP7();
+
+  const copy = getLandingCopy(language);
 
   // FAQ accordéon
   const [openFaqId, setOpenFaqId] = useState<string | null>(
-    LANDING_FAQ_ITEMS[0]?.id || null
+    copy.faq.items[0]?.id || null
   );
 
   // Modales d'actualités, d'aide et de pages légales
   const [allNewsOpen, setAllNewsOpen] = useState(false);
-  const [selectedNews, setSelectedNews] = useState<LandingNewsItem | null>(null);
+  const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [activeHelpId, setActiveHelpId] = useState<string | null>(null);
   const [activeLegalId, setActiveLegalId] = useState<LegalDocItem['id'] | null>(
     null
@@ -83,50 +80,19 @@ export const LandingInfoAndFooter: React.FC = () => {
   const [contactError, setContactError] = useState('');
   const [contactSubmitted, setContactSubmitted] = useState(false);
 
-  const featuredNews = useMemo(() => LANDING_NEWS_ITEMS.slice(0, 3), []);
+  const featuredNews = useMemo(() => copy.news.items.slice(0, 3), [copy.news.items]);
+  const selectedNews: LandingNewsItem | null = useMemo(
+    () => copy.news.items.find((n) => n.id === selectedNewsId) || null,
+    [copy.news.items, selectedNewsId]
+  );
 
-  const calendarMilestones = useMemo(() => {
-    const activePeriod =
-      db.periods.find((p) => p.statut === 'EN_COURS') || db.periods[0];
-    return [
-      {
-        periode: 'Septembre – Octobre 2025',
-        titre: 'Importation des admissions & vérification (Note 3)',
-        detail:
-          'Contrôle des pièces NIF/CIN et immatriculation depuis admission.ueh.edu.ht.',
-        etat: 'En cours',
-      },
-      {
-        periode: activePeriod
-          ? `${activePeriod.dateDebut} → ${activePeriod.dateFin}`
-          : 'Octobre 2025 – Février 2026',
-        titre: 'Inscriptions pédagogiques & 1re période',
-        detail:
-          'Acquittement des frais (Note 5), choix des cours obligatoires et optionnels.',
-        etat: 'Ouvert',
-      },
-      {
-        periode: 'Février – Juin 2026',
-        titre: '2e période / Quadrimestre & examens ordinaires',
-        detail:
-          'Enseignements, évaluations intra/finales et saisie des notes dans GP7 Web.',
-        etat: 'Programmé',
-      },
-      {
-        periode: 'Juillet – Septembre 2026',
-        titre: 'Session de reprise & délibérations annuelles',
-        detail:
-          'Épreuves de reprise, calcul automatique des décisions et soutenances de mémoires.',
-        etat: 'À venir',
-      },
-    ];
-  }, [db.periods]);
+  const calendarMilestones = useMemo(() => copy.calendar.milestones, [copy.calendar.milestones]);
 
   const activeHelpGuide = useMemo(
-    () => LANDING_HELP_GUIDES.find((g) => g.id === activeHelpId) || null,
-    [activeHelpId]
+    () => copy.help.guides.find((g) => g.id === activeHelpId) || null,
+    [copy.help.guides, activeHelpId]
   );
-  const activeLegalDoc = activeLegalId ? LANDING_LEGAL_DOCS[activeLegalId] : null;
+  const activeLegalDoc = activeLegalId ? copy.footer.legalDocs[activeLegalId] : null;
 
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -137,22 +103,20 @@ export const LandingInfoAndFooter: React.FC = () => {
     setContactError('');
 
     if (contactName.trim().length < 2) {
-      setContactError('Veuillez indiquer votre nom complet.');
+      setContactError(copy.contact.errName);
       return;
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(contactEmail.trim())) {
-      setContactError('Veuillez saisir une adresse courriel valide.');
+      setContactError(copy.contact.errEmail);
       return;
     }
     if (contactSubject.trim().length < 3) {
-      setContactError('Veuillez préciser l’objet de votre demande.');
+      setContactError(copy.contact.errSubject);
       return;
     }
     if (contactMessage.trim().length < 10) {
-      setContactError(
-        'Votre message doit contenir au moins 10 caractères pour être traité.'
-      );
+      setContactError(copy.contact.errMessage);
       return;
     }
 
@@ -171,49 +135,18 @@ export const LandingInfoAndFooter: React.FC = () => {
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-              Confiance et conformité institutionnelle
+              {copy.security.kicker}
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Sécurité, traçabilité et confidentialité des données
+              {copy.security.title}
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
-              Conçue pour une institution publique nationale, la plateforme protège l’intégrité de chaque note, paiement et diplôme délivré.
+              {copy.security.subtitle}
             </p>
           </div>
 
           <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              {
-                titre: 'Contrôle d’accès par rôle (RBAC)',
-                description:
-                  'Sept profils cloisonnés garantissant que chaque utilisateur n’accède qu’aux modules et à l’entité autorisés.',
-              },
-              {
-                titre: 'Double authentification (2FA)',
-                description:
-                  'Vérification à 6 chiffres appliquée aux comptes de direction, d’audit interne et d’administration système.',
-              },
-              {
-                titre: 'Journal d’audit inaltérable',
-                description:
-                  'Chaque rectification de note (avec motif obligatoire), validation de bordereau ou émission d’acte est horodatée.',
-              },
-              {
-                titre: 'Actes sécurisés par QR code',
-                description:
-                  'Numéro de série unique et contrôle instantané en ligne permettant d’identifier les actes valides ou révoqués.',
-              },
-              {
-                titre: 'Verrous réglementaires Notes 3 & 5',
-                description:
-                  'Blocage natif des paiements sans contrôle du dossier et des inscriptions sans acquittement des frais.',
-              },
-              {
-                titre: 'Protection des dossiers étudiants',
-                description:
-                  'Isolement logique des données personnelles (NIF, CIN, état civil) et respect des procédures de la DReg.',
-              },
-            ].map((item, idx) => {
+            {copy.security.items.map((item, idx) => {
               const Icon = SECURITY_ICONS[idx] || ShieldCheck;
               return (
                 <div
@@ -246,10 +179,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
                 <Newspaper className="h-3.5 w-3.5" />
-                <span>Communications officielles</span>
+                <span>{copy.news.kicker}</span>
               </div>
               <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-                Actualités et annonces de la DReg
+                {copy.news.title}
               </h2>
             </div>
             <button
@@ -257,7 +190,7 @@ export const LandingInfoAndFooter: React.FC = () => {
               onClick={() => setAllNewsOpen(true)}
               className="inline-flex items-center gap-1.5 self-start rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#14307A] hover:border-[#14307A] sm:self-auto dark:border-slate-700 dark:bg-[#11192C] dark:text-blue-300"
             >
-              <span>Voir toutes les annonces</span>
+              <span>{copy.news.viewAllBtn}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -288,10 +221,10 @@ export const LandingInfoAndFooter: React.FC = () => {
                 <div className="mt-5 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
                   <button
                     type="button"
-                    onClick={() => setSelectedNews(item)}
+                    onClick={() => setSelectedNewsId(item.id)}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
                   >
-                    <span>Lire l’annonce complète</span>
+                    <span>{copy.news.readMoreBtn}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -310,10 +243,12 @@ export const LandingInfoAndFooter: React.FC = () => {
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
               <CalendarDays className="h-3.5 w-3.5" />
-              <span>Année académique {db.platformConfig.anneeAcademiqueActive}</span>
+              <span>
+                {copy.calendar.yearPrefix} {db.platformConfig.anneeAcademiqueActive}
+              </span>
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Repères du calendrier académique
+              {copy.calendar.title}
             </h2>
           </div>
 
@@ -351,10 +286,10 @@ export const LandingInfoAndFooter: React.FC = () => {
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-              Ressources et prise en main
+              {copy.help.kicker}
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Aide, guides et accompagnement des utilisateurs
+              {copy.help.title}
             </h2>
           </div>
 
@@ -366,10 +301,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             >
               <BookOpen className="h-5 w-5 text-[#14307A] dark:text-blue-400" />
               <div className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                Guide d’utilisation
+                {copy.help.cards.guideTitle}
               </div>
               <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                Procédures complètes DReg & registrariats.
+                {copy.help.cards.guideDesc}
               </p>
             </button>
 
@@ -380,10 +315,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             >
               <Compass className="h-5 w-5 text-[#0E9F6E]" />
               <div className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                Visite guidée
+                {copy.help.cards.tourTitle}
               </div>
               <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                Découverte interactive des espaces par rôle.
+                {copy.help.cards.tourDesc}
               </p>
             </button>
 
@@ -394,10 +329,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             >
               <PlayCircle className="h-5 w-5 text-[#C9971C]" />
               <div className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                Tutoriels courts
+                {copy.help.cards.tutorialsTitle}
               </div>
               <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                Fiches pratiques en 4 étapes clés.
+                {copy.help.cards.tutorialsDesc}
               </p>
             </button>
 
@@ -408,10 +343,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             >
               <LifeBuoy className="h-5 w-5 text-[#14307A] dark:text-blue-400" />
               <div className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                Centre d’aide
+                {copy.help.cards.helpCenterTitle}
               </div>
               <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                Règlements FAMV, FLA, IERAH et FASCH.
+                {copy.help.cards.helpCenterDesc}
               </p>
             </button>
 
@@ -422,10 +357,10 @@ export const LandingInfoAndFooter: React.FC = () => {
             >
               <Headphones className="h-5 w-5 text-[#C8102E] dark:text-rose-400" />
               <div className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                Support technique
+                {copy.help.cards.supportTitle}
               </div>
               <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                Assistance directe auprès de la DReg.
+                {copy.help.cards.supportDesc}
               </p>
             </button>
           </div>
@@ -441,15 +376,15 @@ export const LandingInfoAndFooter: React.FC = () => {
           <div className="text-center">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
               <HelpCircle className="h-3.5 w-3.5" />
-              <span>Questions fréquentes</span>
+              <span>{copy.faq.kicker}</span>
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Foire aux questions
+              {copy.faq.title}
             </h2>
           </div>
 
           <div className="mt-10 divide-y divide-[#E3E8EF] rounded-2xl border border-[#E3E8EF] bg-[#F8FAFC] dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900/50">
-            {LANDING_FAQ_ITEMS.map((faq) => {
+            {copy.faq.items.map((faq) => {
               const isOpen = openFaqId === faq.id;
               return (
                 <div key={faq.id}>
@@ -488,13 +423,13 @@ export const LandingInfoAndFooter: React.FC = () => {
             {/* Coordonnées DReg clairement marquées de démonstration */}
             <div className="lg:col-span-5">
               <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-                Direction du Bureau du Registraire
+                {copy.contact.kicker}
               </div>
               <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-                Contacter la DReg ou le support GP7 Web
+                {copy.contact.title}
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
-                Pour toute question relative à l’authentification d’un acte, à l’ouverture d’un compte d’entité ou à l’assistance technique, adressez-nous votre demande via ce formulaire.
+                {copy.contact.subtitle}
               </p>
 
               <div className="mt-6 space-y-4 rounded-2xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
@@ -502,10 +437,10 @@ export const LandingInfoAndFooter: React.FC = () => {
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-400" />
                   <div>
                     <div className="font-bold text-[#0F172A] dark:text-white">
-                      Adresse administrative
+                      {copy.contact.addressLabel}
                     </div>
                     <div className="mt-0.5 text-[#475569] dark:text-slate-300">
-                      {LANDING_CONTACT_INFO.adresse} · {LANDING_CONTACT_INFO.boitePostale}
+                      {copy.contact.info.adresse} · {copy.contact.info.boitePostale}
                     </div>
                   </div>
                 </div>
@@ -514,13 +449,13 @@ export const LandingInfoAndFooter: React.FC = () => {
                   <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-400" />
                   <div>
                     <div className="font-bold text-[#0F172A] dark:text-white">
-                      Téléphone & horaires
+                      {copy.contact.phoneHoursLabel}
                     </div>
                     <div className="font-mono-tabular mt-0.5 text-[#475569] dark:text-slate-300">
-                      {LANDING_CONTACT_INFO.telephone}
+                      {copy.contact.info.telephone}
                     </div>
                     <div className="mt-0.5 text-[#64748B] dark:text-slate-400">
-                      {LANDING_CONTACT_INFO.horaires}
+                      {copy.contact.info.horaires}
                     </div>
                   </div>
                 </div>
@@ -529,17 +464,17 @@ export const LandingInfoAndFooter: React.FC = () => {
                   <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-400" />
                   <div>
                     <div className="font-bold text-[#0F172A] dark:text-white">
-                      Courriels de contact
+                      {copy.contact.emailsLabel}
                     </div>
                     <div className="mt-0.5 text-[#475569] dark:text-slate-300">
-                      {LANDING_CONTACT_INFO.emailRegistraire} ·{' '}
-                      {LANDING_CONTACT_INFO.emailSupport}
+                      {copy.contact.info.emailRegistraire} ·{' '}
+                      {copy.contact.info.emailSupport}
                     </div>
                   </div>
                 </div>
 
                 <p className="border-t border-[#E3E8EF] pt-3 text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
-                  {LANDING_CONTACT_INFO.noteDemonstration}
+                  {copy.contact.info.noteDemonstration}
                 </p>
               </div>
             </div>
@@ -552,12 +487,10 @@ export const LandingInfoAndFooter: React.FC = () => {
                     <CheckCircle2 className="h-6 w-6" />
                   </div>
                   <h3 className="font-display mt-4 text-lg font-bold text-[#0F172A] dark:text-white">
-                    Message transmis à la DReg (simulation)
+                    {copy.contact.sentTitle}
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
-                    Merci <strong>{contactName}</strong>. Votre demande concernant{' '}
-                    <strong>« {contactSubject} »</strong> a bien été enregistrée pour{' '}
-                    <strong>{contactEmail}</strong>. Un accusé de réception simulé a été généré.
+                    {copy.contact.sentText(contactName, contactSubject, contactEmail)}
                   </p>
                   <button
                     type="button"
@@ -568,7 +501,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                     }}
                     className="mt-5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-[#14307A] hover:border-[#14307A] dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
                   >
-                    Envoyer un autre message
+                    {copy.contact.sendAnotherBtn}
                   </button>
                 </div>
               ) : (
@@ -588,14 +521,14 @@ export const LandingInfoAndFooter: React.FC = () => {
                         htmlFor="contact-name"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Nom complet *
+                        {copy.contact.nameLabel}
                       </label>
                       <input
                         id="contact-name"
                         type="text"
                         value={contactName}
                         onChange={(e) => setContactName(e.target.value)}
-                        placeholder="Ex. Marie-Claude Joseph"
+                        placeholder={copy.contact.namePlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                     </div>
@@ -604,14 +537,14 @@ export const LandingInfoAndFooter: React.FC = () => {
                         htmlFor="contact-email"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Courriel *
+                        {copy.contact.emailLabel}
                       </label>
                       <input
                         id="contact-email"
                         type="email"
                         value={contactEmail}
                         onChange={(e) => setContactEmail(e.target.value)}
-                        placeholder="nom@exemple.ht"
+                        placeholder={copy.contact.emailPlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                     </div>
@@ -623,7 +556,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                         htmlFor="contact-entity"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Entité concernée
+                        {copy.contact.entityLabel}
                       </label>
                       <select
                         id="contact-entity"
@@ -631,7 +564,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                         onChange={(e) => setContactEntity(e.target.value)}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
-                        <option value="DREG">Direction du Bureau du Registraire (DReg)</option>
+                        <option value="DREG">{copy.nav.dregFull} (DReg)</option>
                         <option value="FAMV">FAMV — Damien</option>
                         <option value="FLA">FLA — Bois-Verna</option>
                         <option value="IERAH">IERAH/ISSERS</option>
@@ -643,14 +576,14 @@ export const LandingInfoAndFooter: React.FC = () => {
                         htmlFor="contact-subject"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Objet de la demande *
+                        {copy.contact.subjectLabel}
                       </label>
                       <input
                         id="contact-subject"
                         type="text"
                         value={contactSubject}
                         onChange={(e) => setContactSubject(e.target.value)}
-                        placeholder="Ex. Authentification d’un relevé"
+                        placeholder={copy.contact.subjectPlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                     </div>
@@ -661,14 +594,14 @@ export const LandingInfoAndFooter: React.FC = () => {
                       htmlFor="contact-message"
                       className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                     >
-                      Message détaillé *
+                      {copy.contact.messageLabel}
                     </label>
                     <textarea
                       id="contact-message"
                       rows={4}
                       value={contactMessage}
                       onChange={(e) => setContactMessage(e.target.value)}
-                      placeholder="Décrivez votre besoin ou indiquez votre matricule UEH…"
+                      placeholder={copy.contact.messagePlaceholder}
                       className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -678,7 +611,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                     className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>Envoyer le message</span>
+                    <span>{copy.contact.submitBtn}</span>
                   </button>
                 </form>
               )}
@@ -692,10 +625,10 @@ export const LandingInfoAndFooter: React.FC = () => {
         <div className="mx-auto flex max-w-[1280px] flex-col items-start justify-between gap-6 px-4 sm:px-6 md:flex-row md:items-center">
           <div>
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              Prêt à accéder à votre espace ?
+              {copy.finalCta.title}
             </h2>
             <p className="mt-1.5 text-sm text-blue-100/90">
-              Ouvrez votre session GP7 Web ou testez directement chacun des 7 profils institutionnels.
+              {copy.finalCta.subtitle}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -703,9 +636,9 @@ export const LandingInfoAndFooter: React.FC = () => {
               <button
                 type="button"
                 onClick={enterWorkspace}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-bold text-[#14307A] shadow-sm hover:bg-blue-50"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 py-3 text-xs font-bold text-[#14307A] shadow-sm hover:bg-blue-50"
               >
-                <span>Accéder à mon espace</span>
+                <span>{copy.nav.enterWorkspace}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             ) : (
@@ -715,15 +648,15 @@ export const LandingInfoAndFooter: React.FC = () => {
                 className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 py-3 text-xs font-bold text-[#14307A] shadow-sm hover:bg-blue-50"
               >
                 <LogIn className="h-4 w-4" />
-                <span>Se connecter ou Créer un compte</span>
+                <span>{copy.nav.loginOrRegister}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => scrollTo('contact')}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-xs font-semibold text-white hover:bg-white/20"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-xs font-semibold text-white hover:bg-white/20"
             >
-              <span>Contacter la DReg</span>
+              <span>{copy.finalCta.contactBtn}</span>
             </button>
           </div>
         </div>
@@ -744,61 +677,61 @@ export const LandingInfoAndFooter: React.FC = () => {
                     {db.platformConfig.nomApplication}
                   </div>
                   <div className="text-xs text-blue-200/80">
-                    {db.platformConfig.directionCentrale}
+                    {copy.nav.dregFull}
                   </div>
                 </div>
               </div>
               <p className="mt-4 max-w-sm text-xs leading-relaxed text-slate-300/90">
-                Système intégré de gestion académique de l’Université d’État d’Haïti : immatriculation, scolarité, délibérations multi-régimes et délivrance d’actes vérifiables.
+                {copy.footer.desc}
               </p>
               <div className="mt-4 text-[11px] font-medium text-[#F3D37A]">
                 {db.platformConfig.republiqueIntitule} · {db.platformConfig.deviseNationale}
               </div>
             </div>
 
-            {/* Colonnes 2 à 5 (Accordéon sur mobile, colonnes sur md+) */}
+            {/* Colonnes 2 à 4 (Accordéon sur mobile, colonnes sur md+) */}
             {[
               {
                 key: 'plateforme',
-                title: 'Plateforme',
+                title: copy.footer.colPlatform,
                 span: 'lg:col-span-2',
                 links: [
-                  { label: 'Fonctionnalités', onClick: () => scrollTo('fonctionnalites') },
-                  { label: 'Espaces par profil', onClick: () => scrollTo('profils') },
-                  { label: 'Moteur de règles', onClick: () => scrollTo('moteur-regles') },
-                  { label: 'Entités pilotes', onClick: () => scrollTo('entites') },
-                  { label: 'Sécurité', onClick: () => scrollTo('securite') },
+                  { label: copy.features.kicker ? copy.nav.anchors[0].label : 'Fonctionnalités', onClick: () => scrollTo('fonctionnalites') },
+                  { label: copy.nav.anchors[1].label, onClick: () => scrollTo('profils') },
+                  { label: copy.footer.linkEngine, onClick: () => scrollTo('moteur-regles') },
+                  { label: copy.footer.linkEntities, onClick: () => scrollTo('entites') },
+                  { label: copy.footer.linkSecurity, onClick: () => scrollTo('securite') },
                 ],
               },
               {
                 key: 'services',
-                title: 'Services',
+                title: copy.footer.colServices,
                 span: 'lg:col-span-2',
                 links: [
-                  { label: 'Vérifier un acte', onClick: () => scrollTo('verifier-acte') },
-                  { label: 'Comment ça marche', onClick: () => scrollTo('comment-ca-marche') },
-                  { label: 'Calendrier académique', onClick: () => scrollTo('calendrier') },
-                  { label: 'Actualités', onClick: () => scrollTo('actualites') },
+                  { label: copy.nav.verifyAct, onClick: () => scrollTo('verifier-acte') },
+                  { label: copy.nav.anchors[3].label, onClick: () => scrollTo('comment-ca-marche') },
+                  { label: copy.nav.viewCalendar, onClick: () => scrollTo('calendrier') },
+                  { label: copy.nav.anchors[5].label, onClick: () => scrollTo('actualites') },
                   {
                     label: isAuthenticated
-                      ? 'Accéder à mon espace'
-                      : 'Se connecter / Créer un compte',
+                      ? copy.nav.enterWorkspace
+                      : copy.nav.loginOrRegister,
                     onClick: isAuthenticated ? enterWorkspace : () => openLoginScreen('login'),
                   },
                 ],
               },
               {
                 key: 'aide_legal',
-                title: 'Aide et légal',
+                title: copy.footer.colHelpLegal,
                 span: 'lg:col-span-2',
                 links: [
-                  { label: 'Centre d’aide', onClick: () => setActiveHelpId('centre_aide') },
+                  { label: copy.footer.linkHelpCenter, onClick: () => setActiveHelpId('centre_aide') },
                   { label: 'FAQ', onClick: () => scrollTo('faq') },
-                  { label: 'Mentions légales', onClick: () => setActiveLegalId('mentions') },
-                  { label: 'Confidentialité', onClick: () => setActiveLegalId('confidentialite') },
-                  { label: 'Conditions d’utilisation', onClick: () => setActiveLegalId('conditions') },
-                  { label: 'Accessibilité', onClick: () => setActiveLegalId('accessibilite') },
-                  { label: 'Plan du site', onClick: () => setActiveLegalId('plan') },
+                  { label: copy.footer.linkLegal, onClick: () => setActiveLegalId('mentions') },
+                  { label: copy.footer.linkPrivacy, onClick: () => setActiveLegalId('confidentialite') },
+                  { label: copy.footer.linkTerms, onClick: () => setActiveLegalId('conditions') },
+                  { label: copy.footer.linkAccessibility, onClick: () => setActiveLegalId('accessibilite') },
+                  { label: copy.footer.linkSitemap, onClick: () => setActiveLegalId('plan') },
                 ],
               },
             ].map((col) => {
@@ -839,13 +772,13 @@ export const LandingInfoAndFooter: React.FC = () => {
             {/* Colonne 5 : Contact */}
             <div className="lg:col-span-2">
               <div className="text-xs font-bold tracking-wider text-white uppercase">
-                Contact (Démo)
+                {copy.footer.colContact}
               </div>
               <ul className="mt-3 space-y-2 text-xs text-slate-300">
-                <li>{LANDING_CONTACT_INFO.adresse}</li>
-                <li className="font-mono-tabular">{LANDING_CONTACT_INFO.telephone}</li>
-                <li>{LANDING_CONTACT_INFO.emailRegistraire}</li>
-                <li>{LANDING_CONTACT_INFO.horaires}</li>
+                <li>{copy.contact.info.adresse}</li>
+                <li className="font-mono-tabular">{copy.contact.info.telephone}</li>
+                <li>{copy.contact.info.emailRegistraire}</li>
+                <li>{copy.contact.info.horaires}</li>
               </ul>
             </div>
           </div>
@@ -859,25 +792,27 @@ export const LandingInfoAndFooter: React.FC = () => {
               <span className="font-mono-tabular text-slate-300">GP7 Web v1.0</span>
               <span className="inline-flex items-center gap-1.5 text-emerald-300">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                <span>Plateforme opérationnelle</span>
+                <span>{copy.footer.statusOk}</span>
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <LanguageSelector variant="footer" id="footer-lang-select" />
+
               <button
                 type="button"
                 onClick={toggleDarkMode}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
               >
                 {darkMode ? (
                   <>
                     <Sun className="h-3.5 w-3.5 text-amber-300" />
-                    <span>Mode clair</span>
+                    <span>{copy.footer.lightMode}</span>
                   </>
                 ) : (
                   <>
                     <Moon className="h-3.5 w-3.5" />
-                    <span>Mode sombre</span>
+                    <span>{copy.footer.darkMode}</span>
                   </>
                 )}
               </button>
@@ -885,10 +820,10 @@ export const LandingInfoAndFooter: React.FC = () => {
               <button
                 type="button"
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
               >
                 <ArrowUp className="h-3.5 w-3.5" />
-                <span>Retour en haut</span>
+                <span>{copy.footer.backToTop}</span>
               </button>
             </div>
           </div>
@@ -899,12 +834,12 @@ export const LandingInfoAndFooter: React.FC = () => {
       <Modal
         open={allNewsOpen}
         onClose={() => setAllNewsOpen(false)}
-        title="Toutes les actualités et annonces officielles"
-        subtitle="Communications publiques de la DReg et des entités pilotes"
+        title={copy.news.allModalTitle}
+        subtitle={copy.news.allModalSubtitle}
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
-          {LANDING_NEWS_ITEMS.map((item) => (
+          {copy.news.items.map((item) => (
             <div
               key={item.id}
               className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/60"
@@ -922,7 +857,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                 {item.contenuComplet}
               </p>
               <div className="mt-2 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-                Publié par : {item.auteur}
+                {copy.news.publishedBy} {item.auteur}
               </div>
             </div>
           ))}
@@ -932,8 +867,8 @@ export const LandingInfoAndFooter: React.FC = () => {
       {/* MODALE : DÉTAIL D'UNE ACTUALITÉ */}
       <Modal
         open={Boolean(selectedNews)}
-        onClose={() => setSelectedNews(null)}
-        title={selectedNews?.titre || 'Annonce officielle'}
+        onClose={() => setSelectedNewsId(null)}
+        title={selectedNews?.titre || copy.news.detailFallbackTitle}
         subtitle={
           selectedNews
             ? `${selectedNews.categorie} · ${selectedNews.entite} · ${selectedNews.date}`
@@ -945,7 +880,7 @@ export const LandingInfoAndFooter: React.FC = () => {
           <div className="space-y-4 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
             <p className="text-sm">{selectedNews.contenuComplet}</p>
             <div className="border-t border-[#E3E8EF] pt-3 text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
-              Source : {selectedNews.auteur}
+              {copy.news.sourceLabel} {selectedNews.auteur}
             </div>
           </div>
         )}
@@ -957,12 +892,12 @@ export const LandingInfoAndFooter: React.FC = () => {
         onClose={() => setActiveHelpId(null)}
         title={
           activeHelpId === 'visite'
-            ? 'Visite guidée — Découvrir GP7 Web en 4 étapes'
-            : activeHelpGuide?.titre || 'Aide GP7 Web'
+            ? copy.help.tourModalTitle
+            : activeHelpGuide?.titre || copy.help.title
         }
         subtitle={
           activeHelpId === 'visite'
-            ? 'Parcours de prise en main pour visiteurs et nouveaux utilisateurs'
+            ? copy.help.tourModalSubtitle
             : activeHelpGuide?.resume || ''
         }
         maxWidthClass="max-w-xl"
@@ -973,7 +908,7 @@ export const LandingInfoAndFooter: React.FC = () => {
               onClick={() => setActiveHelpId(null)}
               className="rounded-lg border border-[#E3E8EF] bg-white px-4 py-2 text-xs font-semibold text-[#334155] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              Fermer
+              {copy.help.closeBtn}
             </button>
             <button
               type="button"
@@ -983,25 +918,21 @@ export const LandingInfoAndFooter: React.FC = () => {
               }}
               className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
             >
-              {isAuthenticated ? 'Accéder à mon espace' : 'Se connecter ou Créer un compte'}
+              {isAuthenticated ? copy.nav.enterWorkspace : copy.nav.loginOrRegister}
             </button>
           </div>
         }
       >
         {activeHelpId === 'visite' ? (
           <ol className="space-y-3 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
-            <li className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
-              <strong>1. Explorez les 5 profils ci-dessus :</strong> testez l’environnement Étudiant, Professeur, Secrétariat, Doyen ou Administrateur/DReg en un seul clic.
-            </li>
-            <li className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
-              <strong>2. Simulez une délibération :</strong> comparez les règles Cohorte (FAMV, FLA) et Crédit (IERAH, FASCH) dans la section « Moteur de règles académiques ».
-            </li>
-            <li className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
-              <strong>3. Vérifiez un diplôme :</strong> utilisez un numéro de série d’exemple dans « Vérifier un acte » pour contrôler son QR code et sa validité.
-            </li>
-            <li className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
-              <strong>4. Connectez-vous :</strong> accédez aux 28 modules applicatifs complets via les 7 cartes de démonstration de l’écran de connexion.
-            </li>
+            {copy.help.tourSteps.map((stepText, idx) => (
+              <li
+                key={idx}
+                className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60"
+              >
+                {stepText}
+              </li>
+            ))}
           </ol>
         ) : (
           activeHelpGuide && (

@@ -1,6 +1,7 @@
 """Sérialiseurs DRF pour le module Concours & Admissions UEH."""
+import re
 from rest_framework import serializers
-from core.validators import validate_haiti_cin, validate_haiti_nif
+from core.validators import validate_haiti_cin, validate_haiti_nif, validate_haiti_phone
 from .models import (
     AdmissionApplication,
     AdmissionAuditLog,
@@ -43,25 +44,52 @@ class AdmissionCandidateProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = AdmissionCandidateProfile
         fields = '__all__'
-        read_only_fields = ('id', 'created_at', 'updated_at')
+        read_only_fields = ('id', 'dossier_base', 'created_at', 'updated_at')
 
     def validate_nif(self, value):
-        if value and value.strip():
-            validate_haiti_nif(value.strip())
-        return (value or '').strip()
+        cleaned = (value or '').strip()
+        if cleaned:
+            validate_haiti_nif(cleaned)
+            digits = re.sub(r'\D', '', cleaned)
+            return f'{digits[:3]}-{digits[3:6]}-{digits[6:9]}-{digits[9:10]}'
+        return ''
 
     def validate_cin(self, value):
-        if value and value.strip():
-            validate_haiti_cin(value.strip())
-        return (value or '').strip()
+        cleaned = (value or '').strip()
+        if cleaned:
+            validate_haiti_cin(cleaned)
+        return cleaned
+
+    def validate_ninu(self, value):
+        cleaned = (value or '').strip()
+        if cleaned:
+            validate_haiti_cin(cleaned)
+        return cleaned
+
+    def validate_telephone(self, value):
+        cleaned = (value or '').strip()
+        if cleaned:
+            digits = re.sub(r'\D', '', cleaned)
+            if cleaned.startswith('+509'):
+                local = digits[3:11]
+                if len(local) == 8:
+                    cleaned = f'+509 {local[:4]}-{local[4:]}'
+            elif len(digits) == 8:
+                cleaned = f'+509 {digits[:4]}-{digits[4:]}'
+            validate_haiti_phone(cleaned)
+        return cleaned
 
     def validate(self, attrs):
-        nif = attrs.get('nif', getattr(self.instance, 'nif', ''))
-        ninu = attrs.get('ninu', getattr(self.instance, 'ninu', ''))
-        cin = attrs.get('cin', getattr(self.instance, 'cin', ''))
+        nif = (attrs.get('nif', getattr(self.instance, 'nif', '')) or '').strip()
+        ninu = (attrs.get('ninu', getattr(self.instance, 'ninu', '')) or '').strip()
+        cin = (attrs.get('cin', getattr(self.instance, 'cin', '')) or '').strip()
+        if nif and (ninu or cin):
+            raise serializers.ValidationError(
+                'Renseignez soit le NIF, soit le CIN / NINU, pas les deux.'
+            )
         if not (nif or ninu or cin):
             raise serializers.ValidationError(
-                'Au moins un identifiant national/fiscal officiel (NIF, NINU ou CIN) est requis.'
+                'Au moins un identifiant national/fiscal officiel (NIF ou CIN / NINU) est requis.'
             )
         return attrs
 

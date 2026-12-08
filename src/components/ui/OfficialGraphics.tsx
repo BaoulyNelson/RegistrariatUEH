@@ -99,3 +99,82 @@ export const QrCodeSvg: React.FC<{
     </svg>
   );
 };
+
+export const EntityLogoMark: React.FC<{
+  sigle: string;
+  nomComplet?: string;
+  logoDataUrl?: string;
+  accentColor?: string;
+  className?: string;
+}> = ({
+  sigle,
+  nomComplet,
+  logoDataUrl,
+  accentColor = '#14307A',
+  className = 'h-16 w-16',
+}) => {
+  if (logoDataUrl) {
+    return (
+      <img
+        src={logoDataUrl}
+        alt={`Logo ${sigle}${nomComplet ? ` — ${nomComplet}` : ''}`}
+        className={`${className} shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1`}
+      />
+    );
+  }
+  const cleanSigle = (sigle || 'UEH').toUpperCase().slice(0, 7);
+  const fontSize = cleanSigle.length >= 6 ? 12 : cleanSigle.length >= 5 ? 14 : 17;
+  return (
+    <svg
+      viewBox="0 0 80 80"
+      className={`${className} shrink-0 rounded-lg border border-slate-200 bg-white p-1`}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-label={`Logo ${cleanSigle}`}
+    >
+      <rect
+        x="4"
+        y="4"
+        width="72"
+        height="72"
+        rx="12"
+        fill="#F8FAFC"
+        stroke={accentColor}
+        strokeWidth="2.5"
+      />
+      <rect
+        x="9"
+        y="9"
+        width="62"
+        height="62"
+        rx="8"
+        stroke="#C9971C"
+        strokeWidth="1"
+        strokeDasharray="3 2"
+      />
+      <path d="M16 20 H64" stroke={accentColor} strokeWidth="2" strokeLinecap="round" />
+      <text
+        x="40"
+        y="45"
+        textAnchor="middle"
+        fill={accentColor}
+        fontSize={fontSize}
+        fontWeight="800"
+        fontFamily="sans-serif"
+      >
+        {cleanSigle}
+      </text>
+      <text
+        x="40"
+        y="60"
+        textAnchor="middle"
+        fill="#64748B"
+        fontSize="8"
+        fontWeight="700"
+        fontFamily="serif"
+      >
+        UEH
+      </text>
+    </svg>
+  );
+};

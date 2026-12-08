@@ -1,4 +1,4 @@
-// Écran de connexion institutionnel GP7 Web en deux colonnes (Connexion, 2FA simulée, Mot de passe oublié, 7 accès de démonstration)
+// Écran de connexion institutionnel GP7 Web en deux colonnes (Connexion, 2FA simulée, Mot de passe oublié, accès de démonstration)
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -18,24 +18,21 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
-import { FR } from '../../i18n/fr';
+import { getLoginCopy } from '../../i18n/loginTranslations';
 import { EntityCode, ScopeEntity, UserAccount, UserRole } from '../../types/academic';
+import { LanguageSelector } from '../ui/LanguageSelector';
 import { OfficialSealSvg } from '../ui/OfficialGraphics';
 import { Modal } from '../ui/CommonUI';
 
-const DEMO_ROLES_ORDER: Array<{
-  role: UserRole;
-  badge: string;
-  scopeHint: string;
-}> = [
-  { role: 'ADMIN', badge: 'Superuser', scopeHint: 'Toutes entités' },
-  { role: 'REGISTRAIRE_CENTRAL', badge: 'DReg Centrale', scopeHint: 'UEH National' },
-  { role: 'DOYEN', badge: 'Décanat', scopeHint: 'FAMV · Damien' },
-  { role: 'SECRETARIAT', badge: 'Registrariat', scopeHint: 'Scolarité FAMV' },
-  { role: 'PROFESSEUR', badge: 'Enseignant', scopeHint: 'Notes & cours' },
-  { role: 'ETUDIANT', badge: 'Étudiant', scopeHint: 'Scolarité & notes' },
-  { role: 'CANDIDAT', badge: 'Candidat admission', scopeHint: 'Non rattaché · 4 rubriques' },
-  { role: 'AUDITEUR', badge: 'Audit interne', scopeHint: 'Lecture seule' },
+const DEMO_ROLES_ORDER: UserRole[] = [
+  'ADMIN',
+  'REGISTRAIRE_CENTRAL',
+  'DOYEN',
+  'SECRETARIAT',
+  'PROFESSEUR',
+  'ETUDIANT',
+  'CANDIDAT',
+  'AUDITEUR',
 ];
 
 export const LoginScreen: React.FC = () => {
@@ -43,6 +40,8 @@ export const LoginScreen: React.FC = () => {
     db,
     darkMode,
     toggleDarkMode,
+    language,
+    dict,
     openPublicLanding,
     authenticateCredentials,
     completeFirstLoginPasswordChange,
@@ -61,6 +60,8 @@ export const LoginScreen: React.FC = () => {
     verifyCandidateEmailToken,
     resendCandidateVerification,
   } = useGP7();
+
+  const copy = getLoginCopy(language);
 
   const [mode, setMode] = useState<
     | 'login'
@@ -146,9 +147,7 @@ export const LoginScreen: React.FC = () => {
       setInviteChecking(false);
       if (!res.valid || !res.invitation) {
         setInviteDetails(null);
-        setInviteValidError(
-          res.detail || 'Ce lien d’invitation n’est plus valide ou a expiré.'
-        );
+        setInviteValidError(res.detail || copy.inviteInvalidDefault);
         return;
       }
       setInviteDetails(res.invitation);
@@ -178,12 +177,10 @@ export const LoginScreen: React.FC = () => {
       if (cancelled) return;
       if (res.ok) {
         setEmailVerifyStatus('done');
-        setEmailVerifyMessage(res.message || 'Adresse e-mail confirmée.');
+        setEmailVerifyMessage(res.message || copy.emailVerifyDoneDefault);
       } else {
         setEmailVerifyStatus('error');
-        setEmailVerifyMessage(
-          res.message || 'Ce lien de confirmation est invalide ou a expiré.'
-        );
+        setEmailVerifyMessage(res.message || copy.emailVerifyDefaultError);
       }
     });
 
@@ -229,9 +226,7 @@ export const LoginScreen: React.FC = () => {
     setResendInfoMsg('');
     setResendPreviewToken('');
     if (!identifier.trim() || !password.trim()) {
-      setErrorMsg(
-        'Veuillez renseigner votre identifiant (code étudiant, NIF, CIN ou courriel) et votre mot de passe.'
-      );
+      setErrorMsg(copy.errMissingCreds);
       return;
     }
 
@@ -244,7 +239,7 @@ export const LoginScreen: React.FC = () => {
       });
 
       if (!res.ok) {
-        setErrorMsg(res.message || 'Identifiants invalides.');
+        setErrorMsg(res.message || copy.errInvalidCreds);
         if (res.needsEmailVerification && res.unverifiedEmail) {
           setUnverifiedEmail(res.unverifiedEmail);
         }
@@ -274,27 +269,27 @@ export const LoginScreen: React.FC = () => {
   const passwordCriteria = [
     {
       id: 'length',
-      label: 'Au moins 8 caractères',
+      label: copy.criteriaLength,
       met: regPassword.length >= 8,
     },
     {
       id: 'upper',
-      label: 'Une lettre majuscule (A–Z)',
+      label: copy.criteriaUpper,
       met: /[A-Z]/.test(regPassword),
     },
     {
       id: 'lower',
-      label: 'Une lettre minuscule (a–z)',
+      label: copy.criteriaLower,
       met: /[a-z]/.test(regPassword),
     },
     {
       id: 'digit',
-      label: 'Un chiffre (0–9)',
+      label: copy.criteriaDigit,
       met: /\d/.test(regPassword),
     },
     {
       id: 'special',
-      label: 'Un caractère spécial (!@#$…)',
+      label: copy.criteriaSpecial,
       met: /[^A-Za-z0-9\s]/.test(regPassword),
     },
   ];
@@ -302,27 +297,27 @@ export const LoginScreen: React.FC = () => {
   const passwordStrength =
     regPassword.length === 0
       ? {
-          label: 'Non saisi',
+          label: copy.strengthNone,
           widthPercent: 0,
           barClass: 'bg-slate-200 dark:bg-slate-800',
           textClass: 'text-[#64748B] dark:text-slate-400',
         }
       : passwordMetCount <= 2
         ? {
-            label: 'Faible',
+            label: copy.strengthWeak,
             widthPercent: 33,
             barClass: 'bg-[#C8102E]',
             textClass: 'text-[#C8102E] dark:text-rose-400',
           }
         : passwordMetCount < 5
           ? {
-              label: 'Moyen',
+              label: copy.strengthMedium,
               widthPercent: 66,
               barClass: 'bg-[#D97706]',
               textClass: 'text-[#B45309] dark:text-amber-300',
             }
           : {
-              label: 'Fort',
+              label: copy.strengthStrong,
               widthPercent: 100,
               barClass: 'bg-[#0E9F6E]',
               textClass: 'text-[#0E9F6E] dark:text-emerald-400',
@@ -333,25 +328,23 @@ export const LoginScreen: React.FC = () => {
     setRegError('');
     setResendInfoMsg('');
     if (!regPrenom.trim() || !regNom.trim()) {
-      setRegError('Veuillez indiquer votre prénom et votre nom.');
+      setRegError(copy.errMissingName);
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
-      setRegError('Format requis: exemple@domaine.com');
+      setRegError(copy.errEmailFormat);
       return;
     }
     if (passwordMetCount < 5) {
-      setRegError(
-        'Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.'
-      );
+      setRegError(copy.errPasswordWeak);
       return;
     }
     if (regPassword !== regConfirmPassword) {
-      setRegError('Les deux saisies du mot de passe ne correspondent pas.');
+      setRegError(copy.errPasswordMismatch);
       return;
     }
     if (!regAcceptTerms) {
-      setRegError('Veuillez cocher « J’accepte les termes et conditions » pour continuer.');
+      setRegError(copy.errTermsRequired);
       return;
     }
 
@@ -399,7 +392,7 @@ export const LoginScreen: React.FC = () => {
     if (!pendingResetUser) return;
     setResetError('');
     if (newPassword.trim() !== confirmPassword.trim()) {
-      setResetError('Les deux saisies du nouveau mot de passe ne correspondent pas.');
+      setResetError(copy.errResetMismatch);
       return;
     }
     setIsLoading(true);
@@ -410,7 +403,7 @@ export const LoginScreen: React.FC = () => {
         rememberMe
       );
       if (!res.ok) {
-        setResetError(res.message || 'Impossible de mettre à jour le mot de passe.');
+        setResetError(res.message || copy.errResetFailed);
         return;
       }
       if (res.requires2FA && res.user) {
@@ -432,7 +425,7 @@ export const LoginScreen: React.FC = () => {
     try {
       const res = await completeTwoFactorLogin(pending2FAUser.id, otpCode, rememberMe);
       if (!res.ok) {
-        setOtpError(res.message || 'Code de vérification invalide.');
+        setOtpError(res.message || copy.errTwoFaInvalid);
       }
     } finally {
       setIsLoading(false);
@@ -444,7 +437,7 @@ export const LoginScreen: React.FC = () => {
     if (!activeInviteToken || !inviteDetails) return;
     setInviteSubmitError('');
     if (invitePassword.trim() !== inviteConfirmPassword.trim()) {
-      setInviteSubmitError('Les deux saisies du mot de passe ne correspondent pas.');
+      setInviteSubmitError(copy.errPasswordMismatch);
       return;
     }
     setIsLoading(true);
@@ -456,7 +449,7 @@ export const LoginScreen: React.FC = () => {
         remember: rememberMe,
       });
       if (!res.ok) {
-        setInviteSubmitError(res.message || 'Activation du compte impossible.');
+        setInviteSubmitError(res.message || copy.inviteActivateError);
         return;
       }
       if (res.requires2FA && res.user) {
@@ -475,9 +468,7 @@ export const LoginScreen: React.FC = () => {
     setForgotError('');
     const clean = forgotInput.trim();
     if (!clean || clean.length < 4) {
-      setForgotError(
-        'Veuillez saisir votre courriel institutionnel ou votre code étudiant UEH.'
-      );
+      setForgotError(copy.errForgotInput);
       return;
     }
     setForgotSent(true);
@@ -500,7 +491,7 @@ export const LoginScreen: React.FC = () => {
         remember: rememberMe,
       });
       if (!res.ok) {
-        setGoogleError(res.message || 'Connexion Google refusée.');
+        setGoogleError(res.message || copy.googleDeniedDefault);
         return;
       }
       setGoogleModalOpen(false);
@@ -516,7 +507,10 @@ export const LoginScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] text-[#0F172A] lg:grid lg:grid-cols-12 dark:bg-[#0B1120] dark:text-slate-100">
+    <div
+      data-no-translate="true"
+      className="min-h-screen bg-[#F6F8FB] text-[#0F172A] lg:grid lg:grid-cols-12 dark:bg-[#0B1120] dark:text-slate-100"
+    >
       {/* Colonne gauche : panneau visuel institutionnel */}
       <aside className="relative hidden overflow-hidden bg-gradient-to-br from-[#0A1842] via-[#14307A] to-[#0E235C] p-10 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:p-12">
         {/* Motif SVG discret institutionnel */}
@@ -561,68 +555,47 @@ export const LoginScreen: React.FC = () => {
                 {db.platformConfig.nomApplication}
               </div>
               <div className="text-xs text-blue-100/85">
-                {db.platformConfig.directionCentrale}
+                {dict.app.direction}
               </div>
             </div>
           </div>
 
           <div className="mt-12">
             <div className="text-xs font-semibold tracking-wide text-[#F3D37A] uppercase">
-              {db.platformConfig.nomInstitution}
+              {dict.app.institution}
             </div>
             <blockquote className="font-serif-official mt-5 text-2xl leading-snug font-medium text-white xl:text-[26px]">
-              « Une gouvernance académique fiable, traçable et transparente pour chaque étudiant et chaque faculté. »
+              {copy.heroQuote}
             </blockquote>
             <p className="mt-3 text-xs text-blue-100/80">
-              Plateforme unifiée des dossiers étudiants, inscriptions pédagogiques, délibérations et actes officiels de la DReg.
+              {copy.heroSubtitle}
             </p>
           </div>
 
           <ul className="mt-10 space-y-4">
-            <li className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[#F3D37A]">
-                <ShieldCheck className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-white">
-                  Contrôle réglementaire automatisé
-                </div>
-                <div className="text-xs text-blue-100/80">
-                  Vérification préalable du dossier (Note 3) et validation des frais (Note 5) intégrées au parcours.
-                </div>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[#F3D37A]">
-                <UserCheck className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-white">
-                  Espaces cloisonnés par profil et entité
-                </div>
-                <div className="text-xs text-blue-100/80">
-                  FAMV, FLA, IERAH/ISSERS, FASCH et Bureau Central du Registraire réunis sous un même référentiel.
-                </div>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[#F3D37A]">
-                <CheckCircle2 className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-white">
-                  Actes infalsifiables avec code QR
-                </div>
-                <div className="text-xs text-blue-100/80">
-                  Chaque diplôme, attestation ou relevé émis est numéroté et vérifiable publiquement.
-                </div>
-              </div>
-            </li>
+            {copy.heroBullets.map((item, idx) => {
+              const Icon = idx === 0 ? ShieldCheck : idx === 1 ? UserCheck : CheckCircle2;
+              return (
+                <li key={item.title} className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[#F3D37A]">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {item.title}
+                    </div>
+                    <div className="text-xs text-blue-100/80">
+                      {item.desc}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
 
         <div className="relative z-10 border-t border-white/15 pt-5 text-xs text-blue-100/75">
-          {db.platformConfig.republiqueIntitule} · {db.platformConfig.deviseNationale}
+          {dict.app.republique} · {dict.app.devise}
         </div>
       </aside>
 
@@ -630,7 +603,7 @@ export const LoginScreen: React.FC = () => {
       <main className="flex flex-col justify-between px-4 py-6 sm:px-8 lg:col-span-7 lg:px-12 lg:py-8">
         <div className="mx-auto w-full max-w-xl">
           {/* Barre supérieure */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -638,10 +611,10 @@ export const LoginScreen: React.FC = () => {
                 clearEmailVerifyToken();
                 openPublicLanding();
               }}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-200 dark:hover:border-blue-400"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-200 dark:hover:border-blue-400"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Retour à l’accueil</span>
+              <span>{copy.backToLanding}</span>
             </button>
 
             <div className="flex items-center gap-2">
@@ -651,11 +624,12 @@ export const LoginScreen: React.FC = () => {
                   GP7 Web
                 </span>
               </div>
+              <LanguageSelector variant="compact" id="login-lang-select" />
               <button
                 type="button"
                 onClick={toggleDarkMode}
-                aria-label="Basculer le thème clair ou sombre"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E3E8EF] bg-white text-[#475569] hover:bg-slate-50 dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-300"
+                aria-label={copy.toggleThemeAria}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E3E8EF] bg-white text-[#475569] hover:bg-slate-50 lg:h-8 lg:w-8 dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-300"
               >
                 {darkMode ? (
                   <Sun className="h-4 w-4 text-amber-400" />
@@ -683,7 +657,7 @@ export const LoginScreen: React.FC = () => {
                   }`}
                 >
                   <Lock className="h-3.5 w-3.5" />
-                  <span>Se connecter</span>
+                  <span>{copy.tabLogin}</span>
                 </button>
                 <button
                   type="button"
@@ -700,7 +674,7 @@ export const LoginScreen: React.FC = () => {
                   }`}
                 >
                   <UserPlus className="h-3.5 w-3.5" />
-                  <span>Créer un compte</span>
+                  <span>{copy.tabRegister}</span>
                 </button>
               </div>
             )}
@@ -709,10 +683,10 @@ export const LoginScreen: React.FC = () => {
               <>
                 <div>
                   <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    Se connecter ou Créer un compte
+                    {copy.loginTitle}
                   </h1>
                   <p className="mt-1 text-sm text-[#475569] dark:text-slate-400">
-                    Accédez à votre espace universitaire UEH ou à votre dossier de candidature.
+                    {copy.loginSubtitle}
                   </p>
                 </div>
 
@@ -732,7 +706,7 @@ export const LoginScreen: React.FC = () => {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] disabled:opacity-60"
                           >
                             <MailCheck className="h-3.5 w-3.5" />
-                            <span>Renvoyer le lien de confirmation</span>
+                            <span>{copy.resendLinkBtn}</span>
                           </button>
                         </div>
                       )}
@@ -749,7 +723,7 @@ export const LoginScreen: React.FC = () => {
                           className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Confirmer mon adresse e-mail maintenant</span>
+                          <span>{copy.confirmEmailNowBtn}</span>
                         </button>
                       )}
                     </div>
@@ -760,7 +734,7 @@ export const LoginScreen: React.FC = () => {
                       htmlFor="login-identifier"
                       className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                     >
-                      Identifiant (Code étudiant, NIF, CIN ou courriel)
+                      {copy.identifierLabel}
                     </label>
                     <input
                       id="login-identifier"
@@ -771,7 +745,7 @@ export const LoginScreen: React.FC = () => {
                         setIdentifier(e.target.value);
                         if (errorMsg) setErrorMsg('');
                       }}
-                      placeholder="Ex. admin.gp7@ueh.edu.ht ou UEH-2021-FAMV-00101"
+                      placeholder={copy.identifierPlaceholder}
                       className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
                     />
                   </div>
@@ -782,7 +756,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="login-password"
                         className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Mot de passe
+                        {copy.passwordLabel}
                       </label>
                       <button
                         type="button"
@@ -793,7 +767,7 @@ export const LoginScreen: React.FC = () => {
                         }}
                         className="text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
                       >
-                        Mot de passe oublié ?
+                        {copy.forgotLink}
                       </button>
                     </div>
                     <div className="relative">
@@ -806,7 +780,7 @@ export const LoginScreen: React.FC = () => {
                           setPassword(e.target.value);
                           if (errorMsg) setErrorMsg('');
                         }}
-                        placeholder="Saisissez votre mot de passe (démo : GP7@2025)"
+                        placeholder={copy.passwordPlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-blue-400"
                       />
                       <button
@@ -814,8 +788,8 @@ export const LoginScreen: React.FC = () => {
                         onClick={() => setShowPassword((s) => !s)}
                         aria-label={
                           showPassword
-                            ? 'Masquer le mot de passe'
-                            : 'Afficher le mot de passe'
+                            ? copy.hidePasswordAria
+                            : copy.showPasswordAria
                         }
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                       >
@@ -836,7 +810,7 @@ export const LoginScreen: React.FC = () => {
                         onChange={(e) => setRememberMe(e.target.checked)}
                         className="h-4 w-4 rounded border-[#CBD5E1] text-[#14307A] focus:ring-[#14307A]"
                       />
-                      <span>Se souvenir de moi sur cet appareil</span>
+                      <span>{copy.rememberMe}</span>
                     </label>
                   </div>
 
@@ -848,12 +822,12 @@ export const LoginScreen: React.FC = () => {
                     {isLoading ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Vérification des accès…</span>
+                        <span>{copy.verifyingAccess}</span>
                       </>
                     ) : (
                       <>
                         <Lock className="h-4 w-4" />
-                        <span>Se connecter</span>
+                        <span>{copy.signInBtn}</span>
                       </>
                     )}
                   </button>
@@ -863,7 +837,7 @@ export const LoginScreen: React.FC = () => {
                 <div className="my-4 flex items-center gap-3">
                   <div className="h-px flex-1 bg-[#E3E8EF] dark:bg-slate-800" />
                   <span className="text-[11px] font-medium text-[#64748B] uppercase dark:text-slate-400">
-                    ou
+                    {copy.orSeparator}
                   </span>
                   <div className="h-px flex-1 bg-[#E3E8EF] dark:bg-slate-800" />
                 </div>
@@ -906,19 +880,19 @@ export const LoginScreen: React.FC = () => {
                       d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
                     />
                   </svg>
-                  <span>Continuer avec Google</span>
+                  <span>{copy.continueWithGoogle}</span>
                   <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                    Simulation
+                    {copy.simulationTag}
                   </span>
                 </button>
 
-                  <div className="mt-4 space-y-1.5 border-t border-[#E3E8EF] pt-4 text-center text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
+                <div className="mt-4 space-y-1.5 border-t border-[#E3E8EF] pt-4 text-center text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
                   <div className="flex items-center justify-center gap-2">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#0E9F6E]" />
-                    <span>Connexion sécurisée · Actions tracées dans le journal d’audit</span>
+                    <span>{copy.secureConnectionNote}</span>
                   </div>
                   <div>
-                    Test 1re connexion (changement MDP imposé) :{' '}
+                    {copy.firstLoginTestHint}{' '}
                     <span className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
                       kevens.celestin@ueh.edu.ht
                     </span>
@@ -931,10 +905,10 @@ export const LoginScreen: React.FC = () => {
               <div className="space-y-4">
                 <div>
                   <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    Créer un compte candidat UEH
+                    {copy.registerTitle}
                   </h1>
                   <p className="mt-1 text-xs leading-relaxed text-[#475569] dark:text-slate-400">
-                    Utilisez une adresse e-mail valide et active. Un lien de confirmation automatique vous sera envoyé pour valider votre compte avant la soumission de votre candidature.
+                    {copy.registerSubtitle}
                   </p>
                 </div>
 
@@ -944,13 +918,13 @@ export const LoginScreen: React.FC = () => {
                       <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#0E9F6E]" />
                       <div className="space-y-1.5">
                         <div className="font-display text-sm font-bold">
-                          Vérifiez votre boîte e-mail
+                          {copy.checkInboxTitle}
                         </div>
                         <p className="leading-relaxed">
                           {regResult.message}
                         </p>
                         <p className="text-[11px] opacity-85">
-                          Adresse enregistrée : <strong>{regResult.email}</strong>. Pensez à vérifier votre dossier « Courrier indésirable / Spams ».
+                          {copy.registeredAddressLabel} <strong>{regResult.email}</strong>. {copy.spamHint}
                         </p>
                       </div>
                     </div>
@@ -973,7 +947,7 @@ export const LoginScreen: React.FC = () => {
                           className="inline-flex items-center gap-1.5 rounded-xl bg-[#0E9F6E] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
                         >
                           <CheckCircle2 className="h-4 w-4" />
-                          <span>Confirmer mon adresse e-mail maintenant</span>
+                          <span>{copy.confirmEmailNowBtn}</span>
                         </button>
                       )}
                       <button
@@ -983,7 +957,7 @@ export const LoginScreen: React.FC = () => {
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#14307A] hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
                       >
                         <MailCheck className="h-3.5 w-3.5" />
-                        <span>Renvoyer le lien</span>
+                        <span>{copy.resendLinkShort}</span>
                       </button>
                       <button
                         type="button"
@@ -994,7 +968,7 @@ export const LoginScreen: React.FC = () => {
                         }}
                         className="rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
-                        Aller à la connexion
+                        {copy.goToLoginBtn}
                       </button>
                     </div>
                   </div>
@@ -1015,7 +989,7 @@ export const LoginScreen: React.FC = () => {
                           htmlFor="reg-prenom"
                           className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                         >
-                          Prénom *
+                          {copy.firstNameLabel}
                         </label>
                         <input
                           id="reg-prenom"
@@ -1026,7 +1000,7 @@ export const LoginScreen: React.FC = () => {
                             setRegPrenom(e.target.value);
                             if (regError) setRegError('');
                           }}
-                          placeholder="Ex. Widline"
+                          placeholder={copy.firstNamePlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                       </div>
@@ -1035,7 +1009,7 @@ export const LoginScreen: React.FC = () => {
                           htmlFor="reg-nom"
                           className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                         >
-                          Nom *
+                          {copy.lastNameLabel}
                         </label>
                         <input
                           id="reg-nom"
@@ -1046,7 +1020,7 @@ export const LoginScreen: React.FC = () => {
                             setRegNom(e.target.value);
                             if (regError) setRegError('');
                           }}
-                          placeholder="Ex. Jean-Baptiste"
+                          placeholder={copy.lastNamePlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                       </div>
@@ -1057,7 +1031,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="reg-email"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Email *
+                        {copy.emailLabel}
                       </label>
                       <input
                         id="reg-email"
@@ -1069,11 +1043,11 @@ export const LoginScreen: React.FC = () => {
                           setRegEmail(e.target.value);
                           if (regError) setRegError('');
                         }}
-                        placeholder="exemple@domaine.com"
+                        placeholder={copy.emailPlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                       <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">
-                        Format requis: exemple@domaine.com
+                        {copy.emailFormatHint}
                       </p>
                     </div>
 
@@ -1082,7 +1056,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="reg-password"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Mot de passe *
+                        {copy.passwordLabel} *
                       </label>
                       <div className="relative">
                         <input
@@ -1095,13 +1069,13 @@ export const LoginScreen: React.FC = () => {
                             setRegPassword(e.target.value);
                             if (regError) setRegError('');
                           }}
-                          placeholder="Saisissez votre mot de passe"
+                          placeholder={copy.regPasswordPlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
                           type="button"
                           onClick={() => setShowRegPassword((s) => !s)}
-                          aria-label={showRegPassword ? 'Masquer' : 'Afficher'}
+                          aria-label={showRegPassword ? copy.hideLabel : copy.showLabel}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                         >
                           {showRegPassword ? (
@@ -1112,14 +1086,14 @@ export const LoginScreen: React.FC = () => {
                         </button>
                       </div>
                       <p className="mt-1 text-[11px] leading-relaxed text-[#64748B] dark:text-slate-400">
-                        Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.
+                        {copy.passwordRuleHint}
                       </p>
 
                       {/* Jauge visuelle (Password Strength Meter) */}
                       <div className="mt-2.5 space-y-1.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
                         <div className="flex items-center justify-between text-[11px] font-semibold">
                           <span className="text-[#475569] dark:text-slate-300">
-                            Robustesse du mot de passe
+                            {copy.passwordStrengthLabel}
                           </span>
                           <span className={passwordStrength.textClass}>
                             {passwordStrength.label}
@@ -1162,7 +1136,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="reg-confirm-password"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Confirmer le mot de passe *
+                        {copy.confirmPasswordLabel}
                       </label>
                       <div className="relative">
                         <input
@@ -1175,13 +1149,13 @@ export const LoginScreen: React.FC = () => {
                             setRegConfirmPassword(e.target.value);
                             if (regError) setRegError('');
                           }}
-                          placeholder="Ressaisissez votre mot de passe"
+                          placeholder={copy.confirmPasswordPlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
                           type="button"
                           onClick={() => setShowRegConfirmPassword((s) => !s)}
-                          aria-label={showRegConfirmPassword ? 'Masquer' : 'Afficher'}
+                          aria-label={showRegConfirmPassword ? copy.hideLabel : copy.showLabel}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                         >
                           {showRegConfirmPassword ? (
@@ -1193,7 +1167,7 @@ export const LoginScreen: React.FC = () => {
                       </div>
                       {regConfirmPassword.length > 0 && regConfirmPassword !== regPassword && (
                         <p className="mt-1 text-[11px] font-medium text-[#C8102E] dark:text-rose-400">
-                          Les mots de passe ne correspondent pas encore.
+                          {copy.passwordsNoMatchHint}
                         </p>
                       )}
                     </div>
@@ -1210,15 +1184,15 @@ export const LoginScreen: React.FC = () => {
                           className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1] text-[#14307A] focus:ring-[#14307A]"
                         />
                         <span>
-                          J&apos;accepte les{' '}
+                          {copy.acceptTermsPrefix}
                           <button
                             type="button"
                             onClick={() => setTermsModalOpen(true)}
                             className="font-semibold text-[#14307A] underline hover:opacity-80 dark:text-blue-400"
                           >
-                            termes et conditions
-                          </button>{' '}
-                          du portail d&apos;admission de l&apos;UEH. *
+                            {copy.acceptTermsLink}
+                          </button>
+                          {copy.acceptTermsSuffix}
                         </span>
                       </label>
                     </div>
@@ -1231,12 +1205,12 @@ export const LoginScreen: React.FC = () => {
                       {isLoading ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>Création du compte…</span>
+                          <span>{copy.creatingAccount}</span>
                         </>
                       ) : (
                         <>
                           <UserPlus className="h-4 w-4" />
-                          <span>Créer mon compte et envoyer le lien</span>
+                          <span>{copy.createAccountBtn}</span>
                         </>
                       )}
                     </button>
@@ -1253,10 +1227,10 @@ export const LoginScreen: React.FC = () => {
                   </div>
                   <div>
                     <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
-                      Confirmation de votre adresse e-mail
+                      {copy.emailVerifyTitle}
                     </h1>
                     <p className="text-xs text-[#475569] dark:text-slate-400">
-                      Validation sécurisée de votre compte candidat UEH.
+                      {copy.emailVerifySubtitle}
                     </p>
                   </div>
                 </div>
@@ -1264,7 +1238,7 @@ export const LoginScreen: React.FC = () => {
                 {emailVerifyStatus === 'checking' && (
                   <div className="flex items-center gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
                     <Loader2 className="h-4 w-4 animate-spin text-[#14307A] dark:text-blue-400" />
-                    <span>Vérification de votre lien de confirmation en cours…</span>
+                    <span>{copy.emailVerifyChecking}</span>
                   </div>
                 )}
 
@@ -1280,14 +1254,14 @@ export const LoginScreen: React.FC = () => {
 
                     <div className="space-y-2 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-700 dark:bg-slate-900/60">
                       <div className="font-semibold text-[#0F172A] dark:text-white">
-                        Recevoir un nouveau lien de confirmation
+                        {copy.receiveNewLinkTitle}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <input
                           type="email"
                           value={emailVerifyResendInput}
                           onChange={(e) => setEmailVerifyResendInput(e.target.value)}
-                          placeholder="Votre adresse e-mail"
+                          placeholder={copy.yourEmailPlaceholder}
                           className="min-w-[180px] flex-1 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
@@ -1296,7 +1270,7 @@ export const LoginScreen: React.FC = () => {
                           onClick={() => handleResendVerification(emailVerifyResendInput)}
                           className="rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-50"
                         >
-                          Renvoyer
+                          {copy.resendBtn}
                         </button>
                       </div>
                       {resendInfoMsg && (
@@ -1310,7 +1284,7 @@ export const LoginScreen: React.FC = () => {
                           onClick={() => openEmailVerification(resendPreviewToken)}
                           className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-3 py-1.5 text-[11px] font-semibold text-white"
                         >
-                          Confirmer maintenant
+                          {copy.confirmNowBtn}
                         </button>
                       )}
                     </div>
@@ -1323,14 +1297,14 @@ export const LoginScreen: React.FC = () => {
                       }}
                       className="rounded-xl border border-[#E3E8EF] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                     >
-                      Retour à la connexion
+                      {copy.backToLoginBtn}
                     </button>
                   </div>
                 )}
 
                 {emailVerifyStatus === 'done' && (
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
-                    <div className="font-bold">Adresse e-mail confirmée</div>
+                    <div className="font-bold">{copy.emailVerifyDoneTitle}</div>
                     <p className="mt-1">{emailVerifyMessage}</p>
                   </div>
                 )}
@@ -1345,10 +1319,10 @@ export const LoginScreen: React.FC = () => {
                   </div>
                   <div>
                     <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
-                      Activation de compte & mot de passe
+                      {copy.inviteTitle}
                     </h1>
                     <p className="text-xs text-[#475569] dark:text-slate-400">
-                      Créez votre mot de passe personnel pour accéder à votre espace GP7 Web.
+                      {copy.inviteSubtitle}
                     </p>
                   </div>
                 </div>
@@ -1356,7 +1330,7 @@ export const LoginScreen: React.FC = () => {
                 {inviteChecking ? (
                   <div className="flex items-center gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
                     <Loader2 className="h-4 w-4 animate-spin text-[#14307A] dark:text-blue-400" />
-                    <span>Vérification sécurisée de votre lien d’invitation…</span>
+                    <span>{copy.inviteChecking}</span>
                   </div>
                 ) : inviteValidError || !inviteDetails ? (
                   <div className="space-y-4">
@@ -1365,7 +1339,7 @@ export const LoginScreen: React.FC = () => {
                       className="flex items-start gap-2.5 rounded-xl border border-[#C8102E]/30 bg-red-50 p-3.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
                     >
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{inviteValidError || 'Lien d’invitation invalide.'}</span>
+                      <span>{inviteValidError || copy.inviteInvalidDefault}</span>
                     </div>
                     <button
                       type="button"
@@ -1375,7 +1349,7 @@ export const LoginScreen: React.FC = () => {
                       }}
                       className="rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561]"
                     >
-                      Aller à la page de connexion
+                      {copy.goToLoginPageBtn}
                     </button>
                   </div>
                 ) : (
@@ -1383,19 +1357,19 @@ export const LoginScreen: React.FC = () => {
                     <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-700 dark:bg-slate-900/70">
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div>
-                          <span className="text-[#64748B] dark:text-slate-400">Courriel :</span>{' '}
+                          <span className="text-[#64748B] dark:text-slate-400">{copy.emailField}</span>{' '}
                           <strong className="text-[#0F172A] dark:text-white">{inviteDetails.email}</strong>
                         </div>
                         <div>
-                          <span className="text-[#64748B] dark:text-slate-400">Entité :</span>{' '}
+                          <span className="text-[#64748B] dark:text-slate-400">{copy.entityField}</span>{' '}
                           <strong className="text-[#0F172A] dark:text-white">
-                            {inviteDetails.entityId === 'DREG' ? 'DReg Centrale' : inviteDetails.entityId}
+                            {inviteDetails.entityId === 'DREG' ? copy.dregCentral : inviteDetails.entityId}
                           </strong>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="text-[#64748B] dark:text-slate-400">Fonction attribuée :</span>{' '}
+                          <span className="text-[#64748B] dark:text-slate-400">{copy.assignedFunctionField}</span>{' '}
                           <strong className="text-[#14307A] dark:text-blue-400">
-                            {FR.roles[inviteDetails.role]}
+                            {dict.roles[inviteDetails.role]}
                             {inviteDetails.titrePoste ? ` — ${inviteDetails.titrePoste}` : ''}
                           </strong>
                         </div>
@@ -1416,7 +1390,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="invite-fullname"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Nom complet
+                        {copy.fullNameLabel}
                       </label>
                       <input
                         id="invite-fullname"
@@ -1424,7 +1398,7 @@ export const LoginScreen: React.FC = () => {
                         maxLength={80}
                         value={inviteName}
                         onChange={(e) => setInviteName(e.target.value)}
-                        placeholder="Prénom et Nom"
+                        placeholder={copy.fullNamePlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                     </div>
@@ -1434,7 +1408,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="invite-password"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Créer votre mot de passe *
+                        {copy.createPasswordLabel}
                       </label>
                       <div className="relative">
                         <input
@@ -1446,13 +1420,13 @@ export const LoginScreen: React.FC = () => {
                             setInvitePassword(e.target.value);
                             if (inviteSubmitError) setInviteSubmitError('');
                           }}
-                          placeholder="Au moins 8 caractères (lettres + chiffres)"
+                          placeholder={copy.createPasswordPlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
                           type="button"
                           onClick={() => setShowInvitePassword((s) => !s)}
-                          aria-label={showInvitePassword ? 'Masquer' : 'Afficher'}
+                          aria-label={showInvitePassword ? copy.hideLabel : copy.showLabel}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                         >
                           {showInvitePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -1465,7 +1439,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="invite-confirm-password"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Confirmer le mot de passe *
+                        {copy.confirmPasswordLabel}
                       </label>
                       <div className="relative">
                         <input
@@ -1477,13 +1451,13 @@ export const LoginScreen: React.FC = () => {
                             setInviteConfirmPassword(e.target.value);
                             if (inviteSubmitError) setInviteSubmitError('');
                           }}
-                          placeholder="Ressaisissez votre mot de passe"
+                          placeholder={copy.confirmPasswordPlaceholder}
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
                           type="button"
                           onClick={() => setShowInviteConfirmPassword((s) => !s)}
-                          aria-label={showInviteConfirmPassword ? 'Masquer' : 'Afficher'}
+                          aria-label={showInviteConfirmPassword ? copy.hideLabel : copy.showLabel}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                         >
                           {showInviteConfirmPassword ? (
@@ -1504,7 +1478,7 @@ export const LoginScreen: React.FC = () => {
                         }}
                         className="w-1/3 rounded-xl border border-[#E3E8EF] bg-white py-2.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
-                        Plus tard
+                        {copy.laterBtn}
                       </button>
                       <button
                         type="submit"
@@ -1514,10 +1488,10 @@ export const LoginScreen: React.FC = () => {
                         {isLoading ? (
                           <>
                             <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Activation…</span>
+                            <span>{copy.activatingBtn}</span>
                           </>
                         ) : (
-                          <span>Créer mon mot de passe et accéder</span>
+                          <span>{copy.createPasswordSubmitBtn}</span>
                         )}
                       </button>
                     </div>
@@ -1534,16 +1508,16 @@ export const LoginScreen: React.FC = () => {
                   </div>
                   <div>
                     <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
-                      Changement de mot de passe requis
+                      {copy.firstResetTitle}
                     </h1>
                     <p className="text-xs text-[#475569] dark:text-slate-400">
-                      Première connexion de {pendingResetUser.nomComplet} ({FR.roles[pendingResetUser.role]})
+                      {copy.firstResetPrefix} {pendingResetUser.nomComplet} ({dict.roles[pendingResetUser.role]})
                     </p>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                  Pour votre sécurité, définissez un mot de passe personnel d’au moins 8 caractères contenant au moins une lettre et un chiffre.
+                  {copy.firstResetNotice}
                 </div>
 
                 {resetError && (
@@ -1560,7 +1534,7 @@ export const LoginScreen: React.FC = () => {
                     htmlFor="first-new-pass"
                     className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
-                    Nouveau mot de passe personnel
+                    {copy.newPasswordLabel}
                   </label>
                   <div className="relative">
                     <input
@@ -1569,13 +1543,13 @@ export const LoginScreen: React.FC = () => {
                       required
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Ex. MonMotDePasse2025"
+                      placeholder={copy.newPasswordPlaceholder}
                       className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
                       type="button"
                       onClick={() => setShowFirstNewPassword((s) => !s)}
-                      aria-label={showFirstNewPassword ? 'Masquer' : 'Afficher'}
+                      aria-label={showFirstNewPassword ? copy.hideLabel : copy.showLabel}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                     >
                       {showFirstNewPassword ? (
@@ -1592,7 +1566,7 @@ export const LoginScreen: React.FC = () => {
                     htmlFor="first-confirm-pass"
                     className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
-                    Confirmer le nouveau mot de passe
+                    {copy.confirmNewPasswordLabel}
                   </label>
                   <div className="relative">
                     <input
@@ -1601,13 +1575,13 @@ export const LoginScreen: React.FC = () => {
                       required
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Saisissez à nouveau le mot de passe"
+                      placeholder={copy.confirmNewPasswordPlaceholder}
                       className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
                       type="button"
                       onClick={() => setShowFirstConfirmPassword((s) => !s)}
-                      aria-label={showFirstConfirmPassword ? 'Masquer' : 'Afficher'}
+                      aria-label={showFirstConfirmPassword ? copy.hideLabel : copy.showLabel}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
                     >
                       {showFirstConfirmPassword ? (
@@ -1628,7 +1602,7 @@ export const LoginScreen: React.FC = () => {
                     }}
                     className="w-1/3 rounded-xl border border-[#E3E8EF] bg-white py-2.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    Annuler
+                    {copy.cancelBtn}
                   </button>
                   <button
                     type="submit"
@@ -1638,10 +1612,10 @@ export const LoginScreen: React.FC = () => {
                     {isLoading ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Enregistrement…</span>
+                        <span>{copy.savingBtn}</span>
                       </>
                     ) : (
-                      <span>Valider et ouvrir ma session</span>
+                      <span>{copy.validateAndEnterBtn}</span>
                     )}
                   </button>
                 </div>
@@ -1656,17 +1630,17 @@ export const LoginScreen: React.FC = () => {
                   </div>
                   <div>
                     <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
-                      Vérification en deux étapes (2FA)
+                      {copy.twoFaTitle}
                     </h1>
                     <p className="text-xs text-[#475569] dark:text-slate-400">
-                      Profil sensible : {pending2FAUser.nomComplet} ({FR.roles[pending2FAUser.role]})
+                      {copy.twoFaSensitivePrefix} {pending2FAUser.nomComplet} ({dict.roles[pending2FAUser.role]})
                     </p>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-[#14307A]/20 bg-[#E8EEFB]/60 p-3 text-xs text-[#14307A] dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
-                  Un code de sécurité à 6 chiffres est requis pour ouvrir cette session. Dans cet environnement de démonstration, saisissez{' '}
-                  <strong className="font-mono-tabular">202500</strong> (ou tout code à 6 chiffres).
+                  {copy.twoFaNoticePrefix}{' '}
+                  <strong className="font-mono-tabular">202500</strong> {copy.twoFaNoticeSuffix}
                 </div>
 
                 {otpError && (
@@ -1683,7 +1657,7 @@ export const LoginScreen: React.FC = () => {
                     htmlFor="login-2fa"
                     className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
-                    Code de vérification à 6 chiffres
+                    {copy.twoFaCodeLabel}
                   </label>
                   <input
                     id="login-2fa"
@@ -1710,7 +1684,7 @@ export const LoginScreen: React.FC = () => {
                     }}
                     className="w-1/3 rounded-xl border border-[#E3E8EF] bg-white py-2.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    Annuler
+                    {copy.cancelBtn}
                   </button>
                   <button
                     type="submit"
@@ -1720,10 +1694,10 @@ export const LoginScreen: React.FC = () => {
                     {isLoading ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Validation…</span>
+                        <span>{copy.twoFaValidating}</span>
                       </>
                     ) : (
-                      <span>Confirmer et accéder</span>
+                      <span>{copy.twoFaConfirmBtn}</span>
                     )}
                   </button>
                 </div>
@@ -1734,10 +1708,10 @@ export const LoginScreen: React.FC = () => {
               <div className="space-y-4">
                 <div>
                   <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
-                    Réinitialisation du mot de passe
+                    {copy.forgotTitle}
                   </h1>
                   <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                    Indiquez votre courriel UEH ou votre matricule pour recevoir un lien de réinitialisation.
+                    {copy.forgotSubtitle}
                   </p>
                 </div>
 
@@ -1746,9 +1720,9 @@ export const LoginScreen: React.FC = () => {
                     <div className="flex items-start gap-2.5">
                       <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                       <div>
-                        <div className="font-bold">Demande enregistrée (simulation)</div>
+                        <div className="font-bold">{copy.forgotSentTitle}</div>
                         <p className="mt-1 leading-relaxed">
-                          Si un compte actif correspond à <strong>{forgotInput}</strong>, un message contenant les instructions temporaires vient d’être préparé. En cas d’urgence, présentez-vous au secrétariat de votre entité.
+                          {copy.forgotSentText(forgotInput)}
                         </p>
                       </div>
                     </div>
@@ -1761,7 +1735,7 @@ export const LoginScreen: React.FC = () => {
                       }}
                       className="rounded-lg bg-[#14307A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
                     >
-                      Retour à la connexion
+                      {copy.backToLoginBtn}
                     </button>
                   </div>
                 ) : (
@@ -1776,7 +1750,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="forgot-id"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Courriel institutionnel ou Code étudiant
+                        {copy.forgotIdLabel}
                       </label>
                       <input
                         id="forgot-id"
@@ -1786,7 +1760,7 @@ export const LoginScreen: React.FC = () => {
                           setForgotInput(e.target.value);
                           if (forgotError) setForgotError('');
                         }}
-                        placeholder="ex. prenom.nom@etu.ueh.edu.ht"
+                        placeholder={copy.forgotIdPlaceholder}
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                     </div>
@@ -1796,13 +1770,13 @@ export const LoginScreen: React.FC = () => {
                         onClick={() => setMode('login')}
                         className="w-1/3 rounded-xl border border-[#E3E8EF] bg-white py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
-                        Retour
+                        {copy.backBtn}
                       </button>
                       <button
                         type="submit"
                         className="w-2/3 rounded-xl bg-[#14307A] py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
                       >
-                        Envoyer les instructions
+                        {copy.sendInstructionsBtn}
                       </button>
                     </div>
                   </form>
@@ -1811,7 +1785,7 @@ export const LoginScreen: React.FC = () => {
             )}
           </div>
 
-          {/* 7 cartes « Accès de démonstration » cliquables en 1 clic */}
+          {/* Cartes « Accès de démonstration » cliquables en 1 clic */}
           <section aria-labelledby="demo-access-title" className="mt-6">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1820,38 +1794,39 @@ export const LoginScreen: React.FC = () => {
                   id="demo-access-title"
                   className="font-display text-xs font-bold tracking-wide text-[#0F172A] uppercase dark:text-slate-200"
                 >
-                  Accès de démonstration en un clic (7 profils)
+                  {copy.demoTitle}
                 </h2>
               </div>
               <span className="text-[11px] text-[#64748B] dark:text-slate-400">
-                Ouverture directe du tableau de bord
+                {copy.demoSubtitle}
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {DEMO_ROLES_ORDER.map((item) => {
+              {DEMO_ROLES_ORDER.map((roleKey) => {
                 const matched =
-                  db.users.find((u) => u.role === item.role && u.actif) ||
-                  db.users.find((u) => u.role === item.role);
+                  db.users.find((u) => u.role === roleKey && u.actif) ||
+                  db.users.find((u) => u.role === roleKey);
+                const scopeInfo = copy.demoScopes[roleKey];
                 return (
                   <button
-                    key={item.role}
+                    key={roleKey}
                     type="button"
-                    onClick={() => quickDemoLogin(item.role, rememberMe)}
+                    onClick={() => quickDemoLogin(roleKey, rememberMe)}
                     className="group flex items-center justify-between gap-2 rounded-xl border border-[#E3E8EF] bg-white p-3 text-left transition-all hover:border-[#14307A] hover:shadow-sm dark:border-slate-800 dark:bg-[#11192C] dark:hover:border-blue-500"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-bold text-[#0F172A] group-hover:text-[#14307A] dark:text-white dark:group-hover:text-blue-400">
-                          {FR.roles[item.role]}
+                          {dict.roles[roleKey]}
                         </span>
                       </div>
                       <div className="mt-0.5 truncate text-[11px] text-[#475569] dark:text-slate-400">
-                        {matched?.nomComplet || item.badge} · {item.scopeHint}
+                        {matched?.nomComplet || scopeInfo.badge} · {scopeInfo.scopeHint}
                       </div>
                     </div>
                     <span className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                      Entrer
+                      {copy.enterBtn}
                     </span>
                   </button>
                 );
@@ -1861,14 +1836,14 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         <div className="mx-auto mt-8 w-full max-w-xl text-center text-[11px] text-[#64748B] dark:text-slate-400">
-          {db.platformConfig.nomApplication} · {db.platformConfig.directionCentrale} — {db.platformConfig.nomInstitution}
+          {db.platformConfig.nomApplication} · {dict.app.direction} — {dict.app.institution}
         </div>
       </main>
 
       <Modal
         open={googleModalOpen}
         onClose={() => !googleLoading && setGoogleModalOpen(false)}
-        title="Se connecter avec Google (Simulation OAuth)"
+        title={copy.googleModalTitle}
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-4">
@@ -1897,10 +1872,10 @@ export const LoginScreen: React.FC = () => {
             </svg>
             <div>
               <div className="font-semibold text-[#0F172A] dark:text-white">
-                Choisir un compte Google pour accéder à GP7 Web
+                {copy.googleChooseTitle}
               </div>
               <div className="mt-0.5">
-                Environnement de démonstration : sélectionnez un compte lié UEH ou saisissez n’importe quelle adresse Google.
+                {copy.googleChooseSubtitle}
               </div>
             </div>
           </div>
@@ -1949,7 +1924,7 @@ export const LoginScreen: React.FC = () => {
                           </div>
                         </div>
                         <span className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                          {FR.roles[u.role]}
+                          {dict.roles[u.role]}
                         </span>
                       </button>
                     );
@@ -1965,7 +1940,7 @@ export const LoginScreen: React.FC = () => {
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-semibold text-[#14307A] transition-colors hover:bg-[#EEF4FF] dark:border-slate-700 dark:bg-slate-900/60 dark:text-blue-300 dark:hover:bg-slate-800"
               >
-                Utiliser un autre compte Google (ex. @gmail.com)
+                {copy.googleUseOtherBtn}
               </button>
             </div>
           ) : (
@@ -1983,7 +1958,7 @@ export const LoginScreen: React.FC = () => {
             >
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                  Adresse courriel Google *
+                  {copy.googleEmailLabel}
                 </label>
                 <input
                   type="email"
@@ -1994,20 +1969,20 @@ export const LoginScreen: React.FC = () => {
                     setGoogleEmailInput(e.target.value);
                     if (googleError) setGoogleError('');
                   }}
-                  placeholder="ex. prenom.nom@gmail.com"
+                  placeholder={copy.googleEmailPlaceholder}
                   className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                  Nom complet Google (optionnel)
+                  {copy.googleNameLabel}
                 </label>
                 <input
                   type="text"
                   value={googleNameInput}
                   onChange={(e) => setGoogleNameInput(e.target.value)}
-                  placeholder="Ex. Jean-Philippe Nelson"
+                  placeholder={copy.googleNamePlaceholder}
                   className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </div>
@@ -2015,7 +1990,7 @@ export const LoginScreen: React.FC = () => {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                    Profil simulé si nouveau courriel
+                    {copy.googleRoleLabel}
                   </label>
                   <select
                     value={googleFallbackRole}
@@ -2024,16 +1999,16 @@ export const LoginScreen: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    {(Object.keys(FR.roles) as UserRole[]).map((r) => (
+                    {(Object.keys(dict.roles) as UserRole[]).map((r) => (
                       <option key={r} value={r}>
-                        {FR.roles[r]}
+                        {dict.roles[r]}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                    Entité de rattachement
+                    {copy.googleEntityLabel}
                   </label>
                   <select
                     value={googleFallbackEntity}
@@ -2066,7 +2041,7 @@ export const LoginScreen: React.FC = () => {
                   }}
                   className="rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  Retour aux comptes
+                  {copy.googleBackAccountsBtn}
                 </button>
                 <button
                   type="submit"
@@ -2076,10 +2051,10 @@ export const LoginScreen: React.FC = () => {
                   {googleLoading ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Connexion Google…</span>
+                      <span>{copy.googleConnecting}</span>
                     </>
                   ) : (
-                    <span>Valider avec Google</span>
+                    <span>{copy.googleConfirmBtn}</span>
                   )}
                 </button>
               </div>
@@ -2091,35 +2066,25 @@ export const LoginScreen: React.FC = () => {
       <Modal
         open={termsModalOpen}
         onClose={() => setTermsModalOpen(false)}
-        title="Termes et conditions — Portail d'admission UEH"
+        title={copy.termsModalTitle}
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-4 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
           <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-700 dark:bg-slate-900/70">
             <p className="font-semibold text-[#0F172A] dark:text-white">
-              Engagement du candidat — Direction du Bureau du Registraire (UEH)
+              {copy.termsEngagementTitle}
             </p>
             <p className="mt-1">
-              La création de votre compte constitue la première étape officielle de votre parcours d&apos;admission à l&apos;Université d&apos;État d&apos;Haïti.
+              {copy.termsEngagementText}
             </p>
           </div>
 
           <ul className="space-y-2 pl-4 list-disc">
-            <li>
-              <strong>Exactitude des informations :</strong> vous vous engagez à fournir des renseignements exacts et conformes à vos pièces officielles d&apos;état civil et scolaires.
-            </li>
-            <li>
-              <strong>Adresse e-mail personnelle :</strong> votre adresse e-mail doit être valide et vérifiée par lien de confirmation afin de recevoir vos notifications et résultats.
-            </li>
-            <li>
-              <strong>Profil et téléphone obligatoires :</strong> après connexion, votre numéro de téléphone et vos informations complètes doivent être renseignés dans votre profil candidat.
-            </li>
-            <li>
-              <strong>Choix des entités :</strong> vous pouvez formuler au maximum 3 candidatures vers les entités et programmes ouverts durant la campagne en cours.
-            </li>
-            <li>
-              <strong>Authenticité des pièces :</strong> les originaux des documents téléversés devront être présentés au secrétariat de l&apos;entité en cas d&apos;admission ou de contrôle.
-            </li>
+            {copy.termsBullets.map((b) => (
+              <li key={b.title}>
+                <strong>{b.title}</strong> {b.text}
+              </li>
+            ))}
           </ul>
 
           <div className="flex items-center justify-end gap-2 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
@@ -2128,7 +2093,7 @@ export const LoginScreen: React.FC = () => {
               onClick={() => setTermsModalOpen(false)}
               className="whitespace-nowrap shrink-0 rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              Fermer
+              {copy.termsCloseBtn}
             </button>
             <button
               type="button"
@@ -2139,7 +2104,7 @@ export const LoginScreen: React.FC = () => {
               }}
               className="whitespace-nowrap shrink-0 rounded-xl bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
             >
-              J&apos;accepte et fermer
+              {copy.termsAcceptBtn}
             </button>
           </div>
         </div>

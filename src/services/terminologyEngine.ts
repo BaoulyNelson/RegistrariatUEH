@@ -1,7 +1,9 @@
-// Moteur de terminologie dynamique et contextuelle GP7 Web (selon rôle, entité et régime Cohorte/Crédit)
+// Moteur de terminologie dynamique et contextuelle GP7 Web (selon rôle, entité, régime Cohorte/Crédit et langue)
 import { FR } from '../i18n/fr';
+import { getDictionary } from '../i18n/translations';
 import {
   AcademicSystem,
+  AppLanguage,
   ModuleId,
   ScopeEntity,
   UserRole,
@@ -15,6 +17,7 @@ export interface TerminologyContext {
   entitySystem?: AcademicSystem;
   entitySigle?: string;
   entityCount?: number;
+  language?: AppLanguage;
 }
 
 export interface ContextualModuleMeta {
@@ -543,12 +546,119 @@ const ROLE_MODULE_OVERRIDES: Partial<
   },
 };
 
+const LOCALIZED_GROUP_OVERRIDES: Record<
+  Exclude<AppLanguage, 'FR'>,
+  Partial<Record<UserRole, Partial<Record<NavGroupKey, string>>>>
+> = {
+  EN: {
+    CANDIDAT: { PILOTAGE: 'Candidate Space' },
+    ETUDIANT: {
+      PILOTAGE: 'My Space',
+      SCOLARITE: 'My Academic Life',
+      ENSEIGNEMENT: 'Courses & Schedule',
+      EVALUATIONS: 'My Results',
+      ACTES: 'My Documents',
+      FINANCES: 'My Fees',
+      ADMINISTRATION: 'Info & Account',
+    },
+    PROFESSEUR: {
+      PILOTAGE: 'My Space',
+      SCOLARITE: 'My Students',
+      ENSEIGNEMENT: 'My Teaching',
+      EVALUATIONS: 'Exams & Grades',
+      ACTES: 'Documents',
+      FINANCES: 'Finances',
+      ADMINISTRATION: 'Comms & Account',
+    },
+    AUDITEUR: {
+      PILOTAGE: 'Oversight',
+      SCOLARITE: 'Records Audit',
+      ENSEIGNEMENT: 'Programs',
+      EVALUATIONS: 'Grades Audit',
+      ACTES: 'Deeds Audit',
+      FINANCES: 'Finance Audit',
+      ADMINISTRATION: 'Audit & Compliance',
+    },
+    DOYEN: { PILOTAGE: 'Dean Office', ADMINISTRATION: 'Entity Governance' },
+  },
+  HT: {
+    CANDIDAT: { PILOTAGE: 'Espas kandida' },
+    ETUDIANT: {
+      PILOTAGE: 'Espas mwen',
+      SCOLARITE: 'Eskolarite mwen',
+      ENSEIGNEMENT: 'Kou ak orè mwen',
+      EVALUATIONS: 'Rezilta mwen',
+      ACTES: 'Dokiman mwen',
+      FINANCES: 'Frè mwen yo',
+      ADMINISTRATION: 'Enfòmasyon ak kont',
+    },
+    PROFESSEUR: {
+      PILOTAGE: 'Espas mwen',
+      SCOLARITE: 'Etidyan mwen yo',
+      ENSEIGNEMENT: 'Kou m ap bay',
+      EVALUATIONS: 'Evalyasyon ak nòt',
+      ACTES: 'Dokiman',
+      FINANCES: 'Finans',
+      ADMINISTRATION: 'Kominikasyon ak kont',
+    },
+    AUDITEUR: {
+      PILOTAGE: 'Sipèvizyon',
+      SCOLARITE: 'Kontwòl eskolarite',
+      ENSEIGNEMENT: 'Pwogram yo',
+      EVALUATIONS: 'Kontwòl nòt',
+      ACTES: 'Kontwòl ak yo',
+      FINANCES: 'Kontwòl finans',
+      ADMINISTRATION: 'Odit ak konfòmite',
+    },
+    DOYEN: { PILOTAGE: 'Direksyon Dwayen', ADMINISTRATION: 'Gouvènans antite' },
+  },
+  ES: {
+    CANDIDAT: { PILOTAGE: 'Espacio candidato' },
+    ETUDIANT: {
+      PILOTAGE: 'Mi espacio',
+      SCOLARITE: 'Mi escolaridad',
+      ENSEIGNEMENT: 'Cursos y horario',
+      EVALUATIONS: 'Mis resultados',
+      ACTES: 'Mis documentos',
+      FINANCES: 'Mis aranceles',
+      ADMINISTRATION: 'Información y cuenta',
+    },
+    PROFESSEUR: {
+      PILOTAGE: 'Mi espacio',
+      SCOLARITE: 'Mis estudiantes',
+      ENSEIGNEMENT: 'Mis cursos',
+      EVALUATIONS: 'Evaluaciones y notas',
+      ACTES: 'Documentos',
+      FINANCES: 'Finanzas',
+      ADMINISTRATION: 'Comunicación y cuenta',
+    },
+    AUDITEUR: {
+      PILOTAGE: 'Supervisión',
+      SCOLARITE: 'Control escolar',
+      ENSEIGNEMENT: 'Programas',
+      EVALUATIONS: 'Control de notas',
+      ACTES: 'Control de actas',
+      FINANCES: 'Control financiero',
+      ADMINISTRATION: 'Auditoría y cumplimiento',
+    },
+    DOYEN: { PILOTAGE: 'Gestión decanal', ADMINISTRATION: 'Gobernanza de entidad' },
+  },
+};
+
 export function getContextualGroupLabel(
   groupKey: NavGroupKey,
   ctx: TerminologyContext
 ): string {
+  const lang = ctx.language || 'FR';
+  if (lang === 'FR') {
+    return (
+      ROLE_GROUP_OVERRIDES[ctx.role]?.[groupKey] || FR.groupesMenu[groupKey]
+    );
+  }
+  const dict = getDictionary(lang);
   return (
-    ROLE_GROUP_OVERRIDES[ctx.role]?.[groupKey] || FR.groupesMenu[groupKey]
+    LOCALIZED_GROUP_OVERRIDES[lang]?.[ctx.role]?.[groupKey] ||
+    dict.groupesMenu[groupKey]
   );
 }
 
@@ -556,6 +666,17 @@ export function getContextualModuleMeta(
   moduleId: ModuleId,
   ctx: TerminologyContext
 ): ContextualModuleMeta {
+  const lang = ctx.language || 'FR';
+  if (lang !== 'FR') {
+    const dict = getDictionary(lang);
+    const localizedBase = dict.modules[moduleId];
+    return {
+      navLabel: localizedBase.titre,
+      titre: localizedBase.titre,
+      description: localizedBase.description,
+    };
+  }
+
   const base = FR.modules[moduleId];
   const roleOverride = ROLE_MODULE_OVERRIDES[ctx.role]?.[moduleId];
 
@@ -606,8 +727,249 @@ export function getContextualModuleMeta(
 export function getContextualVocabulary(
   ctx: TerminologyContext
 ): ContextualVocabulary {
+  const lang = ctx.language || 'FR';
   const isCohorte = ctx.entitySystem === 'COHORTE';
   const isCredit = ctx.entitySystem === 'CREDIT';
+
+  if (lang === 'EN') {
+    const scopeBadgeLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'UNATTACHED'
+        : ctx.scope === 'DREG'
+          ? `CROSS-ENTITY · ${ctx.entityCount || 4} ENTITIES`
+          : isCohorte
+            ? 'COHORT SYSTEM'
+            : isCredit
+              ? 'CREDIT SYSTEM'
+              : 'ACTIVE SCOPE';
+    const regimeProgressionLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'Admission in progress — no entity assigned'
+        : ctx.scope === 'DREG'
+          ? 'Annual average (Cohort) & accumulated credits (Credit)'
+          : isCohorte
+            ? 'Annual weighted cohort average'
+            : 'Accumulated credits & passed courses';
+    const academicUnitSingular = isCredit ? 'Teaching Unit' : 'Course / Subject';
+    const academicUnitPlural = isCredit ? 'Teaching Units' : 'Courses';
+
+    if (ctx.role === 'CANDIDAT') {
+      return {
+        globalSearchPlaceholder: 'Search candidate sections…',
+        scopeBadgeLabel: 'UNATTACHED',
+        regimeProgressionLabel: 'Admission in progress — no entity assigned',
+        academicUnitSingular,
+        academicUnitPlural,
+        studentsExportLabel: 'Export my file',
+        paymentsExportLabel: 'Export my receipt',
+        paymentsEmptyTitle: 'No fee recorded',
+        paymentsEmptyDescription: 'Your exam receipts will appear in My Applications.',
+        examsEmptyTitle: 'No exam notice',
+        examsEmptyDescription: 'Rooms and schedules will appear after submission.',
+        thesesEmptyTitle: 'Not applicable',
+        thesesEmptyDescription: 'Available after official admission.',
+        timetableEmptyTitle: 'Not applicable',
+        timetableEmptyDescription: 'Available after official admission.',
+        dashboardTasksTitle: 'UEH Admission Track',
+        dashboardTasksSubtitle: 'Prepare your profile and track your applications',
+        enrollmentSubmitLabel: 'Submit my application',
+      };
+    }
+
+    return {
+      globalSearchPlaceholder:
+        ctx.role === 'ETUDIANT'
+          ? 'Search my modules, courses, or deeds…'
+          : 'Search by code, NIF, CIN, or name…',
+      scopeBadgeLabel,
+      regimeProgressionLabel,
+      academicUnitSingular,
+      academicUnitPlural,
+      studentsExportLabel: 'Export Excel',
+      paymentsExportLabel: 'Export Excel',
+      paymentsEmptyTitle: 'No payment record found',
+      paymentsEmptyDescription: 'No financial record matches the selected criteria.',
+      examsEmptyTitle: 'No exam scheduled',
+      examsEmptyDescription: 'No exam schedule is registered in this scope yet.',
+      thesesEmptyTitle: 'No thesis or defense',
+      thesesEmptyDescription: 'No thesis defense minutes are recorded for this selection.',
+      timetableEmptyTitle: 'No session scheduled',
+      timetableEmptyDescription: 'Select another day of the week to inspect the timetable.',
+      dashboardTasksTitle:
+        ctx.role === 'ETUDIANT'
+          ? 'My academic track & deadlines'
+          : ctx.role === 'PROFESSEUR'
+            ? 'My teaching tasks'
+            : ctx.role === 'AUDITEUR'
+              ? 'Audit checkpoints'
+              : 'Today’s priorities (DReg)',
+      dashboardTasksSubtitle: 'Regulatory alerts and priority records',
+      enrollmentSubmitLabel:
+        ctx.role === 'ETUDIANT'
+          ? 'Confirm my course selection'
+          : 'Save course registration',
+    };
+  }
+
+  if (lang === 'HT') {
+    const scopeBadgeLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'PA GEN ANTITE'
+        : ctx.scope === 'DREG'
+          ? `TRANSVÈSAL · ${ctx.entityCount || 4} ANTITE`
+          : isCohorte
+            ? 'REJIM KOWÒT'
+            : isCredit
+              ? 'REJIM KREDI'
+              : 'PERIMÈT AKTIF';
+    const regimeProgressionLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'Admisyon an kou — pa gen antite ki asosye'
+        : ctx.scope === 'DREG'
+          ? 'Mwayèn chak ane (Kowòt) ak kredi akimile (Kredi)'
+          : isCohorte
+            ? 'Mwayèn pondere chak ane kowòt la'
+            : 'Kredi akimile ak kou reyisi';
+    const academicUnitSingular = isCredit ? 'Inite ansèyman' : 'Kou / Matyè';
+    const academicUnitPlural = isCredit ? 'Inite ansèyman yo' : 'Kou yo';
+
+    if (ctx.role === 'CANDIDAT') {
+      return {
+        globalSearchPlaceholder: 'Chèche yon seksyon kandida…',
+        scopeBadgeLabel: 'PA GEN ANTITE',
+        regimeProgressionLabel: 'Admisyon an kou — pa gen antite ki asosye',
+        academicUnitSingular,
+        academicUnitPlural,
+        studentsExportLabel: 'Ekspòte dosye mwen',
+        paymentsExportLabel: 'Ekspòte resi mwen',
+        paymentsEmptyTitle: 'Pa gen frè ki anrejistre',
+        paymentsEmptyDescription: 'Resi konkou ou yo ap parèt nan Enskripsyon mwen yo.',
+        examsEmptyTitle: 'Pa gen konvokasyon',
+        examsEmptyDescription: 'Sal ak orè yo ap parèt apre ou fin soumèt dosye a.',
+        thesesEmptyTitle: 'Pa aplikab',
+        thesesEmptyDescription: 'Disponib apre admisyon ofisyèl.',
+        timetableEmptyTitle: 'Pa aplikab',
+        timetableEmptyDescription: 'Disponib apre admisyon ofisyèl.',
+        dashboardTasksTitle: 'Pakou admisyon UEH',
+        dashboardTasksSubtitle: 'Prepare pwofil ou epi swiv kandidati ou yo',
+        enrollmentSubmitLabel: 'Soumèt kandidati mwen',
+      };
+    }
+
+    return {
+      globalSearchPlaceholder:
+        ctx.role === 'ETUDIANT'
+          ? 'Chèche yon modil, yon kou oswa yon ak…'
+          : 'Chèche pa kòd, NIF, CIN oswa non…',
+      scopeBadgeLabel,
+      regimeProgressionLabel,
+      academicUnitSingular,
+      academicUnitPlural,
+      studentsExportLabel: 'Ekspòte Excel',
+      paymentsExportLabel: 'Ekspòte Excel',
+      paymentsEmptyTitle: 'Pa gen dosye pèman',
+      paymentsEmptyDescription: 'Pa gen done finansye ki koresponn ak filtè a.',
+      examsEmptyTitle: 'Pa gen egzamen ki pwograme',
+      examsEmptyDescription: 'Pa gen okenn eprèv ki planifye nan perimèt sa a ankò.',
+      thesesEmptyTitle: 'Pa gen memwa oswa soutnans',
+      thesesEmptyDescription: 'Pa gen okenn pwosè-vèbal soutnans ki anrejistre pou chwa sa a.',
+      timetableEmptyTitle: 'Pa gen kou ki pwograme',
+      timetableEmptyDescription: 'Chwazi yon lòt jou nan semèn nan pou wè orè a.',
+      dashboardTasksTitle:
+        ctx.role === 'ETUDIANT'
+          ? 'Pakou ak dat limit mwen yo'
+          : ctx.role === 'PROFESSEUR'
+            ? 'Travay ansèyman mwen yo'
+            : ctx.role === 'AUDITEUR'
+              ? 'Pwen kontwòl (Odit)'
+              : 'Pou fè jodi a (DReg)',
+      dashboardTasksSubtitle: 'Alèt reglemantè ak dosye priyoritè',
+      enrollmentSubmitLabel:
+        ctx.role === 'ETUDIANT'
+          ? 'Valide chwa kou mwen yo'
+          : 'Anrejistre enskripsyon pedagojik la',
+    };
+  }
+
+  if (lang === 'ES') {
+    const scopeBadgeLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'SIN ENTIDAD'
+        : ctx.scope === 'DREG'
+          ? `TRANSVERSAL · ${ctx.entityCount || 4} ENTIDADES`
+          : isCohorte
+            ? 'RÉGIMEN COHORTE'
+            : isCredit
+              ? 'RÉGIMEN CRÉDITO'
+              : 'ÁMBITO ACTIVO';
+    const regimeProgressionLabel =
+      ctx.scope === 'AUCUNE'
+        ? 'Admisión en curso — sin entidad asignada'
+        : ctx.scope === 'DREG'
+          ? 'Promedio anual (Cohorte) y créditos acumulados (Crédito)'
+          : isCohorte
+            ? 'Promedio anual ponderado de cohorte'
+            : 'Créditos acumulados y cursos aprobados';
+    const academicUnitSingular = isCredit ? 'Unidad académica' : 'Curso / Materia';
+    const academicUnitPlural = isCredit ? 'Unidades académicas' : 'Cursos';
+
+    if (ctx.role === 'CANDIDAT') {
+      return {
+        globalSearchPlaceholder: 'Buscar sección de candidato…',
+        scopeBadgeLabel: 'SIN ENTIDAD',
+        regimeProgressionLabel: 'Admisión en curso — sin entidad asignada',
+        academicUnitSingular,
+        academicUnitPlural,
+        studentsExportLabel: 'Exportar mi expediente',
+        paymentsExportLabel: 'Exportar mi recibo',
+        paymentsEmptyTitle: 'Sin pagos registrados',
+        paymentsEmptyDescription: 'Sus recibos aparecerán en Mis Inscripciones.',
+        examsEmptyTitle: 'Sin convocatoria',
+        examsEmptyDescription: 'Sus aulas y horarios aparecerán tras el envío.',
+        thesesEmptyTitle: 'No aplica',
+        thesesEmptyDescription: 'Disponible tras la admisión oficial.',
+        timetableEmptyTitle: 'No aplica',
+        timetableEmptyDescription: 'Disponible tras la admisión oficial.',
+        dashboardTasksTitle: 'Proceso de admisión UEH',
+        dashboardTasksSubtitle: 'Complete su perfil y dé seguimiento a sus solicitudes',
+        enrollmentSubmitLabel: 'Enviar mi solicitud',
+      };
+    }
+
+    return {
+      globalSearchPlaceholder:
+        ctx.role === 'ETUDIANT'
+          ? 'Buscar un módulo, curso o acta…'
+          : 'Buscar por código, NIF, CIN o nombre…',
+      scopeBadgeLabel,
+      regimeProgressionLabel,
+      academicUnitSingular,
+      academicUnitPlural,
+      studentsExportLabel: 'Exportar Excel',
+      paymentsExportLabel: 'Exportar Excel',
+      paymentsEmptyTitle: 'Sin registros de pago',
+      paymentsEmptyDescription: 'Ningún expediente financiero coincide con el filtro.',
+      examsEmptyTitle: 'Sin exámenes programados',
+      examsEmptyDescription: 'Aún no hay pruebas programadas en este ámbito.',
+      thesesEmptyTitle: 'Sin tesis ni defensas',
+      thesesEmptyDescription: 'No hay actas de sustentación registradas para esta selección.',
+      timetableEmptyTitle: 'Sin sesiones programadas',
+      timetableEmptyDescription: 'Seleccione otro día de la semana para ver el horario.',
+      dashboardTasksTitle:
+        ctx.role === 'ETUDIANT'
+          ? 'Mi trayectoria y fechas clave'
+          : ctx.role === 'PROFESSEUR'
+            ? 'Mis tareas docentes'
+            : ctx.role === 'AUDITEUR'
+              ? 'Puntos de control (Auditoría)'
+              : 'Tareas de hoy (DReg)',
+      dashboardTasksSubtitle: 'Alertas reglamentarias y expedientes prioritarios',
+      enrollmentSubmitLabel:
+        ctx.role === 'ETUDIANT'
+          ? 'Confirmar mi selección de cursos'
+          : 'Guardar inscripción académica',
+    };
+  }
 
   const scopeBadgeLabel =
     ctx.scope === 'AUCUNE'

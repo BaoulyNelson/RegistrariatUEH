@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  Edit3,
   Eye,
   FileCheck2,
   FilePlus2,
@@ -57,7 +58,8 @@ import {
   StatusBadge,
   Stepper,
 } from '../components/ui/CommonUI';
-import { OfficialSealSvg, QrCodeSvg } from '../components/ui/OfficialGraphics';
+import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphics';
+import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
 
 type AdmissionTab = 'dossiers' | 'nouvelle' | 'resultats' | 'guide' | 'configuration';
@@ -332,6 +334,7 @@ export const AdmissionsModule: React.FC = () => {
     const found = db.admissionProfiles.find((p) => p.id === selectedCandidatId);
     return found ? JSON.parse(JSON.stringify(found)) : buildBlankProfile();
   });
+  const [activeIdField, setActiveIdField] = useState<'nif' | 'ninu' | null>(null);
 
   useEffect(() => {
     if (selectedCandidatId === '__NEW__') {
@@ -425,6 +428,61 @@ export const AdmissionsModule: React.FC = () => {
       ? selectedEntityCfg.horairesAdmission
       : ['AM', 'PM'];
 
+  const candidateAppliedEntityIds = useMemo(
+    () =>
+      selectedCandidatId === '__NEW__'
+        ? new Set<EntityCode>()
+        : new Set(
+            db.admissionApplications
+              .filter((a) => a.candidatId === selectedCandidatId)
+              .map((a) => a.entityId)
+          ),
+    [db.admissionApplications, selectedCandidatId]
+  );
+
+  const availableEntitiesForCandidate = useMemo(
+    () =>
+      Object.values(db.entityConfigs).filter(
+        (cfg) => !candidateAppliedEntityIds.has(cfg.id)
+      ),
+    [db.entityConfigs, candidateAppliedEntityIds]
+  );
+
+  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
+
+  useEffect(() => {
+    if (
+      (activeScope === 'DREG' || isStudentRole) &&
+      availableEntitiesForCandidate.length > 0 &&
+      candidateAppliedEntityIds.has(appForm.entityId)
+    ) {
+      const nextEnt =
+        availableEntitiesForCandidate.find(
+          (e) => e.inscriptionAdmissionOuverte !== false
+        )?.id || availableEntitiesForCandidate[0].id;
+      const opts = getAdmissionOptionsForEntity(
+        nextEnt,
+        db.programs,
+        db.entityConfigs[nextEnt]?.optionsAdmission
+      );
+      const shifts = db.entityConfigs[nextEnt]?.horairesAdmission || ['AM', 'PM'];
+      setAppForm((prev) => ({
+        ...prev,
+        entityId: nextEnt,
+        optionNom: opts[0] || '',
+        horaire: shifts[0] || 'AM',
+      }));
+    }
+  }, [
+    activeScope,
+    isStudentRole,
+    availableEntitiesForCandidate,
+    candidateAppliedEntityIds,
+    appForm.entityId,
+    db.programs,
+    db.entityConfigs,
+  ]);
+
   const candidateCurrentAppsCount = useMemo(
     () =>
       selectedCandidatId === '__NEW__'
@@ -511,23 +569,42 @@ export const AdmissionsModule: React.FC = () => {
   };
 
   const handleSubmitApp = async (asDraft: boolean) => {
-    let targetCandId = selectedCandidatId;
-    if (targetCandId === '__NEW__') {
-      const saved = await upsertAdmissionProfile(profileForm);
-      if (!saved.ok || !saved.profile) {
-        pushToast({
-          titre: 'Profil requis',
-          message: saved.message,
-          type: 'ERREUR',
+    if (isSubmittingApp) return;
+    setIsSubmittingApp(true);
+    try {
+      let targetCandId = selectedCandidatId;
+      if (targetCandId === '__NEW__') {
+        const saved = await upsertAdmissionProfile(profileForm);
+        if (!saved.ok || !saved.profile) {
+          pushToast({
+            titre: 'Profil requis',
+            message: saved.message,
+            type: 'ERREUR',
+          });
+          return;
+        }
+        targetCandId = saved.profile.id;
+        setSelectedCandidatId(targetCandId);
+      }
+
+      if (asDraft) {
+        const res = await saveAdmissionDraft({
+          candidatId: targetCandId,
+          entityId: appForm.entityId,
+          optionNom: appForm.optionNom,
+          anneeAcademique: appForm.anneeAcademique,
+          horaire: appForm.horaire,
+          seq: appForm.seq,
+          till: appForm.till,
+          dateDepot: appForm.dateDepot,
         });
+        if (!res.ok) {
+          pushToast({ titre: 'Erreur brouillon', message: res.message, type: 'ERREUR' });
+        }
         return;
       }
-      targetCandId = saved.profile.id;
-      setSelectedCandidatId(targetCandId);
-    }
 
-    if (asDraft) {
-      const res = await saveAdmissionDraft({
+      const res = await submitAdmissionApplication({
         candidatId: targetCandId,
         entityId: appForm.entityId,
         optionNom: appForm.optionNom,
@@ -536,45 +613,32 @@ export const AdmissionsModule: React.FC = () => {
         seq: appForm.seq,
         till: appForm.till,
         dateDepot: appForm.dateDepot,
+        recuPaiementNom: appForm.recuPaiementNom,
+        recuPaiementDataUrl: appForm.recuPaiementDataUrl,
+        draftId: appForm.draftId,
       });
       if (!res.ok) {
-        pushToast({ titre: 'Erreur brouillon', message: res.message, type: 'ERREUR' });
+        pushToast({ titre: 'Soumission refusée', message: res.message, type: 'ERREUR' });
+        return;
       }
-      return;
+      if (res.application) {
+        setSubmissionConfirmationApp({
+          app: res.application,
+          confirmationEmailSent: res.confirmationEmailSent,
+        });
+      }
+      setAppForm((prev) => ({
+        ...prev,
+        seq: '',
+        till: '',
+        recuPaiementNom: '',
+        recuPaiementDataUrl: undefined,
+        draftId: undefined,
+      }));
+      setTab('dossiers');
+    } finally {
+      setIsSubmittingApp(false);
     }
-
-    const res = await submitAdmissionApplication({
-      candidatId: targetCandId,
-      entityId: appForm.entityId,
-      optionNom: appForm.optionNom,
-      anneeAcademique: appForm.anneeAcademique,
-      horaire: appForm.horaire,
-      seq: appForm.seq,
-      till: appForm.till,
-      dateDepot: appForm.dateDepot,
-      recuPaiementNom: appForm.recuPaiementNom,
-      recuPaiementDataUrl: appForm.recuPaiementDataUrl,
-      draftId: appForm.draftId,
-    });
-    if (!res.ok) {
-      pushToast({ titre: 'Soumission refusée', message: res.message, type: 'ERREUR' });
-      return;
-    }
-    if (res.application) {
-      setSubmissionConfirmationApp({
-        app: res.application,
-        confirmationEmailSent: res.confirmationEmailSent,
-      });
-    }
-    setAppForm((prev) => ({
-      ...prev,
-      seq: '',
-      till: '',
-      recuPaiementNom: '',
-      recuPaiementDataUrl: undefined,
-      draftId: undefined,
-    }));
-    setTab('dossiers');
   };
 
   const handleExportCsv = () => {
@@ -921,11 +985,12 @@ export const AdmissionsModule: React.FC = () => {
                             )}
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setInspectAppId(app.id)}
                                 title="Consulter le dossier complet et pièces"
+                                aria-label="Consulter le dossier complet et pièces"
                                 className="rounded-lg border border-[#E3E8EF] bg-white p-1.5 text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                               >
                                 <Eye className="h-3.5 w-3.5" />
@@ -934,6 +999,7 @@ export const AdmissionsModule: React.FC = () => {
                                 type="button"
                                 onClick={() => setReceiptApp({ app, mode: 'RECU' })}
                                 title="Reçu officiel d’inscription au concours"
+                                aria-label="Reçu officiel d’inscription au concours"
                                 className="rounded-lg border border-[#E3E8EF] bg-white p-1.5 text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
                               >
                                 <Printer className="h-3.5 w-3.5" />
@@ -952,10 +1018,11 @@ export const AdmissionsModule: React.FC = () => {
                                       });
                                     }
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-[#0E9F6E] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                  title="Valider le dossier"
+                                  aria-label="Valider le dossier"
+                                  className="rounded-lg bg-[#0E9F6E] p-1.5 text-white hover:opacity-90"
                                 >
                                   <CheckCircle2 className="h-3.5 w-3.5" />
-                                  Valider
                                 </button>
                               )}
 
@@ -966,10 +1033,11 @@ export const AdmissionsModule: React.FC = () => {
                                     setRejectTargetApp(app);
                                     setRejectMotif(app.motifRejet || '');
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] font-semibold text-[#C8102E] hover:bg-red-100 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300"
+                                  title="Rejeter le dossier"
+                                  aria-label="Rejeter le dossier"
+                                  className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-[#C8102E] hover:bg-red-100 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300"
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
-                                  Rejeter
                                 </button>
                               )}
 
@@ -980,7 +1048,9 @@ export const AdmissionsModule: React.FC = () => {
                                     setAssignSalleTarget(app);
                                     setSelectedSalleId(app.salleId || '');
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] px-2 py-1.5 text-[11px] font-semibold text-[#14307A] hover:bg-[#dce6f9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                  title="Affecter une salle de concours"
+                                  aria-label="Affecter une salle de concours"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] px-2 py-1.5 text-[11px] font-semibold text-[#14307A] hover:bg-[#dce6f9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                                 >
                                   <Building2 className="h-3.5 w-3.5" />
                                   Salle
@@ -996,10 +1066,10 @@ export const AdmissionsModule: React.FC = () => {
                                     setTab('nouvelle');
                                   }}
                                   title="Modifier le dossier candidat"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[#E3E8EF] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                  aria-label="Modifier le dossier candidat"
+                                  className="rounded-lg border border-[#E3E8EF] bg-white p-1.5 text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                                 >
-                                  <UserCheck className="h-3.5 w-3.5" />
-                                  Modifier
+                                  <Edit3 className="h-3.5 w-3.5" />
                                 </button>
                               )}
 
@@ -1020,7 +1090,8 @@ export const AdmissionsModule: React.FC = () => {
                                         });
                                       }
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[#14307A] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+                                    title="Immatriculer dans GP7"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#14307A] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
                                   >
                                     <UserPlus className="h-3.5 w-3.5" />
                                     Immatriculer GP7
@@ -1032,6 +1103,7 @@ export const AdmissionsModule: React.FC = () => {
                                   type="button"
                                   onClick={() => setDeleteTargetApp(app)}
                                   title="Supprimer ce dossier de candidature"
+                                  aria-label="Supprimer ce dossier de candidature"
                                   className="rounded-lg border border-red-200 bg-white p-1.5 text-[#C8102E] hover:bg-red-50 dark:border-rose-900/50 dark:bg-slate-800 dark:text-rose-400"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -1075,7 +1147,7 @@ export const AdmissionsModule: React.FC = () => {
               </button>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {Object.values(db.entityConfigs).map((cfg) => {
+              {availableEntitiesForCandidate.map((cfg) => {
                 const isOpen = cfg.inscriptionAdmissionOuverte !== false;
                 const opts = getAdmissionOptionsForEntity(
                   cfg.id,
@@ -1273,14 +1345,12 @@ export const AdmissionsModule: React.FC = () => {
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
                               Téléphone * (obligatoire dans le profil)
                             </label>
-                            <input
+                            <HaitiPhoneInput
                               required
                               value={profileForm.telephone}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, telephone: e.target.value }))
+                              onChange={(fullPhone) =>
+                                setProfileForm((p) => ({ ...p, telephone: fullPhone }))
                               }
-                              placeholder="+509 3XXX-XXXX"
-                              className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                           </div>
                           <div>
@@ -1345,31 +1415,14 @@ export const AdmissionsModule: React.FC = () => {
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                           </div>
-                          <div>
-                            <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              NIF (10 chiffres)
-                            </label>
-                            <input
-                              value={profileForm.nif || ''}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, nif: e.target.value }))
-                              }
-                              placeholder="123-456-789-0"
-                              className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              NINU (Carte d&apos;identification)
-                            </label>
-                            <input
-                              value={profileForm.ninu || ''}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, ninu: e.target.value }))
-                              }
-                              className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                            />
-                          </div>
+                          <ExclusiveNifCinFields
+                            nif={profileForm.nif || ''}
+                            ninu={profileForm.ninu || ''}
+                            onChange={({ nif, ninu }) =>
+                              setProfileForm((p) => ({ ...p, nif, ninu }))
+                            }
+                            onActiveFieldChange={setActiveIdField}
+                          />
                           <div className="sm:col-span-2">
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
                               Parent / Responsable légal {isMinorCandidate ? '*' : '(requis si mineur < 18 ans)'}
@@ -1401,7 +1454,13 @@ export const AdmissionsModule: React.FC = () => {
                               Pièces d&apos;état civil &amp; identité ({profileForm.documents.filter((d) => ['NAISSANCE', 'PHOTO', 'NIF', 'NINU'].includes(d.typeDocument)).length})
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {(['NAISSANCE', 'PHOTO', 'NIF', 'NINU'] as AdmissionDocumentType[]).map((dt) => (
+                              {(['NAISSANCE', 'PHOTO', 'NIF', 'NINU'] as AdmissionDocumentType[])
+                                .filter((dt) => {
+                                  if (activeIdField === 'nif' && dt === 'NINU') return false;
+                                  if (activeIdField === 'ninu' && dt === 'NIF') return false;
+                                  return true;
+                                })
+                                .map((dt) => (
                                 <label
                                   key={dt}
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
@@ -2038,16 +2097,20 @@ export const AdmissionsModule: React.FC = () => {
                     }}
                     className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] disabled:opacity-75 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    {Object.values(db.entityConfigs).map((cfg) => (
-                      <option
-                        key={cfg.id}
-                        value={cfg.id}
-                        disabled={cfg.inscriptionAdmissionOuverte === false}
-                      >
-                        {cfg.sigle} — {cfg.nomComplet}{' '}
-                        {cfg.inscriptionAdmissionOuverte === false ? '(Fermée)' : ''}
-                      </option>
-                    ))}
+                    {availableEntitiesForCandidate.length === 0 ? (
+                      <option value="">Aucune entité disponible pour ce candidat</option>
+                    ) : (
+                      availableEntitiesForCandidate.map((cfg) => (
+                        <option
+                          key={cfg.id}
+                          value={cfg.id}
+                          disabled={cfg.inscriptionAdmissionOuverte === false}
+                        >
+                          {cfg.sigle} — {cfg.nomComplet}{' '}
+                          {cfg.inscriptionAdmissionOuverte === false ? '(Fermée)' : ''}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -2228,8 +2291,9 @@ export const AdmissionsModule: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
                   <button
                     type="button"
+                    disabled={isSubmittingApp || availableEntitiesForCandidate.length === 0}
                     onClick={() => handleSubmitApp(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     <Save className="h-3.5 w-3.5" />
                     Enregistrer brouillon
@@ -2237,6 +2301,9 @@ export const AdmissionsModule: React.FC = () => {
                   <button
                     type="button"
                     disabled={
+                      isSubmittingApp ||
+                      availableEntitiesForCandidate.length === 0 ||
+                      candidateAppliedEntityIds.has(appForm.entityId) ||
                       candidateCurrentAppsCount >= ADMISSION_MAX_CANDIDATURES ||
                       selectedEntityCfg?.inscriptionAdmissionOuverte === false
                     }
@@ -3127,9 +3194,11 @@ export const AdmissionsModule: React.FC = () => {
                   </strong>
                 </div>
                 <div>
-                  <span className="text-[#64748B] dark:text-slate-400">NIF / NINU :</span>{' '}
+                  <span className="text-[#64748B] dark:text-slate-400">
+                    {cand?.nif ? 'NIF :' : 'CIN / NINU :'}
+                  </span>{' '}
                   <strong className="font-mono-tabular text-[#0F172A] dark:text-white">
-                    {cand?.nif || '—'} / {cand?.ninu || '—'}
+                    {cand?.nif || cand?.ninu || '—'}
                   </strong>
                 </div>
                 <div>
@@ -3619,7 +3688,15 @@ export const AdmissionsModule: React.FC = () => {
             <div className="print-only-sheet relative mx-auto w-full max-w-[720px] rounded-lg border border-slate-300 bg-white p-6 text-[#0F172A] sm:p-8">
               <div className="flex items-center justify-between border-b-2 border-[#14307A] pb-4">
                 <div className="flex items-center gap-3">
-                  <OfficialSealSvg className="h-14 w-14 shrink-0" />
+                  {db.platformConfig.logoPlateformeDataUrl ? (
+                    <img
+                      src={db.platformConfig.logoPlateformeDataUrl}
+                      alt={db.platformConfig.nomInstitution}
+                      className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                    />
+                  ) : (
+                    <OfficialSealSvg className="h-14 w-14 shrink-0" />
+                  )}
                   <div>
                     <div className="text-[11px] font-bold tracking-wider text-[#64748B] uppercase">
                       {db.platformConfig.republiqueIntitule}
@@ -3632,7 +3709,13 @@ export const AdmissionsModule: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <QrCodeSvg value={`UEH-ADM-${app.entityId}-${app.numeroDossier}`} size={68} />
+                <EntityLogoMark
+                  sigle={ent?.sigle || app.entityId}
+                  nomComplet={ent?.nomComplet}
+                  logoDataUrl={ent?.logoDataUrl}
+                  accentColor={ent?.couleurAccent}
+                  className="h-16 w-16"
+                />
               </div>
 
               <div className="mt-5 rounded-lg bg-[#F8FAFC] p-4 text-center border border-[#E3E8EF]">

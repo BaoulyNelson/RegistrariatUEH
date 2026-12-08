@@ -1,5 +1,6 @@
 // Modèle de données typé pour le système de gestion académique GP7 Web (DReg - UEH)
 
+export type AppLanguage = 'FR' | 'EN' | 'HT' | 'ES';
 export type EntityCode = string;
 export type ScopeEntity = EntityCode | 'DREG';
 export type AcademicSystem = 'COHORTE' | 'CREDIT';
@@ -697,6 +698,7 @@ export interface AdmissionCandidateProfile {
   ecoles: AdmissionPriorSchool[];
   parcours: AdmissionHigherTrack[];
   documents: AdmissionDocument[];
+  dossierBase?: number;
 }
 
 export interface AdmissionRoom {

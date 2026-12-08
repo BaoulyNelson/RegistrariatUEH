@@ -51,14 +51,16 @@ import {
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
 import { MOBILE_BOTTOM_NAV_BY_ROLE } from '../../config/mobileNavConfig';
-import { FR } from '../../i18n/fr';
+import { LocaleDictionary } from '../../i18n/translations';
 import {
+  AppLanguage,
   ModuleId,
   ScopeEntity,
   UserRole,
 } from '../../types/academic';
 import { UserAvatar } from '../ui/CommonUI';
 import { ConfirmDangerModal } from '../ui/ConfirmDangerModal';
+import { LanguageSelector } from '../ui/LanguageSelector';
 import { CreateEntityModal } from '../settings/CreateEntityModal';
 
 export const MODULE_ICON_MAP: Record<ModuleId, React.ReactNode> = {
@@ -101,37 +103,31 @@ export const MODULE_ICON_MAP: Record<ModuleId, React.ReactNode> = {
 };
 
 export interface NavGroupMeta {
-  key: keyof typeof FR.groupesMenu;
-  label: string;
+  key: keyof LocaleDictionary['groupesMenu'];
   moduleIds: ModuleId[];
 }
 
 export const NAV_GROUPS_STRUCTURE: NavGroupMeta[] = [
-  { key: 'PILOTAGE', label: FR.groupesMenu.PILOTAGE, moduleIds: ['dashboard', 'statistics'] },
+  { key: 'PILOTAGE', moduleIds: ['dashboard', 'statistics'] },
   {
     key: 'SCOLARITE',
-    label: FR.groupesMenu.SCOLARITE,
     moduleIds: ['admissions', 'students', 'enrollment', 'verification', 'statuses', 'movements'],
   },
   {
     key: 'ENSEIGNEMENT',
-    label: FR.groupesMenu.ENSEIGNEMENT,
     moduleIds: ['structure', 'courses', 'calendar', 'timetable', 'professors', 'library', 'articles'],
   },
   {
     key: 'EVALUATIONS',
-    label: FR.groupesMenu.EVALUATIONS,
     moduleIds: ['assignments', 'exams', 'grades', 'deliberations', 'theses'],
   },
   {
     key: 'ACTES',
-    label: FR.groupesMenu.ACTES,
     moduleIds: ['acts_generator', 'acts_registry', 'printable_sheets'],
   },
-  { key: 'FINANCES', label: FR.groupesMenu.FINANCES, moduleIds: ['payments'] },
+  { key: 'FINANCES', moduleIds: ['payments'] },
   {
     key: 'ADMINISTRATION',
-    label: FR.groupesMenu.ADMINISTRATION,
     moduleIds: [
       'users',
       'constants',
@@ -144,6 +140,222 @@ export const NAV_GROUPS_STRUCTURE: NavGroupMeta[] = [
     ],
   },
 ];
+
+const MOBILE_COPY: Record<
+  AppLanguage,
+  {
+    navAria: string;
+    secondaryActiveAria: string;
+    more: string;
+    drawerAria: string;
+    unassigned: string;
+    dregCentral: string;
+    noEntity: string;
+    dregCentralView: (count: number) => string;
+    viewProfile: string;
+    closePanel: string;
+    goHome: string;
+    viewPublicLanding: string;
+    activeEntity: string;
+    addEntity: string;
+    demoRole: string;
+    languageLabel: string;
+    filterPlaceholder: string;
+    recentlyViewed: string;
+    noMatch: (q: string) => string;
+    theme: string;
+    alerts: string;
+    help: string;
+    lock: string;
+    exit: string;
+    signOutTitle: string;
+    signOutDesc: string;
+    signOutBtn: string;
+    slotLabels: Record<string, string>;
+  }
+> = {
+  FR: {
+    navAria: 'Navigation principale mobile',
+    secondaryActiveAria: 'Module secondaire actif',
+    more: 'Plus',
+    drawerAria: 'Menu complet GP7 Web',
+    unassigned: 'Non rattaché',
+    dregCentral: 'DReg Centrale',
+    noEntity: 'Aucune entité rattachée',
+    dregCentralView: (n) => `Vue DReg centrale (${n} entités)`,
+    viewProfile: 'Voir mon profil',
+    closePanel: 'Fermer le panneau',
+    goHome: 'Aller à l’accueil',
+    viewPublicLanding: 'Voir l’accueil public GP7 Web',
+    activeEntity: 'Entité active',
+    addEntity: 'Ajouter une nouvelle entité UEH',
+    demoRole: 'Rôle de démonstration',
+    languageLabel: 'Langue de l’interface',
+    filterPlaceholder: 'Filtrer les modules autorisés…',
+    recentlyViewed: 'Récemment consultés',
+    noMatch: (q) => `Aucun module ne correspond à « ${q} ».`,
+    theme: 'Thème',
+    alerts: 'Alertes',
+    help: 'Aide',
+    lock: 'Verrou',
+    exit: 'Sortir',
+    signOutTitle: 'Fermer la session GP7 Web ?',
+    signOutDesc:
+      'Vous allez être déconnecté de votre session active et redirigé vers la page d’accueil publique.',
+    signOutBtn: 'Fermer la session',
+    slotLabels: {},
+  },
+  EN: {
+    navAria: 'Mobile primary navigation',
+    secondaryActiveAria: 'Secondary module active',
+    more: 'More',
+    drawerAria: 'Full GP7 Web menu',
+    unassigned: 'Unassigned',
+    dregCentral: 'Central DReg',
+    noEntity: 'No entity assigned',
+    dregCentralView: (n) => `Central DReg view (${n} entities)`,
+    viewProfile: 'View my profile',
+    closePanel: 'Close panel',
+    goHome: 'Go to homepage',
+    viewPublicLanding: 'View GP7 Web public homepage',
+    activeEntity: 'Active entity',
+    addEntity: 'Add new UEH entity',
+    demoRole: 'Demo role',
+    languageLabel: 'Interface language',
+    filterPlaceholder: 'Filter authorized modules…',
+    recentlyViewed: 'Recently viewed',
+    noMatch: (q) => `No module matches "${q}".`,
+    theme: 'Theme',
+    alerts: 'Alerts',
+    help: 'Help',
+    lock: 'Lock',
+    exit: 'Sign out',
+    signOutTitle: 'Sign out of GP7 Web?',
+    signOutDesc:
+      'You will be signed out of your active session and redirected to the public homepage.',
+    signOutBtn: 'Sign out',
+    slotLabels: {
+      Accueil: 'Home',
+      Étudiants: 'Students',
+      Utilisateurs: 'Users',
+      Audit: 'Audit',
+      Actes: 'Records',
+      Rapports: 'Reports',
+      Délibérations: 'Deliberations',
+      Inscriptions: 'Applications',
+      Paiements: 'Payments',
+      'Mes cours': 'Courses',
+      Notes: 'Grades',
+      'Mes étudiants': 'Students',
+      'Mes notes': 'My grades',
+      Inscription: 'Enroll',
+      'Mon dossier': 'My record',
+      Intro: 'Intro',
+      'Mon Profil': 'My Profile',
+      Résultats: 'Results',
+    },
+  },
+  HT: {
+    navAria: 'Navigasyon prensipal mobil',
+    secondaryActiveAria: 'Modil segondè aktif',
+    more: 'Plis',
+    drawerAria: 'Meni konplè GP7 Web',
+    unassigned: 'San antite',
+    dregCentral: 'DReg Santral',
+    noEntity: 'Okenn antite atache',
+    dregCentralView: (n) => `Vi DReg santral (${n} antite)`,
+    viewProfile: 'Wè pwofil mwen',
+    closePanel: 'Fèmen pano a',
+    goHome: 'Ale nan akèy la',
+    viewPublicLanding: 'Wè paj akèy piblik GP7 Web',
+    activeEntity: 'Antite aktif',
+    addEntity: 'Ajoute yon nouvo antite UEH',
+    demoRole: 'Wòl demonstrasyon',
+    languageLabel: 'Lang entèfas la',
+    filterPlaceholder: 'Filtre modil otorize yo…',
+    recentlyViewed: 'Konsilte dènyèman',
+    noMatch: (q) => `Okenn modil pa koresponn ak « ${q} ».`,
+    theme: 'Tèm',
+    alerts: 'Alèt',
+    help: 'Èd',
+    lock: 'Kadna',
+    exit: 'Soti',
+    signOutTitle: 'Fèmen sesyon GP7 Web la ?',
+    signOutDesc:
+      'Ou pral dekonekte ak sesyon aktif ou a epi retounen sou paj akèy piblik la.',
+    signOutBtn: 'Fèmen sesyon an',
+    slotLabels: {
+      Accueil: 'Akèy',
+      Étudiants: 'Etidyan',
+      Utilisateurs: 'Itilizatè',
+      Audit: 'Odit',
+      Actes: 'Ak',
+      Rapports: 'Rapò',
+      Délibérations: 'Deliberasyon',
+      Inscriptions: 'Enskripsyon',
+      Paiements: 'Pèman',
+      'Mes cours': 'Kou mwen',
+      Notes: 'Nòt',
+      'Mes étudiants': 'Etidyan m',
+      'Mes notes': 'Nòt mwen',
+      Inscription: 'Enskripsyon',
+      'Mon dossier': 'Dosye mwen',
+      Intro: 'Entwo',
+      'Mon Profil': 'Pwofil mwen',
+      Résultats: 'Rezilta',
+    },
+  },
+  ES: {
+    navAria: 'Navegación principal móvil',
+    secondaryActiveAria: 'Módulo secundario activo',
+    more: 'Más',
+    drawerAria: 'Menú completo GP7 Web',
+    unassigned: 'Sin asignar',
+    dregCentral: 'DReg Central',
+    noEntity: 'Ninguna entidad asignada',
+    dregCentralView: (n) => `Vista DReg central (${n} entidades)`,
+    viewProfile: 'Ver mi perfil',
+    closePanel: 'Cerrar el panel',
+    goHome: 'Ir al inicio',
+    viewPublicLanding: 'Ver inicio público de GP7 Web',
+    activeEntity: 'Entidad activa',
+    addEntity: 'Agregar nueva entidad UEH',
+    demoRole: 'Rol de demostración',
+    languageLabel: 'Idioma de la interfaz',
+    filterPlaceholder: 'Filtrar módulos autorizados…',
+    recentlyViewed: 'Consultados recientemente',
+    noMatch: (q) => `Ningún módulo coincide con « ${q} ».`,
+    theme: 'Tema',
+    alerts: 'Alertas',
+    help: 'Ayuda',
+    lock: 'Bloquear',
+    exit: 'Salir',
+    signOutTitle: '¿Cerrar la sesión de GP7 Web?',
+    signOutDesc:
+      'Se cerrará su sesión activa y será redirigido a la página de inicio pública.',
+    signOutBtn: 'Cerrar sesión',
+    slotLabels: {
+      Accueil: 'Inicio',
+      Étudiants: 'Estudiantes',
+      Utilisateurs: 'Usuarios',
+      Audit: 'Auditoría',
+      Actes: 'Actas',
+      Rapports: 'Informes',
+      Délibérations: 'Deliberaciones',
+      Inscriptions: 'Inscripciones',
+      Paiements: 'Pagos',
+      'Mes cours': 'Mis cursos',
+      Notes: 'Notas',
+      'Mes étudiants': 'Estudiantes',
+      'Mes notes': 'Mis notas',
+      Inscription: 'Matrícula',
+      'Mon dossier': 'Mi expediente',
+      Intro: 'Intro',
+      'Mon Profil': 'Mi Perfil',
+      Résultats: 'Resultados',
+    },
+  },
+};
 
 const FORM_MODULES: ModuleId[] = [
   'admissions',
@@ -183,7 +395,11 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
     canAccessModule,
     getModuleMeta,
     getGroupLabel,
+    language,
+    dict,
   } = useGP7();
+
+  const copy = MOBILE_COPY[language];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -272,7 +488,6 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
         ? [
             {
               key: 'PILOTAGE',
-              label: FR.groupesMenu.PILOTAGE,
               moduleIds: [
                 'candidat_intro',
                 'candidat_profil',
@@ -384,9 +599,9 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
 
   const scopeMeta =
     activeScope === 'AUCUNE' || activeRole === 'CANDIDAT'
-      ? { sigle: 'Non rattaché', regime: 'CANDIDAT' }
+      ? { sigle: copy.unassigned, regime: dict.roles.CANDIDAT.toUpperCase() }
       : activeScope === 'DREG' || !db.entityConfigs[activeScope]
-        ? { sigle: 'DReg Centrale', regime: 'TRANSVERSAL' }
+        ? { sigle: copy.dregCentral, regime: 'TRANSVERSAL' }
         : {
             sigle: db.entityConfigs[activeScope].sigle,
             regime: db.entityConfigs[activeScope].systeme,
@@ -398,7 +613,8 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
     <>
       {/* 1. Barre inférieure fixe (< 1024 px uniquement) */}
       <nav
-        aria-label="Navigation principale mobile"
+        aria-label={copy.navAria}
+        data-no-translate="true"
         className={`no-print fixed inset-x-0 bottom-0 z-40 border-t border-[#E3E8EF] bg-white/95 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] backdrop-blur-md transition-transform duration-200 lg:hidden dark:border-slate-800 dark:bg-[#11192C]/95 dark:shadow-[0_-4px_20px_rgba(0,0,0,0.4)] ${
           hideBottomBar ? 'translate-y-full' : 'translate-y-0'
         }`}
@@ -408,6 +624,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
           {primarySlots.map((slot) => {
             const isActive = activeModule === slot.moduleId && !drawerOpen;
             const badge = getBadgeCount(slot.badgeSource);
+            const localizedSlotLabel = copy.slotLabels[slot.label] || slot.label;
             return (
               <button
                 key={slot.moduleId}
@@ -442,7 +659,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                     isActive ? 'font-bold' : 'font-medium'
                   }`}
                 >
-                  {slot.label}
+                  {localizedSlotLabel}
                 </span>
               </button>
             );
@@ -475,7 +692,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               )}
               {!drawerOpen && !primaryModuleIds.has(activeModule) && (
                 <span
-                  aria-label="Module secondaire actif"
+                  aria-label={copy.secondaryActiveAria}
                   className="absolute bottom-0.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#14307A] dark:bg-blue-300"
                 />
               )}
@@ -485,7 +702,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                 isPlusActive ? 'font-bold' : 'font-medium'
               }`}
             >
-              Plus
+              {copy.more}
             </span>
           </button>
         </div>
@@ -496,7 +713,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
         id="mobile-more-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Menu complet GP7 Web"
+        aria-label={copy.drawerAria}
         className={`no-print fixed inset-0 z-50 transition-opacity duration-[250ms] lg:hidden ${
           drawerOpen
             ? 'pointer-events-auto opacity-100'
@@ -511,6 +728,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
 
         {/* Panneau coulissant depuis la droite */}
         <aside
+          data-no-translate="true"
           onTouchStart={(e) => {
             touchStartX.current = e.touches[0]?.clientX ?? null;
           }}
@@ -549,10 +767,10 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                   {currentUser.nomComplet}
                 </div>
                 <div className="truncate text-xs text-[#475569] dark:text-slate-300">
-                  {FR.roles[activeRole]}
+                  {dict.roles[activeRole]}
                 </div>
                 <div className="mt-0.5 text-[11px] font-semibold text-[#14307A] dark:text-blue-400">
-                  {scopeMeta.sigle} · Voir mon profil
+                  {scopeMeta.sigle} · {copy.viewProfile}
                 </div>
               </div>
             </button>
@@ -560,7 +778,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               ref={closeBtnRef}
               type="button"
               onClick={() => setDrawerOpen(false)}
-              aria-label="Fermer le panneau"
+              aria-label={copy.closePanel}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <X className="h-5 w-5" />
@@ -578,12 +796,12 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               {activeRole === 'CANDIDAT' ? (
                 <>
                   <Home className="h-3.5 w-3.5" />
-                  <span>Aller à l’accueil</span>
+                  <span>{copy.goHome}</span>
                 </>
               ) : (
                 <>
                   <Globe className="h-3.5 w-3.5" />
-                  <span>Voir l’accueil public GP7 Web</span>
+                  <span>{copy.viewPublicLanding}</span>
                 </>
               )}
             </button>
@@ -591,11 +809,11 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
 
           {/* Contenu scrollable du panneau */}
           <div className="flex-1 space-y-5 overflow-y-auto p-4">
-            {/* 2. Sélecteur d'entité + Sélecteur de rôle de démonstration */}
+            {/* 2. Sélecteur d'entité + Sélecteur de rôle + Langue */}
             <div className="space-y-2.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#475569] dark:text-slate-400">
-                  <label htmlFor="mobile-entity-select">Entité active</label>
+                  <label htmlFor="mobile-entity-select">{copy.activeEntity}</label>
                   <span className="rounded bg-[#E8EEFB] px-1.5 py-0.5 text-[10px] font-bold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
                     {scopeMeta.regime}
                   </span>
@@ -617,7 +835,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                       className="w-full appearance-none rounded-lg border border-[#E3E8EF] bg-white py-2 pl-3 pr-8 text-xs font-semibold text-[#0F172A] disabled:opacity-70 dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
                     >
                       {activeRole === 'CANDIDAT' || activeScope === 'AUCUNE' ? (
-                        <option value="AUCUNE">Aucune entité rattachée</option>
+                        <option value="AUCUNE">{copy.noEntity}</option>
                       ) : activeRole === 'ETUDIANT' &&
                         (currentUser.admittedEntities?.length ?? 0) > 1 ? (
                         currentUser.admittedEntities!.map((eid) => {
@@ -636,7 +854,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                             </option>
                           ))}
                           <option value="DREG">
-                            Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
+                            {copy.dregCentralView(Object.keys(db.entityConfigs).length)}
                           </option>
                         </>
                       )}
@@ -650,8 +868,8 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                         setDrawerOpen(false);
                         setCreateEntityOpen(true);
                       }}
-                      title="Ajouter une nouvelle entité UEH"
-                      aria-label="Ajouter une nouvelle entité UEH"
+                      title={copy.addEntity}
+                      aria-label={copy.addEntity}
                       className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-dashed border-[#14307A]/45 bg-[#EEF4FF] text-[#14307A] transition-colors hover:bg-[#DCE8FF] dark:border-blue-500/50 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950/80"
                     >
                       <Plus className="h-4 w-4" />
@@ -665,7 +883,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                   htmlFor="mobile-role-select"
                   className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-slate-400"
                 >
-                  Rôle de démonstration
+                  {copy.demoRole}
                 </label>
                 <div className="relative">
                   <select
@@ -674,14 +892,24 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                     onChange={(e) => switchRole(e.target.value as UserRole)}
                     className="w-full appearance-none rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] py-2 pl-3 pr-8 text-xs font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                   >
-                    {(Object.keys(FR.roles) as UserRole[]).map((r) => (
+                    {(Object.keys(dict.roles) as UserRole[]).map((r) => (
                       <option key={r} value={r}>
-                        {FR.roles[r]}
+                        {dict.roles[r]}
                       </option>
                     ))}
                   </select>
                   <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#14307A] dark:text-blue-300" />
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mobile-lang-select"
+                  className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-slate-400"
+                >
+                  {copy.languageLabel}
+                </label>
+                <LanguageSelector variant="full" id="mobile-lang-select" className="w-full" />
               </div>
             </div>
 
@@ -692,7 +920,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                 type="search"
                 value={moduleSearch}
                 onChange={(e) => setModuleSearch(e.target.value)}
-                placeholder="Filtrer les modules autorisés…"
+                placeholder={copy.filterPlaceholder}
                 className="w-full rounded-lg border border-[#E3E8EF] bg-white py-2 pl-9 pr-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
@@ -701,7 +929,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
             {!moduleSearch.trim() && visibleRecentModules.length > 0 && (
               <div>
                 <div className="mb-2 text-[11px] font-semibold tracking-wide text-[#64748B] dark:text-slate-400">
-                  Récemment consultés
+                  {copy.recentlyViewed}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {visibleRecentModules.map((modId) => {
@@ -733,7 +961,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
             <div className="space-y-4">
               {groupedOtherModules.length === 0 ? (
                 <p className="py-4 text-center text-xs text-[#64748B] dark:text-slate-400">
-                  Aucun module ne correspond à « {moduleSearch} ».
+                  {copy.noMatch(moduleSearch)}
                 </p>
               ) : (
                 groupedOtherModules.map((group) => (
@@ -797,7 +1025,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               ) : (
                 <Moon className="h-4 w-4" />
               )}
-              <span>Thème</span>
+              <span>{copy.theme}</span>
             </button>
             <button
               type="button"
@@ -811,7 +1039,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               {unreadNotifs > 0 && (
                 <span className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-[#C8102E]" />
               )}
-              <span>Alertes</span>
+              <span>{copy.alerts}</span>
             </button>
             <button
               type="button"
@@ -822,7 +1050,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <HelpCircle className="h-4 w-4" />
-              <span>Aide</span>
+              <span>{copy.help}</span>
             </button>
             <button
               type="button"
@@ -833,7 +1061,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Lock className="h-4 w-4" />
-              <span>Verrou</span>
+              <span>{copy.lock}</span>
             </button>
             <button
               type="button"
@@ -844,7 +1072,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#C8102E] hover:bg-red-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
             >
               <LogOut className="h-4 w-4" />
-              <span>Sortir</span>
+              <span>{copy.exit}</span>
             </button>
           </div>
         </aside>
@@ -855,10 +1083,10 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
         onClose={() => setConfirmSignOut(false)}
         onConfirm={signOut}
         severity="SENSIBLE"
-        title="Fermer la session GP7 Web ?"
-        description="Vous allez être déconnecté de votre session active et redirigé vers la page d’accueil publique."
+        title={copy.signOutTitle}
+        description={copy.signOutDesc}
         targetSummary={`${currentUser.nomComplet} · ${currentUser.email}`}
-        confirmLabel="Fermer la session"
+        confirmLabel={copy.signOutBtn}
       />
 
       <CreateEntityModal

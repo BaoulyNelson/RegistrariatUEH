@@ -1,13 +1,11 @@
 // Sections 1 à 9 de la landing page GP7 Web : Hero, Bande de confiance, Chiffres clés, Fonctionnalités, Profils, Simulateur, Entités, Étapes, Vérificateur d'acte
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowRight,
   Award,
   BarChart3,
   BellRing,
-  BookOpen,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -38,11 +36,7 @@ import {
   getAdmissionSubjectsForEntity,
 } from '../../data/admissionRefData';
 import { computeMention } from '../../services/rulesEngine';
-import {
-  LANDING_FEATURES,
-  LANDING_PROFILES_SHOWCASE,
-  LANDING_STEPS,
-} from '../../data/landingData';
+import { getLandingCopy } from '../../i18n/landingTranslations';
 import { AcademicDecision, EntityCode, UserRole } from '../../types/academic';
 import { OfficialSealSvg, QrCodeSvg } from '../ui/OfficialGraphics';
 
@@ -57,6 +51,15 @@ const FEATURE_ICONS = [
   History,
   CalendarDays,
   Megaphone,
+];
+
+const CANDIDATE_STEP_ICONS = [
+  MailCheck,
+  UserCheck,
+  Upload,
+  Building2,
+  FileText,
+  Award,
 ];
 
 function useCountUp(target: number, active: boolean, durationMs = 900) {
@@ -90,8 +93,16 @@ function useCountUp(target: number, active: boolean, durationMs = 900) {
 }
 
 export const LandingInteractiveSections: React.FC = () => {
-  const { db, isAuthenticated, openLoginScreen, enterWorkspace, quickDemoLogin } =
-    useGP7();
+  const {
+    db,
+    isAuthenticated,
+    openLoginScreen,
+    enterWorkspace,
+    quickDemoLogin,
+    language,
+  } = useGP7();
+
+  const copy = getLandingCopy(language);
 
   // Stats calculées en direct depuis la base GP7
   const liveStats = useMemo(() => {
@@ -148,9 +159,9 @@ export const LandingInteractiveSections: React.FC = () => {
   >('ETUDIANT');
   const currentProfile = useMemo(
     () =>
-      LANDING_PROFILES_SHOWCASE.find((p) => p.id === activeProfileTab) ||
-      LANDING_PROFILES_SHOWCASE[0],
-    [activeProfileTab]
+      copy.profiles.items.find((p) => p.id === activeProfileTab) ||
+      copy.profiles.items[0],
+    [copy.profiles.items, activeProfileTab]
   );
 
   // Simulateur « Moteur de règles académiques »
@@ -168,29 +179,30 @@ export const LandingInteractiveSections: React.FC = () => {
     let decision: AcademicDecision = 'EN_ATTENTE';
     let raison = '';
     const mention = computeMention(simMoyenne, cfg);
+    const r = copy.simulator.reasons;
 
     if (simEntity === 'FAMV' || simEntity === 'FLA') {
       if (simMoyenne >= cfg.seuilSucces) {
         decision = 'SUCCES';
-        raison = `Moyenne ${simMoyenne.toFixed(2)} ≥ ${cfg.seuilSucces}/100 (seuil ${cfg.sigle}) → Passage au niveau supérieur autorisé.`;
+        raison = r.cohortPass(simMoyenne.toFixed(2), cfg.seuilSucces, cfg.sigle);
       } else if (simMoyenne >= cfg.seuilRepriseMin) {
         decision = 'REPRISE';
-        raison = `Moyenne ${simMoyenne.toFixed(2)} comprise entre ${cfg.seuilRepriseMin} et ${cfg.seuilRepriseMax} → Reprise obligatoire lors de la session Juillet–Septembre.`;
+        raison = r.cohortRetake(simMoyenne.toFixed(2), cfg.seuilRepriseMin, cfg.seuilRepriseMax);
       } else {
         decision = 'ECHEC';
-        raison = `Moyenne ${simMoyenne.toFixed(2)} < ${cfg.seuilEchec}/100 → Échec réglementaire en régime Cohorte (${cfg.sigle}).`;
+        raison = r.cohortFail(simMoyenne.toFixed(2), cfg.seuilEchec, cfg.sigle);
       }
     } else if (simEntity === 'IERAH') {
       if (simCycle === 'PROPEDEUTIQUE') {
         if (simMoyenne >= cfg.seuilSucces) {
           decision = 'SUCCES';
-          raison = `Niveau 1 validé avec M = ${simMoyenne.toFixed(2)} ≥ ${cfg.seuilSucces} → Accès aux options de spécialité.`;
+          raison = r.ierahPropaPass(simMoyenne.toFixed(2), cfg.seuilSucces);
         } else if (simMoyenne >= cfg.seuilRepriseMin) {
           decision = 'REPRISE';
-          raison = `M = ${simMoyenne.toFixed(2)} dans l’intervalle [${cfg.seuilRepriseMin} ; ${cfg.seuilRepriseMax}[ → Reprise requise sur les cours non validés.`;
+          raison = r.ierahPropaRetake(simMoyenne.toFixed(2), cfg.seuilRepriseMin, cfg.seuilRepriseMax);
         } else {
           decision = 'ECHEC';
-          raison = `M = ${simMoyenne.toFixed(2)} < ${cfg.seuilRepriseMin} et taux de validation insuffisant (< ${cfg.tauxReussiteApresRepriseMin} %) → Échec.`;
+          raison = r.ierahPropaFail(simMoyenne.toFixed(2), cfg.seuilRepriseMin, cfg.tauxReussiteApresRepriseMin);
         }
       } else {
         if (
@@ -199,41 +211,40 @@ export const LandingInteractiveSections: React.FC = () => {
           simMoyenne >= cfg.seuilSucces
         ) {
           decision = 'SUCCES';
-          raison = `${simCoursReussis} cours réussis (norme ${cfg.coursMinSpecialite} à ${cfg.coursMaxSpecialite} cours) et M = ${simMoyenne.toFixed(2)} → Succès en spécialité.`;
+          raison = r.ierahSpecPass(simCoursReussis, cfg.coursMinSpecialite, cfg.coursMaxSpecialite, simMoyenne.toFixed(2));
         } else if (simCoursReussis < Math.ceil(cfg.coursMinSpecialite * 0.5)) {
           decision = 'ECHEC';
-          raison = `Moins de ${cfg.tauxReussiteApresRepriseMin} % des cours requis validés (${simCoursReussis} cours réussis) → Échec en spécialité.`;
+          raison = r.ierahSpecFail(cfg.tauxReussiteApresRepriseMin, simCoursReussis);
         } else {
           decision = 'REPRISE';
-          raison = `${simCoursReussis} cours réussis / ${cfg.coursMinSpecialite} requis (M = ${simMoyenne.toFixed(2)}) → Reprise requise sur les unités ajournées.`;
+          raison = r.ierahSpecRetake(simCoursReussis, cfg.coursMinSpecialite, simMoyenne.toFixed(2));
         }
       }
     } else {
-      // FASCH
       if (simReprisesCours >= cfg.maxReprisesParCours) {
         decision = 'DOSSIER_FERME';
-        raison = `Plafond atteint : ${simReprisesCours} reprises échouées sur un même cours (max ${cfg.maxReprisesParCours} selon règlement FASCH) → Fermeture réglementaire du dossier.`;
+        raison = r.faschClosed(simReprisesCours, cfg.maxReprisesParCours);
       } else if (simCycle === 'PROPEDEUTIQUE') {
         if (simCoursReussis >= cfg.coursReussisNiveau1 && simMoyenne >= cfg.seuilSucces) {
           decision = 'SUCCES';
-          raison = `${simCoursReussis} cours validés (≥ ${cfg.coursReussisNiveau1} requis en préparatoire) avec M = ${simMoyenne.toFixed(2)} → Passage en spécialité.`;
+          raison = r.faschPropaPass(simCoursReussis, cfg.coursReussisNiveau1, simMoyenne.toFixed(2));
         } else if (simCoursReussis >= Math.max(4, cfg.coursReussisNiveau1 - 3)) {
           decision = 'REPRISE';
-          raison = `${simCoursReussis}/${cfg.coursReussisNiveau1} cours réussis → Reprise requise (dans la limite de ${cfg.maxReprisesParCours} tentatives par cours).`;
+          raison = r.faschPropaRetake(simCoursReussis, cfg.coursReussisNiveau1, cfg.maxReprisesParCours);
         } else {
           decision = 'ECHEC';
-          raison = `Seulement ${simCoursReussis}/${cfg.coursReussisNiveau1} cours validés → Critères du niveau préparatoire FASCH non atteints.`;
+          raison = r.faschPropaFail(simCoursReussis, cfg.coursReussisNiveau1);
         }
       } else {
         if (simCredits >= cfg.creditsRequisNiveau && simMoyenne >= cfg.seuilSucces) {
           decision = 'SUCCES';
-          raison = `${simCredits} crédits acquis (≥ ${cfg.creditsRequisNiveau} requis) et M = ${simMoyenne.toFixed(2)} → Niveau de spécialité validé.`;
+          raison = r.faschSpecPass(simCredits, cfg.creditsRequisNiveau, simMoyenne.toFixed(2));
         } else if (simCredits >= 18) {
           decision = 'REPRISE';
-          raison = `${simCredits}/${cfg.creditsRequisNiveau} crédits cumulés → Reprise requise pour atteindre les ${cfg.creditsRequisNiveau} crédits réglementaires.`;
+          raison = r.faschSpecRetake(simCredits, cfg.creditsRequisNiveau);
         } else {
           decision = 'ECHEC';
-          raison = `${simCredits} crédits cumulés (< ${cfg.creditsRequisNiveau} requis) → Échec au niveau de spécialité FASCH.`;
+          raison = r.faschSpecFail(simCredits, cfg.creditsRequisNiveau);
         }
       }
     }
@@ -247,6 +258,7 @@ export const LandingInteractiveSections: React.FC = () => {
     simCredits,
     simCoursReussis,
     simReprisesCours,
+    copy.simulator.reasons,
   ]);
 
   // Vérificateur public d'acte académique
@@ -299,11 +311,11 @@ export const LandingInteractiveSections: React.FC = () => {
               className="font-display mt-4 font-extrabold tracking-tight text-[#0F172A] dark:text-white"
               style={{ fontSize: 'clamp(2.15rem, 4vw, 3.4rem)', lineHeight: 1.08 }}
             >
-              La gestion académique officielle, rigoureuse et unifiée.
+              {copy.hero.title}
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-[#475569] sm:text-lg dark:text-slate-300">
-              GP7 Web centralise les dossiers étudiants, les admissions UEH, les inscriptions pédagogiques, les délibérations multi-entités et la délivrance d’actes vérifiables par QR code.
+              {copy.hero.subtitle}
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -313,7 +325,7 @@ export const LandingInteractiveSections: React.FC = () => {
                   onClick={enterWorkspace}
                   className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
-                  <span>Accéder à mon espace</span>
+                  <span>{copy.nav.enterWorkspace}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               ) : (
@@ -324,7 +336,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <LogIn className="h-4 w-4" />
-                    <span>Se connecter ou Créer un compte</span>
+                    <span>{copy.nav.loginShort}</span>
                   </button>
 
                   <button
@@ -333,7 +345,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[#14307A] bg-white px-5 py-3 text-sm font-semibold text-[#14307A] transition-colors hover:bg-[#EEF4FF] dark:border-blue-400 dark:bg-[#11192C] dark:text-blue-300 dark:hover:bg-slate-800"
                   >
                     <UserPlus className="h-4 w-4" />
-                    <span>Créer un compte candidat</span>
+                    <span>{copy.nav.createCandidate}</span>
                   </button>
                 </>
               )}
@@ -343,7 +355,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 onClick={() => scrollToSection('entites')}
                 className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm font-semibold text-[#0F172A] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-100 dark:hover:border-blue-400"
               >
-                <span>Admission UEH</span>
+                <span>{copy.hero.admissionBtn}</span>
               </button>
             </div>
 
@@ -354,7 +366,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
               >
                 <QrCode className="h-3.5 w-3.5" />
-                <span>Vérifier l’authenticité d’un diplôme ou relevé</span>
+                <span>{copy.hero.verifyLink}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -362,21 +374,21 @@ export const LandingInteractiveSections: React.FC = () => {
             {/* Repères factuels sans empilement de badges */}
             <dl className="mt-8 grid grid-cols-3 gap-4 border-t border-[#E3E8EF] pt-6 text-xs dark:border-slate-800">
               <div>
-                <dt className="text-[#64748B] dark:text-slate-400">Régimes gérés</dt>
+                <dt className="text-[#64748B] dark:text-slate-400">{copy.hero.systemsLabel}</dt>
                 <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
-                  Cohorte & Crédit
+                  {copy.hero.systemsValue}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B] dark:text-slate-400">Contrôles natifs</dt>
+                <dt className="text-[#64748B] dark:text-slate-400">{copy.hero.controlsLabel}</dt>
                 <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
-                  Notes 3 & 5 actives
+                  {copy.hero.controlsValue}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B] dark:text-slate-400">Traçabilité</dt>
+                <dt className="text-[#64748B] dark:text-slate-400">{copy.hero.traceabilityLabel}</dt>
                 <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
-                  Audit & QR officiel
+                  {copy.hero.traceabilityValue}
                 </dd>
               </div>
             </dl>
@@ -390,11 +402,11 @@ export const LandingInteractiveSections: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <OfficialSealSvg className="h-6 w-6" />
                   <span className="font-display text-xs font-bold text-[#14307A] dark:text-white">
-                    GP7 Web · Cockpit Registraire DReg
+                    {copy.hero.mockupHeader}
                   </span>
                 </div>
                 <span className="font-mono-tabular text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-                  Année {db.platformConfig.anneeAcademiqueActive}
+                  {copy.hero.mockupYearPrefix} {db.platformConfig.anneeAcademiqueActive}
                 </span>
               </div>
 
@@ -402,7 +414,7 @@ export const LandingInteractiveSections: React.FC = () => {
               <div className="mt-4 grid grid-cols-3 gap-2.5">
                 <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/70">
                   <div className="text-[10px] font-semibold text-[#64748B] uppercase dark:text-slate-400">
-                    Étudiants
+                    {copy.hero.kpiStudents}
                   </div>
                   <div className="font-mono-tabular mt-1 text-lg font-extrabold text-[#0F172A] dark:text-white">
                     {liveStats.students}
@@ -410,7 +422,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 </div>
                 <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/70">
                   <div className="text-[10px] font-semibold text-[#64748B] uppercase dark:text-slate-400">
-                    Unités d’ens.
+                    {copy.hero.kpiCourses}
                   </div>
                   <div className="font-mono-tabular mt-1 text-lg font-extrabold text-[#14307A] dark:text-blue-400">
                     {liveStats.courses}
@@ -418,7 +430,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 </div>
                 <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/70">
                   <div className="text-[10px] font-semibold text-[#64748B] uppercase dark:text-slate-400">
-                    Actes QR
+                    {copy.hero.kpiActs}
                   </div>
                   <div className="font-mono-tabular mt-1 text-lg font-extrabold text-[#0E9F6E]">
                     {liveStats.acts}
@@ -431,10 +443,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 <div className="rounded-xl border border-[#E3E8EF] bg-white p-3.5 sm:col-span-7 dark:border-slate-800 dark:bg-slate-900/40">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-[#14307A] dark:text-blue-300">
-                      Aperçu dossier type (fictif)
+                      {copy.hero.sampleRecordTitle}
                     </span>
                     <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0E9F6E] dark:bg-emerald-950/60">
-                      Note 3 & 5 OK
+                      {copy.hero.sampleRecordBadge}
                     </span>
                   </div>
                   <div className="mt-2 font-display text-sm font-bold text-[#0F172A] dark:text-white">
@@ -445,21 +457,21 @@ export const LandingInteractiveSections: React.FC = () => {
                   </div>
                   <div className="mt-3 space-y-1.5 border-t border-[#E3E8EF] pt-2.5 text-[11px] dark:border-slate-800">
                     <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">Entité :</span>
+                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleEntityLabel}</span>
                       <span className="font-semibold text-[#0F172A] dark:text-slate-200">
-                        FAMV (Cohorte)
+                        FAMV ({copy.entitiesSection.cohortLabel})
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">Niveau :</span>
+                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleLevelLabel}</span>
                       <span className="font-semibold text-[#0F172A] dark:text-slate-200">
-                        Propédeutique
+                        {copy.hero.sampleLevelValue}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">Décision :</span>
+                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleDecisionLabel}</span>
                       <span className="font-semibold text-[#0E9F6E]">
-                        Passage autorisé
+                        {copy.hero.sampleDecisionValue}
                       </span>
                     </div>
                   </div>
@@ -468,10 +480,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 <div className="flex flex-col justify-between rounded-xl border border-[#C9971C]/40 bg-gradient-to-br from-[#FFFDF7] to-white p-3.5 sm:col-span-5 dark:border-[#C9971C]/30 dark:from-slate-900 dark:to-[#11192C]">
                   <div>
                     <div className="text-[10px] font-bold tracking-wider text-[#9A7010] uppercase dark:text-[#F3D37A]">
-                      Acte officiel A4
+                      {copy.hero.sampleActKicker}
                     </div>
                     <div className="font-serif-official mt-1 text-xs font-bold text-[#0F172A] dark:text-white">
-                      Diplôme & Relevé sécurisés
+                      {copy.hero.sampleActTitle}
                     </div>
                     <div className="font-mono-tabular mt-1 truncate text-[10px] text-[#475569] dark:text-slate-400">
                       UEH-DREG-FAMV-2025-00000
@@ -480,7 +492,7 @@ export const LandingInteractiveSections: React.FC = () => {
                   <div className="mt-3 flex items-end justify-between gap-2">
                     <QrCodeSvg value="SPECIMEN-DREG-UEH-GP7" size={58} />
                     <span className="text-[10px] font-semibold text-[#0E9F6E]">
-                      Spécimen QR
+                      {copy.hero.sampleQrTag}
                     </span>
                   </div>
                 </div>
@@ -494,7 +506,7 @@ export const LandingInteractiveSections: React.FC = () => {
       <section className="border-b border-[#E3E8EF] bg-white py-6 dark:border-slate-800 dark:bg-[#11192C]">
         <div className="mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-4 px-4 sm:px-6 lg:flex-row">
           <p className="text-center text-xs font-semibold tracking-wide text-[#475569] uppercase lg:text-left dark:text-slate-400">
-            Déployé en phase pilote dans 4 entités de l’Université d’État d’Haïti
+            {copy.trust.headline}
           </p>
           <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-4 lg:w-auto lg:gap-6">
             {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
@@ -527,10 +539,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 {animStudents}
               </div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A] dark:text-white">
-                Dossiers étudiants
+                {copy.stats.studentsLabel}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                Immatriculés sur 4 entités
+                {copy.stats.studentsSub}
               </div>
             </div>
 
@@ -539,10 +551,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 {animCourses}
               </div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A] dark:text-white">
-                Cours référencés
+                {copy.stats.coursesLabel}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                Obligatoires & optionnels
+                {copy.stats.coursesSub}
               </div>
             </div>
 
@@ -551,10 +563,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 {animActs}
               </div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A] dark:text-white">
-                Actes académiques
+                {copy.stats.actsLabel}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                Vérifiables par code QR
+                {copy.stats.actsSub}
               </div>
             </div>
 
@@ -563,10 +575,10 @@ export const LandingInteractiveSections: React.FC = () => {
                 {animEntities}
               </div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A] dark:text-white">
-                Entités pilotes
+                {copy.stats.entitiesLabel}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                Règlements propres actifs
+                {copy.stats.entitiesSub}
               </div>
             </div>
 
@@ -575,16 +587,16 @@ export const LandingInteractiveSections: React.FC = () => {
                 {animPassRate} %
               </div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A] dark:text-white">
-                Parcours réguliers
+                {copy.stats.passRateLabel}
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                En cours ou diplômés
+                {copy.stats.passRateSub}
               </div>
             </div>
           </div>
 
           <p className="mt-4 text-center text-[11px] text-[#64748B] dark:text-slate-400">
-            Données de démonstration calculées en direct depuis la base pilote de GP7 Web.
+            {copy.stats.footnote}
           </p>
         </div>
       </section>
@@ -597,18 +609,18 @@ export const LandingInteractiveSections: React.FC = () => {
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-              Couverture fonctionnelle complète
+              {copy.features.kicker}
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Dix modules intégrés de l’admission jusqu’au diplôme
+              {copy.features.title}
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
-              Chaque étape de la vie universitaire est encadrée par les règles de l’UEH afin d’éliminer les doubles saisies et de sécuriser les décisions académiques.
+              {copy.features.subtitle}
             </p>
           </div>
 
           <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {LANDING_FEATURES.map((feat, idx) => {
+            {copy.features.items.map((feat, idx) => {
               const Icon = FEATURE_ICONS[idx] || ClipboardCheck;
               const isFeatured = idx === 0 || idx === 3;
               return (
@@ -650,24 +662,24 @@ export const LandingInteractiveSections: React.FC = () => {
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div className="max-w-2xl">
               <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-                Ergonomie adaptée au rôle
+                {copy.profiles.kicker}
               </div>
               <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-                Un espace conçu pour chaque profil universitaire
+                {copy.profiles.title}
               </h2>
             </div>
             <p className="max-w-md text-xs leading-relaxed text-[#475569] dark:text-slate-400">
-              Sélectionnez un profil ci-dessous pour découvrir son interface dédiée et ses outils quotidiens.
+              {copy.profiles.subtitle}
             </p>
           </div>
 
           {/* Onglets interactifs */}
           <div
             role="tablist"
-            aria-label="Profils GP7 Web"
+            aria-label={copy.profiles.title}
             className="mt-8 flex flex-wrap gap-2"
           >
-            {LANDING_PROFILES_SHOWCASE.map((prof) => {
+            {copy.profiles.items.map((prof) => {
               const active = prof.id === activeProfileTab;
               return (
                 <button
@@ -713,7 +725,7 @@ export const LandingInteractiveSections: React.FC = () => {
                   onClick={() => quickDemoLogin(currentProfile.id as UserRole, true)}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
-                  <span>Tester l’espace {currentProfile.onglet}</span>
+                  <span>{copy.profiles.testSpacePrefix} {currentProfile.onglet}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -727,7 +739,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     {currentProfile.ecranExemple}
                   </span>
                   <span className="rounded bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                    Vue {currentProfile.onglet}
+                    {copy.profiles.viewPrefix} {currentProfile.onglet}
                   </span>
                 </div>
                 <div className="mt-3 space-y-2.5">
@@ -769,17 +781,21 @@ export const LandingInteractiveSections: React.FC = () => {
             <div className="lg:col-span-5">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
                 <Sliders className="h-3.5 w-3.5" />
-                <span>Moteur de règles académiques</span>
+                <span>{copy.simulator.kicker}</span>
               </div>
               <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-                Simulez les décisions selon chaque règlement d’entité
+                {copy.simulator.title}
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
-                GP7 Web intègre les seuils propres aux systèmes Cohorte (FAMV, FLA) et Crédit (IERAH/ISSERS, FASCH). Testez en direct l’évaluation d’un dossier.
+                {copy.simulator.subtitle}
               </p>
               <div className="mt-6 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
                 <div className="font-bold text-[#0F172A] dark:text-white">
-                  Règlement actif : {simResult.cfg.sigle} ({simResult.cfg.systeme})
+                  {copy.simulator.activeRuleLabel} {simResult.cfg.sigle} (
+                  {simResult.cfg.systeme === 'COHORTE'
+                    ? copy.entitiesSection.cohortLabel
+                    : copy.entitiesSection.creditLabel}
+                  )
                 </div>
                 <p className="mt-1 leading-relaxed">{simResult.cfg.reglementResume}</p>
               </div>
@@ -792,7 +808,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     htmlFor="sim-entity"
                     className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
-                    Entité universitaire
+                    {copy.simulator.entityLabel}
                   </label>
                   <select
                     id="sim-entity"
@@ -800,10 +816,10 @@ export const LandingInteractiveSections: React.FC = () => {
                     onChange={(e) => setSimEntity(e.target.value as EntityCode)}
                     className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
                   >
-                    <option value="FAMV">FAMV — Agronomie & Médecine Vétérinaire (Cohorte)</option>
-                    <option value="FLA">FLA — Linguistique Appliquée (Cohorte)</option>
-                    <option value="IERAH">IERAH/ISSERS — Études Africaines (Crédit)</option>
-                    <option value="FASCH">FASCH — Sciences Humaines (Crédit)</option>
+                    <option value="FAMV">{copy.simulator.entityOptions.FAMV}</option>
+                    <option value="FLA">{copy.simulator.entityOptions.FLA}</option>
+                    <option value="IERAH">{copy.simulator.entityOptions.IERAH}</option>
+                    <option value="FASCH">{copy.simulator.entityOptions.FASCH}</option>
                   </select>
                 </div>
 
@@ -812,7 +828,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     htmlFor="sim-cycle"
                     className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
-                    Cycle / Niveau évalué
+                    {copy.simulator.cycleLabel}
                   </label>
                   <select
                     id="sim-cycle"
@@ -822,8 +838,8 @@ export const LandingInteractiveSections: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
                   >
-                    <option value="PROPEDEUTIQUE">Propédeutique / Niveau 1</option>
-                    <option value="SPECIALITE">Spécialité / Licence</option>
+                    <option value="PROPEDEUTIQUE">{copy.simulator.cyclePropa}</option>
+                    <option value="SPECIALITE">{copy.simulator.cycleSpec}</option>
                   </select>
                 </div>
 
@@ -833,7 +849,7 @@ export const LandingInteractiveSections: React.FC = () => {
                       htmlFor="sim-moyenne"
                       className="font-semibold text-[#0F172A] dark:text-slate-200"
                     >
-                      Moyenne générale obtenue (sur 100)
+                      {copy.simulator.avgLabel}
                     </label>
                     <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
                       {simMoyenne.toFixed(1)} / 100
@@ -859,10 +875,10 @@ export const LandingInteractiveSections: React.FC = () => {
                           htmlFor="sim-cours"
                           className="font-semibold text-[#0F172A] dark:text-slate-200"
                         >
-                          Cours réussis
+                          {copy.simulator.passedCoursesLabel}
                         </label>
                         <span className="font-mono-tabular font-bold text-[#0F172A] dark:text-white">
-                          {simCoursReussis} cours
+                          {simCoursReussis} {copy.simulator.passedCoursesUnit}
                         </span>
                       </div>
                       <input
@@ -885,10 +901,10 @@ export const LandingInteractiveSections: React.FC = () => {
                               htmlFor="sim-credits"
                               className="font-semibold text-[#0F172A] dark:text-slate-200"
                             >
-                              Crédits cumulés
+                              {copy.simulator.creditsLabel}
                             </label>
                             <span className="font-mono-tabular font-bold text-[#0F172A] dark:text-white">
-                              {simCredits} cr.
+                              {simCredits} {copy.simulator.creditsUnit}
                             </span>
                           </div>
                           <input
@@ -909,10 +925,10 @@ export const LandingInteractiveSections: React.FC = () => {
                               htmlFor="sim-reprises"
                               className="font-semibold text-[#0F172A] dark:text-slate-200"
                             >
-                              Nombre d’échecs/reprises sur un même cours
+                              {copy.simulator.retakesLabel}
                             </label>
                             <span className="font-mono-tabular font-bold text-[#C8102E] dark:text-rose-400">
-                              {simReprisesCours} / 3 max
+                              {simReprisesCours} {copy.simulator.retakesMaxSuffix}
                             </span>
                           </div>
                           <input
@@ -948,16 +964,16 @@ export const LandingInteractiveSections: React.FC = () => {
                     )}
                     <span className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
                       {simResult.decision === 'SUCCES'
-                        ? 'Décision : Succès / Admis'
+                        ? copy.simulator.decisionSuccess
                         : simResult.decision === 'REPRISE'
-                          ? 'Décision : Reprise requise'
+                          ? copy.simulator.decisionRetake
                           : simResult.decision === 'DOSSIER_FERME'
-                            ? 'Décision : Dossier fermé (règlement)'
-                            : 'Décision : Échec'}
+                            ? copy.simulator.decisionClosed
+                            : copy.simulator.decisionFail}
                     </span>
                   </div>
                   <span className="rounded-lg bg-[#E8EEFB] px-2.5 py-1 text-xs font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                    Mention : {simResult.mention}
+                    {copy.simulator.mentionPrefix} {simResult.mention}
                   </span>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
@@ -977,10 +993,10 @@ export const LandingInteractiveSections: React.FC = () => {
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-              Périmètre pilote UEH
+              {copy.entitiesSection.kicker}
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Quatre entités académiques configurées dans GP7 Web
+              {copy.entitiesSection.title}
             </h2>
           </div>
 
@@ -1009,31 +1025,43 @@ export const LandingInteractiveSections: React.FC = () => {
                             : 'bg-amber-50 text-[#92400E] dark:bg-amber-950/60 dark:text-amber-300'
                         }`}
                       >
-                        Régime {cfg.systeme === 'COHORTE' ? 'Cohorte' : 'Crédit'}
+                        {copy.entitiesSection.regimePrefix}{' '}
+                        {cfg.systeme === 'COHORTE'
+                          ? copy.entitiesSection.cohortLabel
+                          : copy.entitiesSection.creditLabel}
                       </span>
                     </div>
 
                     <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-[#E3E8EF] pt-4 text-xs dark:border-slate-800">
                       <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">Propédeutique</dt>
+                        <dt className="text-[#64748B] dark:text-slate-400">
+                          {copy.entitiesSection.propaLabel}
+                        </dt>
                         <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-slate-200">
                           {cfg.propedeutiqueDuree}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">Spécialités</dt>
+                        <dt className="text-[#64748B] dark:text-slate-400">
+                          {copy.entitiesSection.specLabel}
+                        </dt>
                         <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-slate-200">
-                          {cfg.specialiteOptionsCount} options · {cfg.specialiteDuree}
+                          {cfg.specialiteOptionsCount} {copy.entitiesSection.optionsWord} ·{' '}
+                          {cfg.specialiteDuree}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">Périodes</dt>
+                        <dt className="text-[#64748B] dark:text-slate-400">
+                          {copy.entitiesSection.periodsLabel}
+                        </dt>
                         <dd className="mt-0.5 font-semibold text-[#0F172A] dark:text-slate-200">
                           {cfg.periodesDescription}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">Seuil de succès</dt>
+                        <dt className="text-[#64748B] dark:text-slate-400">
+                          {copy.entitiesSection.passThresholdLabel}
+                        </dt>
                         <dd className="font-mono-tabular mt-0.5 font-semibold text-[#0E9F6E]">
                           M ≥ {cfg.seuilSucces} / 100
                         </dd>
@@ -1048,17 +1076,20 @@ export const LandingInteractiveSections: React.FC = () => {
               );
             })}
           </div>
-          <div id="admission-ueh" className="mt-8 space-y-6 rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]">
+          <div
+            id="admission-ueh"
+            className="mt-8 space-y-6 rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]"
+          >
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E3E8EF] pb-4 dark:border-slate-800">
               <div>
                 <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-                  Portail unifié Concours &amp; Admissions UEH
+                  {copy.entitiesSection.admissionKicker}
                 </div>
                 <h3 className="font-display mt-1 text-lg font-extrabold text-[#0F172A] dark:text-white">
-                  Entités ouvertes, parcours candidat en 6 étapes &amp; conseils pratiques
+                  {copy.entitiesSection.admissionTitle}
                 </h3>
                 <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                  Créez votre compte candidat, vérifiez votre courriel, complétez votre dossier (max 3 choix) et suivez vos résultats directement dans GP7 Web.
+                  {copy.entitiesSection.admissionSubtitle}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1067,7 +1098,11 @@ export const LandingInteractiveSections: React.FC = () => {
                   onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen('register'))}
                   className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
-                  <span>{isAuthenticated ? 'Accéder aux admissions' : 'Se connecter ou Créer un compte'}</span>
+                  <span>
+                    {isAuthenticated
+                      ? copy.entitiesSection.accessAdmissionsBtn
+                      : copy.nav.loginOrRegister}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -1076,7 +1111,7 @@ export const LandingInteractiveSections: React.FC = () => {
             {/* Explorateur interactif des entités & programmes ouverts */}
             <div>
               <div className="mb-2.5 text-xs font-bold text-[#0F172A] dark:text-white">
-                Entités et programmes disponibles (cliquez sur une entité pour voir ses options et épreuves)
+                {copy.entitiesSection.explorerLabel}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
@@ -1111,16 +1146,21 @@ export const LandingInteractiveSections: React.FC = () => {
                               : 'text-[#C8102E] dark:text-rose-400'
                           }`}
                         >
-                          {isOpen ? 'Inscriptions ouvertes' : 'Fermées'}
+                          {isOpen ? copy.entitiesSection.openStatus : copy.entitiesSection.closedStatus}
                         </span>
                       </div>
                       <div className="mt-1 line-clamp-1 text-[11px] text-[#475569] dark:text-slate-300">
                         {cfg.nomComplet}
                       </div>
                       <div className="mt-2 flex w-full items-center justify-between text-[11px] text-[#64748B] dark:text-slate-400">
-                        <span>Vacations : {shifts.join(' / ')}</span>
+                        <span>
+                          {copy.entitiesSection.shiftsLabel} {shifts.join(' / ')}
+                        </span>
                         <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
-                          {optList.length} programme{optList.length > 1 ? 's' : ''}
+                          {optList.length}{' '}
+                          {optList.length > 1
+                            ? copy.entitiesSection.programsWord
+                            : copy.entitiesSection.programWord}
                         </span>
                       </div>
                     </button>
@@ -1145,10 +1185,12 @@ export const LandingInteractiveSections: React.FC = () => {
                         {previewCfg.sigle} — {previewCfg.nomComplet} ({previewCfg.adresse})
                       </div>
                       <div className="text-[#475569] dark:text-slate-300">
-                        <strong>Programmes / options :</strong> {previewOptions.join(' · ')}
+                        <strong>{copy.entitiesSection.programsOptionsLabel}</strong>{' '}
+                        {previewOptions.join(' · ')}
                       </div>
                       <div className="text-[#64748B] dark:text-slate-400">
-                        <strong>Épreuves d’admission :</strong> {previewSubjects.join(' · ')}
+                        <strong>{copy.entitiesSection.examSubjectsLabel}</strong>{' '}
+                        {previewSubjects.join(' · ')}
                       </div>
                     </div>
                     <button
@@ -1160,8 +1202,8 @@ export const LandingInteractiveSections: React.FC = () => {
                       <UserPlus className="h-3.5 w-3.5" />
                       <span>
                         {isAuthenticated
-                          ? `Postuler à ${previewCfg.sigle}`
-                          : 'Créer un compte candidat'}
+                          ? `${copy.entitiesSection.applyToPrefix} ${previewCfg.sigle}`
+                          : copy.nav.createCandidate}
                       </span>
                     </button>
                   </div>
@@ -1172,54 +1214,11 @@ export const LandingInteractiveSections: React.FC = () => {
             {/* 6 étapes du parcours candidat */}
             <div className="border-t border-[#E3E8EF] pt-5 dark:border-slate-800">
               <h4 className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
-                6 étapes pour soumettre votre candidature à l’UEH
+                {copy.entitiesSection.stepsTitle}
               </h4>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  {
-                    num: '1',
-                    titre: 'Créez votre compte',
-                    texte:
-                      'Utilisez « Se connecter ou Créer un compte » avec un e-mail valide et un mot de passe sécurisé. Confirmez votre adresse via le lien envoyé automatiquement.',
-                    Icon: MailCheck,
-                  },
-                  {
-                    num: '2',
-                    titre: 'Complétez votre profil',
-                    texte:
-                      'Renseignez vos informations personnelles, adresse (département et commune) et détails de scolarité secondaire et universitaire.',
-                    Icon: UserCheck,
-                  },
-                  {
-                    num: '3',
-                    titre: 'Téléchargez vos documents',
-                    texte:
-                      'Préparez et importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU aux formats PDF, JPG ou PNG (≤ 2 MB).',
-                    Icon: Upload,
-                  },
-                  {
-                    num: '4',
-                    titre: 'Choisissez votre entité et programme',
-                    texte:
-                      'Consultez les entités disponibles, sélectionnez la filière souhaitée et votre vacation (AM/PM) avec vos références SEQ/TILL.',
-                    Icon: Building2,
-                  },
-                  {
-                    num: '5',
-                    titre: 'Soumettez votre candidature',
-                    texte:
-                      'Vérifiez toutes vos données puis validez l’envoi. Un e-mail avec votre numéro de dossier officiel à conserver vous est envoyé.',
-                    Icon: FileText,
-                  },
-                  {
-                    num: '6',
-                    titre: 'Suivez votre candidature',
-                    texte:
-                      'Connectez-vous régulièrement pour suivre la validation, votre affectation de salle et la publication des résultats d’admission.',
-                    Icon: Award,
-                  },
-                ].map((etape) => {
-                  const StepIcon = etape.Icon;
+                {copy.entitiesSection.steps6.map((etape, idx) => {
+                  const StepIcon = CANDIDATE_STEP_ICONS[idx] || FileText;
                   return (
                     <div
                       key={etape.num}
@@ -1227,7 +1226,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-mono-tabular text-xs font-extrabold text-[#14307A] dark:text-blue-400">
-                          Étape {etape.num}
+                          {copy.entitiesSection.stepWord} {etape.num}
                         </span>
                         <StepIcon className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                       </div>
@@ -1247,50 +1246,14 @@ export const LandingInteractiveSections: React.FC = () => {
             <div className="border-t border-[#E3E8EF] pt-5 dark:border-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
-                  Conseils pratiques pour votre inscription
+                  {copy.entitiesSection.tipsTitle}
                 </h4>
                 <span className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                  7 recommandations officielles à suivre avant et après validation
+                  {copy.entitiesSection.tipsSubtitle}
                 </span>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {[
-                  {
-                    num: '1',
-                    titre: 'Lire attentivement les instructions',
-                    detail: 'Prenez le temps de lire toutes les consignes avant de commencer pour éviter toute erreur.',
-                  },
-                  {
-                    num: '2',
-                    titre: 'Utiliser une adresse e-mail valide',
-                    detail: 'Renseignez une boîte consultée régulièrement pour recevoir confirmations et résultats.',
-                  },
-                  {
-                    num: '3',
-                    titre: 'Préparer les documents nécessaires',
-                    detail: 'Rassemblez actes, diplômes, photos et reçu bancaire à l’avance sans retard.',
-                  },
-                  {
-                    num: '4',
-                    titre: 'Respecter les délais',
-                    detail: 'Soumettez votre dossier bien avant la date limite pour éviter les blocages de dernière minute.',
-                  },
-                  {
-                    num: '5',
-                    titre: 'Vérifier les informations',
-                    detail: 'Relisez attentivement chaque champ saisi afin d’assurer leur exactitude complète.',
-                  },
-                  {
-                    num: '6',
-                    titre: 'Imprimer et conserver la fiche',
-                    detail: 'Imprimez votre fiche de préinscription avec votre numéro de dossier immédiatement après l’envoi.',
-                  },
-                  {
-                    num: '7',
-                    titre: 'Rester attentif aux communications',
-                    detail: 'Surveillez régulièrement votre boîte mail (et les spams) pour convocations et résultats.',
-                  },
-                ].map((c) => (
+                {copy.entitiesSection.tips7.map((c) => (
                   <div
                     key={c.num}
                     className="rounded-xl border border-[#E3E8EF] bg-white p-3 text-[11px] dark:border-slate-800 dark:bg-[#0F172A]/60"
@@ -1308,10 +1271,10 @@ export const LandingInteractiveSections: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-1.5 font-bold text-[#14307A] dark:text-blue-300">
                       <Printer className="h-3.5 w-3.5" />
-                      <span>Prêt à démarrer ?</span>
+                      <span>{copy.entitiesSection.readyTitle}</span>
                     </div>
                     <p className="mt-1 text-[#334155] dark:text-slate-300">
-                      Créez votre compte candidat, confirmez votre e-mail et imprimez votre fiche dès la soumission.
+                      {copy.entitiesSection.readyText}
                     </p>
                   </div>
                   <button
@@ -1320,7 +1283,11 @@ export const LandingInteractiveSections: React.FC = () => {
                     className="mt-2.5 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#14307A] px-3 py-1.5 font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
                   >
                     <BellRing className="h-3.5 w-3.5" />
-                    <span>{isAuthenticated ? 'Mon espace admission' : 'Créer mon compte'}</span>
+                    <span>
+                      {isAuthenticated
+                        ? copy.entitiesSection.myAdmissionSpace
+                        : copy.entitiesSection.createMyAccount}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1337,15 +1304,15 @@ export const LandingInteractiveSections: React.FC = () => {
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
-              Chaîne académique maîtrisée
+              {copy.howItWorks.kicker}
             </div>
             <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-              Comment fonctionne le cycle complet dans GP7 Web
+              {copy.howItWorks.title}
             </h2>
           </div>
 
           <ol className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-5">
-            {LANDING_STEPS.map((st, idx) => (
+            {copy.howItWorks.steps.map((st, idx) => (
               <li
                 key={st.etape}
                 className="relative rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-5 dark:border-slate-800 dark:bg-slate-900/60"
@@ -1354,7 +1321,7 @@ export const LandingInteractiveSections: React.FC = () => {
                   <span className="font-mono-tabular flex h-8 w-8 items-center justify-center rounded-lg bg-[#14307A] text-xs font-bold text-white dark:bg-blue-600">
                     {st.etape}
                   </span>
-                  {idx < LANDING_STEPS.length - 1 && (
+                  {idx < copy.howItWorks.steps.length - 1 && (
                     <ArrowRight className="hidden h-4 w-4 text-[#94A3B8] lg:block" />
                   )}
                 </div>
@@ -1380,18 +1347,18 @@ export const LandingInteractiveSections: React.FC = () => {
             <div className="lg:col-span-5">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
                 <QrCode className="h-3.5 w-3.5" />
-                <span>Service public de vérification</span>
+                <span>{copy.verifyAct.kicker}</span>
               </div>
               <h2 className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
-                Vérifier l’authenticité d’un acte académique
+                {copy.verifyAct.title}
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
-                Employeurs, institutions partenaires et étudiants peuvent contrôler instantanément un diplôme, un relevé de notes ou une attestation à partir de son numéro de série ou de son code QR.
+                {copy.verifyAct.subtitle}
               </p>
 
               <div className="mt-5 space-y-2">
                 <div className="text-xs font-semibold text-[#64748B] dark:text-slate-400">
-                  Exemples de numéros de série à tester :
+                  {copy.verifyAct.examplesLabel}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {sampleActs.map((a) => (
@@ -1415,7 +1382,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     }}
                     className="font-mono-tabular rounded-lg border border-dashed border-[#CBD5E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#64748B] hover:border-[#C8102E] hover:text-[#C8102E] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-400"
                   >
-                    Tester code inexistant
+                    {copy.verifyAct.testUnknownBtn}
                   </button>
                 </div>
               </div>
@@ -1430,7 +1397,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 className="flex flex-col gap-2.5 sm:flex-row"
               >
                 <label htmlFor="public-act-verify" className="sr-only">
-                  Numéro de série ou code QR de l’acte
+                  {copy.verifyAct.inputPlaceholder}
                 </label>
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
@@ -1439,7 +1406,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     type="text"
                     value={actInput}
                     onChange={(e) => setActInput(e.target.value)}
-                    placeholder="Ex. UEH-DREG-FAMV-2025-00101 ou VERIF-FAMV-00101-UEH"
+                    placeholder={copy.verifyAct.inputPlaceholder}
                     className="font-mono-tabular w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-10 pr-3 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
@@ -1448,24 +1415,22 @@ export const LandingInteractiveSections: React.FC = () => {
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <ShieldAlert className="h-4 w-4" />
-                  <span>Vérifier l’acte</span>
+                  <span>{copy.verifyAct.submitBtn}</span>
                 </button>
               </form>
 
               <div aria-live="polite" className="mt-5">
                 {!verifiedActMatch ? (
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
-                    Saisissez un numéro de série ci-dessus pour consulter le registre officiel de la DReg.
+                    {copy.verifyAct.emptyPrompt}
                   </p>
                 ) : !verifiedActMatch.found ? (
                   <div className="rounded-xl border border-[#C8102E]/30 bg-red-50 p-4 text-xs text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
                     <div className="flex items-center gap-2 font-bold">
                       <XCircle className="h-4 w-4 shrink-0" />
-                      <span>Aucun acte enregistré sous la référence « {searchedActQuery} »</span>
+                      <span>{copy.verifyAct.notFoundTitle(searchedActQuery)}</span>
                     </div>
-                    <p className="mt-1">
-                      Vérifiez l’orthographe du numéro de série ou contactez la Direction du Bureau du Registraire pour authentification manuelle.
-                    </p>
+                    <p className="mt-1">{copy.verifyAct.notFoundHint}</p>
                   </div>
                 ) : (
                   <div
@@ -1485,53 +1450,65 @@ export const LandingInteractiveSections: React.FC = () => {
                           )}
                           <span className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
                             {verifiedActMatch.act.statut === 'VALIDE'
-                              ? 'Acte authentique et valide'
-                              : 'Acte révoqué — Non valide'}
+                              ? copy.verifyAct.validTitle
+                              : copy.verifyAct.revokedTitle}
                           </span>
                         </div>
 
                         <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Titulaire</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.holderLabel}
+                            </dt>
                             <dd className="font-bold text-[#0F172A] dark:text-white">
                               {verifiedActMatch.student
                                 ? `${verifiedActMatch.student.prenom} ${verifiedActMatch.student.nom}`
-                                : 'Dossier archivé'}
+                                : copy.verifyAct.archivedFallback}
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Matricule UEH</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.studentCodeLabel}
+                            </dt>
                             <dd className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
                               {verifiedActMatch.student?.codeEtudiant || '—'}
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Entité & Programme</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.entityProgramLabel}
+                            </dt>
                             <dd className="font-semibold text-[#0F172A] dark:text-slate-200">
                               {verifiedActMatch.entity?.sigle} · {verifiedActMatch.program?.nom || '—'}
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Nature & Mention</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.natureMentionLabel}
+                            </dt>
                             <dd className="font-semibold text-[#0F172A] dark:text-slate-200">
                               {verifiedActMatch.act.type === 'DIPLOME'
-                                ? 'Diplôme universitaire'
+                                ? copy.verifyAct.diplomaLabel
                                 : verifiedActMatch.act.type === 'ATTESTATION_REUSSITE'
-                                  ? 'Attestation de réussite'
-                                  : 'Relevé de notes officiel'}{' '}
+                                  ? copy.verifyAct.attestationLabel
+                                  : copy.verifyAct.transcriptLabel}{' '}
                               {verifiedActMatch.act.mention
                                 ? `(${verifiedActMatch.act.mention})`
                                 : ''}
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Date d’émission</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.issueDateLabel}
+                            </dt>
                             <dd className="font-mono-tabular text-[#0F172A] dark:text-slate-200">
                               {verifiedActMatch.act.dateEmission}
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[#64748B] dark:text-slate-400">Signataire</dt>
+                            <dt className="text-[#64748B] dark:text-slate-400">
+                              {copy.verifyAct.signatoryLabel}
+                            </dt>
                             <dd className="text-[#0F172A] dark:text-slate-200">
                               {verifiedActMatch.act.signataire}
                             </dd>

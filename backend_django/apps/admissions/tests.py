@@ -43,6 +43,26 @@ class AdmissionsWorkflowAPITests(APITestCase):
             inscription_admission_ouverte=True,
             horaires_admission=['AM', 'PM'],
         )
+        self.ierah = EntityConfig.objects.create(
+            id='IERAH',
+            sigle='IERAH',
+            nom_complet="Institut d'Études et de Recherches Africaines",
+            email='ierah@ueh.edu.ht',
+            doyen='Dr. Louis',
+            registraire_entite='Mme Thomas',
+            inscription_admission_ouverte=True,
+            horaires_admission=['AM', 'PM'],
+        )
+        self.fasch = EntityConfig.objects.create(
+            id='FASCH',
+            sigle='FASCH',
+            nom_complet='Faculté des Sciences Humaines',
+            email='fasch@ueh.edu.ht',
+            doyen='Dr. Moïse',
+            registraire_entite='M. Alexis',
+            inscription_admission_ouverte=True,
+            horaires_admission=['AM', 'PM'],
+        )
         self.program_famv = Program.objects.create(
             id='PRG-FAMV-AGRO',
             entity=self.famv,
@@ -154,12 +174,13 @@ class AdmissionsWorkflowAPITests(APITestCase):
         # Le statut reste protégé (lecture seule dans le sérialiseur)
         self.assertEqual(app_obj.statut, 'EN_ATTENTE')
 
-    def test_max_three_applications_and_closed_entity_blocking(self):
-        profile = self._create_complete_profile()
+    def test_max_three_applications_entity_uniqueness_and_consecutive_numbers(self):
+        profile1 = self._create_complete_profile()
+        profile2 = self._create_complete_profile(email='candidat2@gmail.com')
         self.client.force_authenticate(user=self.student_user)
 
-        payload = {
-            'candidate_profile': profile.id,
+        base_payload = {
+            'candidate_profile': profile1.id,
             'entity': 'FAMV',
             'option_concours': 'Agronomie',
             'annee_academique': '2025-2026',
@@ -169,24 +190,61 @@ class AdmissionsWorkflowAPITests(APITestCase):
             'till': '12',
             'date_paiement': str(date.today()),
         }
-        for idx in range(3):
-            payload['seq'] = f'10000{idx + 1}'
-            resp = self.client.post('/api/admissions/applications/', payload, format='json')
-            self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-            self.assertTrue(resp.data.get('confirmation_email_sent'))
-            self.assertIn(resp.data['numero_dossier'], mail.outbox[-1].body)
+        # 1re inscription candidat 1 (FAMV) -> #31501
+        r1 = self.client.post('/api/admissions/applications/', base_payload, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r1.data['numero_dossier'], '31501')
+        self.assertTrue(r1.data.get('confirmation_email_sent'))
+        self.assertIn('31501', mail.outbox[-1].body)
 
-        self.assertEqual(len(mail.outbox), 3)
-        resp_4th = self.client.post('/api/admissions/applications/', {**payload, 'seq': '100004'}, format='json')
+        # Doublon dans la même entité (FAMV) refusé
+        r_dup = self.client.post('/api/admissions/applications/', {**base_payload, 'seq': '100009'}, format='json')
+        self.assertEqual(r_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Inscription intercalée d'un autre candidat -> plage distincte #31601
+        self.client.force_authenticate(user=self.admin_user)
+        r_other = self.client.post(
+            '/api/admissions/applications/',
+            {**base_payload, 'candidate_profile': profile2.id, 'entity': 'FAMV', 'seq': '200001'},
+            format='json',
+        )
+        self.assertEqual(r_other.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_other.data['numero_dossier'], '31601')
+
+        # 2e et 3e inscriptions du candidat 1 (FLA, IERAH) -> #31502 et #31503 sans intercalation
+        self.client.force_authenticate(user=self.student_user)
+        r2 = self.client.post(
+            '/api/admissions/applications/',
+            {**base_payload, 'entity': 'FLA', 'option_concours': 'Linguistique', 'seq': '100002'},
+            format='json',
+        )
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r2.data['numero_dossier'], '31502')
+
+        r3 = self.client.post(
+            '/api/admissions/applications/',
+            {**base_payload, 'entity': 'IERAH', 'option_concours': 'Histoire', 'seq': '100003'},
+            format='json',
+        )
+        self.assertEqual(r3.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r3.data['numero_dossier'], '31503')
+
+        # 4e inscription sur une 4e entité -> plafond 3 atteint
+        resp_4th = self.client.post(
+            '/api/admissions/applications/',
+            {**base_payload, 'entity': 'FASCH', 'option_concours': 'Sociologie', 'seq': '100004'},
+            format='json',
+        )
         self.assertEqual(resp_4th.status_code, status.HTTP_400_BAD_REQUEST)
 
+        # Entité fermée -> refusée
         self.famv.inscription_admission_ouverte = False
         self.famv.save()
-        profile2 = self._create_complete_profile(email='autre@gmail.com')
+        profile3 = self._create_complete_profile(email='autre@gmail.com')
         self.client.force_authenticate(user=self.admin_user)
         resp_closed = self.client.post(
             '/api/admissions/applications/',
-            {**payload, 'candidate_profile': profile2.id, 'seq': '200001'},
+            {**base_payload, 'candidate_profile': profile3.id, 'seq': '300001'},
             format='json',
         )
         self.assertEqual(resp_closed.status_code, status.HTTP_400_BAD_REQUEST)

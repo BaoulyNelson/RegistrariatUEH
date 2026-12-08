@@ -1,5 +1,6 @@
 // Données de référence issues du module Admission_UEH (départements, communes, options de concours, matières d'épreuves et contrôle de progression)
 import { AdmissionCandidateProfile, EntityCode, Program } from '../types/academic';
+import { extractHaitiLocalDigits } from '../services/validationHelper';
 
 export const HAITI_DEPARTMENTS_COMMUNES: Record<string, string[]> = {
   Artibonite: [
@@ -311,12 +312,18 @@ export function evaluateAdmissionProfileCompleteness(
   if (!profile.prenom.trim()) missingFields.push('Prénom');
   if (!profile.nom.trim()) missingFields.push('Nom');
   if (!profile.nationalite.trim()) missingFields.push('Nationalité');
-  if (!profile.telephone.trim()) missingFields.push('Téléphone');
+  if (!profile.telephone.trim() || extractHaitiLocalDigits(profile.telephone).length < 8) {
+    missingFields.push('Téléphone (+509)');
+  }
   if (!profile.dateNaissance.trim()) missingFields.push('Date de naissance');
   if (!profile.lieuNaissance.trim()) missingFields.push('Lieu de naissance');
   if (!profile.sexe) missingFields.push('Sexe');
-  if (!profile.nif?.trim() && !profile.ninu?.trim()) {
-    missingFields.push('NIF ou NINU');
+  const hasNifVal = Boolean(profile.nif?.trim());
+  const hasCinVal = Boolean(profile.ninu?.trim());
+  if (!hasNifVal && !hasCinVal) {
+    missingFields.push('NIF ou CIN / NINU');
+  } else if (hasNifVal && hasCinVal) {
+    missingFields.push('Un seul identifiant autorisé (NIF ou CIN / NINU)');
   }
   if (profile.dateNaissance) {
     const dob = new Date(profile.dateNaissance);

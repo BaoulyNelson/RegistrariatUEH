@@ -2,10 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { GP7Provider, useGP7 } from './services/gp7Store';
 import { AppShell } from './components/layout/AppShell';
 import { Student360Drawer } from './components/students/Student360Drawer';
+import { observeDomTranslations, translateDomTree } from './i18n/domTranslator';
+import { AppLanguage } from './types/academic';
 import { DashboardModule } from './modules/DashboardModule';
 import { StatisticsModule } from './modules/StatisticsModule';
 import { AdmissionsModule } from './modules/AdmissionsModule';
@@ -55,24 +57,53 @@ import { LandingPage } from './components/public/LandingPage';
 import { LoginScreen } from './components/public/LoginScreen';
 import { CandidatePortalModule } from './modules/CandidatePortalModule';
 
+const RESTRICTED_COPY: Record<
+  AppLanguage,
+  { title: string; desc: string; backCandidate: string; backDashboard: string }
+> = {
+  FR: {
+    title: 'Accès restreint à votre profil',
+    desc: 'Votre rôle actif ne dispose pas des autorisations requises pour consulter ce module.',
+    backCandidate: 'Retour à l’accueil candidat',
+    backDashboard: 'Retour au tableau de bord',
+  },
+  EN: {
+    title: 'Access restricted for your profile',
+    desc: 'Your active role does not have the required permissions to view this module.',
+    backCandidate: 'Back to candidate home',
+    backDashboard: 'Back to dashboard',
+  },
+  HT: {
+    title: 'Aksè limite pou pwofil ou',
+    desc: 'Wòl aktif ou a pa gen otorizasyon ki nesesè pou konsilte modil sa a.',
+    backCandidate: 'Retounen nan akèy kandida a',
+    backDashboard: 'Retounen nan tablo bò a',
+  },
+  ES: {
+    title: 'Acceso restringido a su perfil',
+    desc: 'Su rol activo no dispone de los permisos necesarios para consultar este módulo.',
+    backCandidate: 'Volver al inicio del candidato',
+    backDashboard: 'Volver al panel',
+  },
+};
+
 const ModuleRouter: React.FC = () => {
-  const { activeModule, activeRole, canAccessModule, setActiveModule } = useGP7();
+  const { activeModule, activeRole, language, canAccessModule, setActiveModule } = useGP7();
 
   if (!canAccessModule(activeModule)) {
     const fallbackModule = activeRole === 'CANDIDAT' ? 'candidat_intro' : 'dashboard';
+    const copy = RESTRICTED_COPY[language];
     return (
       <EmptyState
-        title="Accès restreint à votre profil"
-        description="Votre rôle actif ne dispose pas des autorisations requises pour consulter ce module."
+        title={copy.title}
+        description={copy.desc}
         action={
           <button
             type="button"
             onClick={() => setActiveModule(fallbackModule)}
             className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white"
           >
-            {activeRole === 'CANDIDAT'
-              ? 'Retour à l’accueil candidat'
-              : 'Retour au tableau de bord'}
+            {activeRole === 'CANDIDAT' ? copy.backCandidate : copy.backDashboard}
           </button>
         }
       />
@@ -159,7 +190,24 @@ const ModuleRouter: React.FC = () => {
 };
 
 const RootRouter: React.FC = () => {
-  const { isAuthenticated, publicView, activeInviteToken, activeEmailVerifyToken } = useGP7();
+  const {
+    isAuthenticated,
+    publicView,
+    activeInviteToken,
+    activeEmailVerifyToken,
+    activeModule,
+    activeRole,
+    language,
+  } = useGP7();
+
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  useEffect(() => {
+    const root = document.getElementById('root') || document.body;
+    translateDomTree(root, language);
+    return observeDomTranslations(root, () => languageRef.current);
+  }, [language, isAuthenticated, publicView, activeModule, activeRole]);
 
   if (activeInviteToken || activeEmailVerifyToken) {
     return <LoginScreen />;

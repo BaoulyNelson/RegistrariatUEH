@@ -2,7 +2,7 @@
 import csv
 import uuid
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
@@ -23,6 +23,7 @@ from .models import (
     AdmissionApplication,
     AdmissionAuditLog,
     AdmissionCandidateProfile,
+    AdmissionDossierSequence,
     AdmissionDraft,
     AdmissionExamResult,
     AdmissionExamScore,
@@ -183,28 +184,85 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        existing_count = AdmissionApplication.objects.filter(
-            candidate_profile=profile,
-            annee_academique=annee,
-        ).exclude(statut='REJETE').count()
-        if existing_count >= MAX_CANDIDATURES_PER_YEAR:
+        try:
+            with transaction.atomic():
+                # Verrou ligne sur le candidat et le compteur atomique pour éviter toute race condition
+                locked_profile = AdmissionCandidateProfile.objects.select_for_update().get(pk=profile.pk)
+
+                if AdmissionApplication.objects.filter(
+                    candidate_profile=locked_profile,
+                    entity=entity,
+                ).exists():
+                    return Response(
+                        {'detail': f'Inscription refusée : ce candidat possède déjà une inscription dans l’entité {entity.sigle}.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                existing_count = AdmissionApplication.objects.filter(
+                    candidate_profile=locked_profile,
+                    annee_academique=annee,
+                ).exclude(statut='REJETE').count()
+                if existing_count >= MAX_CANDIDATURES_PER_YEAR:
+                    return Response(
+                        {'detail': f'Plafond atteint : maximum {MAX_CANDIDATURES_PER_YEAR} candidatures par candidat.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                seq_obj, _ = AdmissionDossierSequence.objects.select_for_update().get_or_create(
+                    id=1,
+                    defaults={'next_base': 315},
+                )
+                if locked_profile.dossier_base is None:
+                    base = max(315, seq_obj.next_base)
+                    while (
+                        AdmissionCandidateProfile.objects.filter(dossier_base=base).exists()
+                        or AdmissionApplication.objects.filter(
+                            numero_dossier__in=[str(base * 100 + s) for s in (1, 2, 3)]
+                        ).exists()
+                    ):
+                        base += 1
+                    locked_profile.dossier_base = base
+                    locked_profile.save(update_fields=['dossier_base'])
+                    seq_obj.next_base = base + 1
+                    seq_obj.save(update_fields=['next_base'])
+                else:
+                    base = locked_profile.dossier_base
+
+                reserved_numbers = [str(base * 100 + s) for s in (1, 2, 3)]
+                used_numbers = set(
+                    AdmissionApplication.objects.filter(
+                        candidate_profile=locked_profile,
+                        numero_dossier__in=reserved_numbers,
+                    ).values_list('numero_dossier', flat=True)
+                )
+                numero = next((num for num in reserved_numbers if num not in used_numbers), None)
+                if not numero:
+                    return Response(
+                        {'detail': 'Plage de 3 numéros de dossier déjà entièrement utilisée pour ce candidat.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                app_obj = serializer.save(
+                    candidate_profile=locked_profile,
+                    numero_dossier=numero,
+                    statut='EN_ATTENTE',
+                )
+                AdmissionDraft.objects.filter(candidate_profile=locked_profile, entity=entity).delete()
+
+                AdmissionAuditLog.objects.create(
+                    application=app_obj,
+                    entity_id=entity.id,
+                    acteur=request.user.nom_complet,
+                    role=request.user.role,
+                    action='Dépôt dossier de candidature',
+                    details=f'{numero} — {app_obj.option_concours}',
+                )
+        except IntegrityError:
             return Response(
-                {'detail': f'Plafond atteint : maximum {MAX_CANDIDATURES_PER_YEAR} candidatures par candidat.'},
+                {'detail': f'Conflit ou inscription déjà existante dans l’entité {entity.sigle}.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        numero = f'UEH-ADM-{entity.id}-{timezone.now().strftime("%Y%m%d")}-{uuid.uuid4().hex[:4].upper()}'
-        app_obj = serializer.save(numero_dossier=numero, statut='EN_ATTENTE')
-        AdmissionDraft.objects.filter(candidate_profile=profile, entity=entity).delete()
-
-        AdmissionAuditLog.objects.create(
-            application=app_obj,
-            entity_id=entity.id,
-            acteur=request.user.nom_complet,
-            role=request.user.role,
-            action='Dépôt dossier de candidature',
-            details=f'{numero} — {app_obj.option_concours}',
-        )
         confirmation_sent, _ = send_admission_confirmation_email(app_obj)
         resp_data = AdmissionApplicationSerializer(app_obj, context={'request': request}).data
         resp_data['confirmation_email_sent'] = confirmation_sent
@@ -357,6 +415,8 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                         cand_user.role = 'ETUDIANT'
                         cand_user.titre_poste = 'Étudiant admis'
                         cand_user.departement = app_obj.option_concours or app_obj.entity_id
+                    if not cand_user.telephone and profile.telephone:
+                        cand_user.telephone = profile.telephone
                     if not cand_user.entity_id or cand_user.entity_id == 'AUCUNE':
                         cand_user.entity_id = app_obj.entity_id
                     cand_user.save(
@@ -364,6 +424,7 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                             'role',
                             'entity_id',
                             'admitted_entities',
+                            'telephone',
                             'titre_poste',
                             'departement',
                         ]

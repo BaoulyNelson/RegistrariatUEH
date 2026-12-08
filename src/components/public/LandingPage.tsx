@@ -6,7 +6,10 @@ import { LandingInfoAndFooter } from './LandingInfoAndFooter';
 
 export const LandingPage: React.FC = () => {
   return (
-    <div className="min-h-screen bg-[#F6F8FB] text-[#0F172A] dark:bg-[#0B1120] dark:text-slate-100">
+    <div
+      data-no-translate="true"
+      className="min-h-screen overflow-x-clip bg-[#F6F8FB] text-[#0F172A] dark:bg-[#0B1120] dark:text-slate-100"
+    >
       <LandingNavbar />
       <main>
         <LandingInteractiveSections />

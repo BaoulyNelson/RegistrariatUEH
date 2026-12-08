@@ -45,6 +45,7 @@ interface DrfProfile {
   commune: string;
   adresse: string;
   parent_nom_complet?: string;
+  dossier_base?: number | null;
   prior_schools?: Array<{
     id: string;
     nom_ecole: string;
@@ -198,6 +199,7 @@ export function mapDrfProfile(raw: DrfProfile): AdmissionCandidateProfile {
       dateTeleversement: d.date_ajout,
       dataUrl: d.fichier_data_url || undefined,
     })),
+    dossierBase: raw.dossier_base ?? undefined,
   };
 }
 

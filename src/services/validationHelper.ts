@@ -26,6 +26,70 @@ export function normalizeNifDigits(value: string): string {
   return value.replace(/\D/g, '');
 }
 
+/**
+ * Formate le NIF en temps réel (XXX-XXX-XXX-X) après chaque chiffre saisi,
+ * tout en permettant de reculer facilement avec Retour arrière sur les tirets.
+ */
+export function formatHaitiNifLive(rawValue: string, prevValue = ''): string {
+  const isDeleting = rawValue.length < prevValue.length;
+  let digits = rawValue.replace(/\D/g, '').slice(0, 10);
+
+  if (isDeleting && prevValue.endsWith('-') && rawValue === prevValue.slice(0, -1)) {
+    digits = digits.slice(0, -1);
+  }
+
+  if (!digits) return '';
+  if (digits.length < 3) return digits;
+  if (digits.length === 3) return `${digits}-`;
+  if (digits.length < 6) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  if (digits.length === 6) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-`;
+  if (digits.length < 9) {
+    return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  }
+  if (digits.length === 9) {
+    return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 9)}-`;
+  }
+  return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 9)}-${digits.slice(9, 10)}`;
+}
+
+export function extractHaitiLocalDigits(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('+509')) {
+    return trimmed.replace(/^\+509\s*/, '').replace(/\D/g, '').slice(0, 8);
+  }
+  if (trimmed.startsWith('00509')) {
+    return trimmed.replace(/^00509\s*/, '').replace(/\D/g, '').slice(0, 8);
+  }
+  const allDigits = trimmed.replace(/\D/g, '');
+  if (allDigits.length > 8 && allDigits.startsWith('509')) {
+    return allDigits.slice(3, 11);
+  }
+  return allDigits.slice(0, 8);
+}
+
+export function formatHaitiPhoneLocal(raw: string, prevLocal = ''): string {
+  const isDeleting = raw.length < prevLocal.length;
+  let digits = extractHaitiLocalDigits(raw);
+
+  if (isDeleting && prevLocal.endsWith('-') && raw === prevLocal.slice(0, -1)) {
+    digits = digits.slice(0, -1);
+  }
+
+  if (!digits) return '';
+  if (digits.length < 4) return digits;
+  if (digits.length === 4) return `${digits}-`;
+  return `${digits.slice(0, 4)}-${digits.slice(4, 8)}`;
+}
+
+export function buildHaitiFullPhone(rawLocalOrFull: string): string {
+  const digits = extractHaitiLocalDigits(rawLocalOrFull);
+  if (!digits) return '';
+  return digits.length > 4
+    ? `+509 ${digits.slice(0, 4)}-${digits.slice(4, 8)}`
+    : `+509 ${digits}`;
+}
+
 export function isValidHaitiNif(value: string): boolean {
   const trimmed = value.trim();
   if (!/^[\d-]+$/.test(trimmed)) return false;
@@ -103,6 +167,9 @@ export function isValidPhone(value: string): boolean {
   const trimmed = value.trim();
   if (!/^[\d+\-\s()]+$/.test(trimmed)) return false;
   const digits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+509')) {
+    return digits.length === 11;
+  }
   return digits.length >= 8 && digits.length <= 15;
 }
 

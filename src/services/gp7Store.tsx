@@ -8,6 +8,12 @@ import {
 } from '../data/seedData';
 import { FR } from '../i18n/fr';
 import {
+  getDictionary,
+  LANGUAGE_OPTIONS,
+  LocaleDictionary,
+} from '../i18n/translations';
+import {
+  buildHaitiFullPhone,
   formatHaitiNif,
   isValidBirthDate,
   isValidEmail,
@@ -45,6 +51,7 @@ import {
   AdmissionRoom,
   AdmissionShift,
   Announcement,
+  AppLanguage,
   ArticleComment,
   Assignment,
   AssignmentComment,
@@ -131,6 +138,7 @@ import {
 const STORAGE_KEY = 'gp7_ueh_state_v1';
 const AUTH_STORAGE_KEY = 'gp7_ueh_auth_v1';
 const TAB_SESSION_KEY = 'gp7_ueh_tab_entered_v1';
+const LANG_STORAGE_KEY = 'gp7_ueh_lang_v1';
 
 function createEmptyBackendState(): InitialDatabaseState {
   return {
@@ -392,6 +400,9 @@ interface GP7ContextValue {
   deleteCurrentUserAccount: () => void;
   darkMode: boolean;
   toggleDarkMode: () => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
+  dict: LocaleDictionary;
   isLocked: boolean;
   setIsLocked: (locked: boolean) => void;
   isCommandOpen: boolean;
@@ -929,6 +940,26 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     !initialAuth.authenticated
   );
   const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [language, setLanguageState] = useState<AppLanguage>(() => {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved === 'FR' || saved === 'EN' || saved === 'HT' || saved === 'ES') {
+        return saved;
+      }
+    } catch {
+      // Ignorer
+    }
+    return 'FR';
+  });
+  const setLanguage = (lang: AppLanguage) => {
+    setLanguageState(lang);
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignorer
+    }
+  };
+  const dict = useMemo(() => getDictionary(language), [language]);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [isCommandOpen, setIsCommandOpen] = useState<boolean>(false);
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
@@ -1031,6 +1062,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       root.classList.remove('dark');
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    const opt = LANGUAGE_OPTIONS.find((l) => l.code === language);
+    document.documentElement.lang = opt?.htmlLang || 'fr';
+  }, [language]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -1745,11 +1781,30 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateCurrentUserProfile = (patch: Partial<UserAccount>) => {
     const targetId = currentUser.id;
+    const nextPhone = patch.telephone;
     setDb((prev) => ({
       ...prev,
       users: prev.users.map((u) =>
         u.id === targetId ? { ...u, ...patch } : u
       ),
+      students:
+        nextPhone !== undefined
+          ? prev.students.map((s) =>
+              s.id === currentUser.linkedStudentId ||
+              s.email.toLowerCase() === currentUser.email.toLowerCase()
+                ? { ...s, telephone: nextPhone }
+                : s
+            )
+          : prev.students,
+      admissionProfiles:
+        nextPhone !== undefined
+          ? prev.admissionProfiles.map((p) =>
+              p.userId === targetId ||
+              p.email.toLowerCase() === currentUser.email.toLowerCase()
+                ? { ...p, telephone: nextPhone }
+                : p
+            )
+          : prev.admissionProfiles,
       auditLogs: [
         {
           id: `AUD-${Date.now()}`,
@@ -3360,25 +3415,51 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (!profile.nom.trim() || !profile.prenom.trim()) {
       return { ok: false, message: 'Le nom et le prénom du candidat sont requis.' };
     }
-    if (!profile.telephone.trim()) {
+    const normalizedPhone =
+      buildHaitiFullPhone(profile.telephone) || profile.telephone.trim();
+    if (!normalizedPhone) {
       return {
         ok: false,
-        message: 'Le numéro de téléphone est obligatoire dans votre profil candidat.',
+        message: 'Le numéro de téléphone (+509) est obligatoire dans votre profil candidat.',
       };
     }
-    if (!isValidPhone(profile.telephone)) {
-      return { ok: false, message: 'Numéro de téléphone haïtien invalide.' };
+    if (!isValidPhone(normalizedPhone)) {
+      return {
+        ok: false,
+        message: 'Numéro de téléphone haïtien invalide (8 chiffres requis après +509).',
+      };
     }
-    if (profile.nif?.trim() && !isValidHaitiNif(profile.nif)) {
+    const cleanNif = profile.nif?.trim() || '';
+    const cleanNinu = profile.ninu?.trim() || '';
+    if (cleanNif && cleanNinu) {
+      return {
+        ok: false,
+        message: 'Veuillez renseigner soit le NIF, soit le CIN / NINU, pas les deux.',
+      };
+    }
+    if (cleanNif && !isValidHaitiNif(cleanNif)) {
       return {
         ok: false,
         message: 'Le NIF doit contenir exactement 10 chiffres (ex. 123-456-789-0).',
       };
     }
+    if (cleanNinu && !isValidHaitiCin(cleanNinu)) {
+      return {
+        ok: false,
+        message: 'Le CIN / NINU doit contenir uniquement des chiffres et tirets (10 à 17 chiffres).',
+      };
+    }
+
+    const normalizedProfile: AdmissionCandidateProfile = {
+      ...profile,
+      telephone: normalizedPhone,
+      nif: cleanNif ? formatHaitiNif(cleanNif) : '',
+      ninu: cleanNinu,
+    };
 
     if (IS_BACKEND_API_MODE) {
       try {
-        const savedProfile = await upsertAdmissionProfileApi(profile);
+        const savedProfile = await upsertAdmissionProfileApi(normalizedProfile);
         setDb((prev) => ({
           ...prev,
           admissionProfiles: prev.admissionProfiles.some((p) => p.id === savedProfile.id)
@@ -3396,11 +3477,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
 
-    const exists = db.admissionProfiles.some((p) => p.id === profile.id);
+    const exists = db.admissionProfiles.some((p) => p.id === normalizedProfile.id);
     const savedProfile: AdmissionCandidateProfile = {
-      ...profile,
-      id: profile.id || `CAND-${Date.now()}`,
-      nif: profile.nif?.trim() ? formatHaitiNif(profile.nif) : '',
+      ...normalizedProfile,
+      id: normalizedProfile.id || `CAND-${Date.now()}`,
     };
 
     const auditEntry: AdmissionAuditEntry = {
@@ -3437,6 +3517,16 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const entityCfg = db.entityConfigs[input.entityId];
     if (!entityCfg) {
       return { ok: false, message: 'Entité UEH introuvable.' };
+    }
+    if (
+      db.admissionApplications.some(
+        (a) => a.candidatId === input.candidatId && a.entityId === input.entityId
+      )
+    ) {
+      return {
+        ok: false,
+        message: `Vous êtes déjà inscrit(e) dans l'entité ${entityCfg.sigle}.`,
+      };
     }
 
     if (IS_BACKEND_API_MODE) {
@@ -3565,6 +3655,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const candApps = db.admissionApplications.filter(
       (a) => a.candidatId === input.candidatId
     );
+    if (candApps.some((a) => a.entityId === input.entityId)) {
+      return {
+        ok: false,
+        message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityCfg.sigle}.`,
+      };
+    }
     if (candApps.length >= ADMISSION_MAX_CANDIDATURES) {
       return {
         ok: false,
@@ -3590,10 +3686,86 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, message: 'Veuillez sélectionner une option ou filière.' };
     }
 
-    const usedRanks = new Set(candApps.map((a) => a.rang));
-    const rang = [0, 1, 2].find((r) => !usedRanks.has(r)) ?? candApps.length;
-    const baseNum = 300 + db.admissionApplications.length + 1;
-    const numeroDossier = String(baseNum * 100 + rang);
+    const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
+
+    // Réservation atomique côté serveur (plage de 3 numéros consécutifs par candidat, ex: 31501, 31502, 31503)
+    let numeroDossier = '';
+    let allocatedBase = cand?.dossierBase;
+    let rang = candApps.length;
+
+    try {
+      const reserveRes = await fetch('/api/local-admissions/reserve-dossier', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidatId: input.candidatId,
+          entityId: input.entityId,
+          existingEntities: candApps.map((a) => a.entityId),
+          existingDossiers: db.admissionApplications.map((a) => a.numeroDossier),
+          preferredBase: cand?.dossierBase,
+        }),
+      });
+      if (reserveRes.ok) {
+        const reserved = (await reserveRes.json()) as {
+          ok: boolean;
+          numeroDossier?: string;
+          dossierBase?: number;
+          rang?: number;
+          message?: string;
+        };
+        if (reserved.ok && reserved.numeroDossier) {
+          numeroDossier = reserved.numeroDossier;
+          allocatedBase = reserved.dossierBase ?? allocatedBase;
+          rang = typeof reserved.rang === 'number' ? reserved.rang : rang;
+        }
+      } else if (reserveRes.status === 400 || reserveRes.status === 409) {
+        const errBody = (await reserveRes.json().catch(() => null)) as { message?: string } | null;
+        return {
+          ok: false,
+          message:
+            errBody?.message ||
+            `Inscription refusée pour l'entité ${entityCfg.sigle}.`,
+        };
+      }
+    } catch {
+      // Fallback hors-ligne si aucun serveur local Express n'est joignable
+    }
+
+    if (!numeroDossier) {
+      const usedBases = new Set<number>();
+      db.admissionProfiles.forEach((p) => {
+        if (typeof p.dossierBase === 'number' && p.dossierBase >= 315) {
+          usedBases.add(p.dossierBase);
+        }
+      });
+      db.admissionApplications.forEach((a) => {
+        if (/^\d{5}$/.test(a.numeroDossier)) {
+          const b = Math.floor(Number(a.numeroDossier) / 100);
+          if (b >= 315) usedBases.add(b);
+        }
+      });
+
+      if (allocatedBase === undefined) {
+        let candidateBase = 315;
+        while (usedBases.has(candidateBase)) {
+          candidateBase += 1;
+        }
+        allocatedBase = candidateBase;
+      }
+
+      const reservedSlots = [1, 2, 3].map((slot) => String(allocatedBase! * 100 + slot));
+      const existingNums = new Set(candApps.map((a) => a.numeroDossier));
+      const nextIdx = reservedSlots.findIndex((num) => !existingNums.has(num));
+      if (nextIdx === -1) {
+        return {
+          ok: false,
+          message: `Limite réglementaire atteinte : plage de ${ADMISSION_MAX_CANDIDATURES} dossiers déjà utilisée.`,
+        };
+      }
+      rang = nextIdx;
+      numeroDossier = reservedSlots[nextIdx];
+    }
+
     const app: AdmissionApplication = {
       id: `APP-${Date.now()}`,
       numeroDossier,
@@ -3614,7 +3786,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       importeDansGP7: false,
     };
 
-    const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
     const auditEntry: AdmissionAuditEntry = {
       id: `ADMAUD-${Date.now()}`,
       horodatage: nowStamp(),
@@ -3627,6 +3798,14 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     setDb((prev) => ({
       ...prev,
+      admissionProfiles:
+        allocatedBase !== undefined
+          ? prev.admissionProfiles.map((p) =>
+              p.id === input.candidatId && p.dossierBase === undefined
+                ? { ...p, dossierBase: allocatedBase }
+                : p
+            )
+          : prev.admissionProfiles,
       admissionApplications: [app, ...prev.admissionApplications],
       admissionDrafts: input.draftId
         ? prev.admissionDrafts.filter((d) => d.id !== input.draftId)
@@ -3712,15 +3891,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       (adm) => adm.referenceAdmission === bridgeRef
     );
 
-    const hasRealNifAndCin =
-      cand &&
-      cand.nif &&
-      isValidHaitiNif(cand.nif) &&
-      cand.ninu?.trim() &&
-      isValidHaitiCin(cand.ninu.trim());
+    const hasValidNif = Boolean(cand?.nif?.trim() && isValidHaitiNif(cand.nif));
+    const hasValidCin = Boolean(cand?.ninu?.trim() && isValidHaitiCin(cand.ninu.trim()));
 
     const newImportRecord =
-      statut === 'VALIDE' && !alreadyInImport && cand && matchedProgram && hasRealNifAndCin
+      statut === 'VALIDE' && !alreadyInImport && cand && matchedProgram && (hasValidNif || hasValidCin)
         ? {
             id: `ADM-BRIDGE-${app.id}`,
             referenceAdmission: bridgeRef,
@@ -3729,8 +3904,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
             sexe: (cand.sexe === 'FEMININ' ? 'F' : 'M') as 'M' | 'F',
             dateNaissance: cand.dateNaissance,
             lieuNaissance: cand.lieuNaissance || cand.ville || 'Port-au-Prince',
-            nif: formatHaitiNif(cand.nif!),
-            cin: cand.ninu!.trim(),
+            nif: hasValidNif ? formatHaitiNif(cand.nif!) : '',
+            cin: hasValidCin ? cand.ninu!.trim() : '',
             entityId: app.entityId,
             programId: matchedProgram.id,
             fraisAdmissionPayes: true,
@@ -4078,6 +4253,16 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
+    } else {
+      void fetch('/api/local-admissions/release-entity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidatId: app.candidatId,
+          entityId: app.entityId,
+          numeroDossier: app.numeroDossier,
+        }),
+      }).catch(() => undefined);
     }
 
     const admAudit: AdmissionAuditEntry = {
@@ -4201,6 +4386,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
                 role: 'ETUDIANT',
                 entityId: nextEntityId,
                 admittedEntities: nextAdmitted,
+                telephone: u.telephone || candProfile?.telephone || '',
                 titrePoste: wasCandidate ? 'Étudiant admis' : u.titrePoste,
                 departement: wasCandidate ? app.optionNom || app.entityId : u.departement,
               }
@@ -4297,11 +4483,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const cand = db.admissionProfiles.find((c) => c.id === app.candidatId);
     if (!cand) return { ok: false, message: 'Profil candidat introuvable.' };
 
-    if (!cand.nif || !isValidHaitiNif(cand.nif) || !cand.ninu?.trim() || !isValidHaitiCin(cand.ninu.trim())) {
+    const hasValidNif = Boolean(cand.nif?.trim() && isValidHaitiNif(cand.nif));
+    const hasValidCin = Boolean(cand.ninu?.trim() && isValidHaitiCin(cand.ninu.trim()));
+    if (!hasValidNif && !hasValidCin) {
       return {
         ok: false,
         message:
-          'Immatriculation impossible : un NIF (10 chiffres) et un NINU/CIN (10 chiffres) valides doivent être renseignés sur le profil candidat.',
+          'Immatriculation impossible : un NIF (10 chiffres) ou un CIN / NINU valide doit être renseigné sur le profil candidat.',
       };
     }
 
@@ -4343,8 +4531,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const newStudent: Student = {
       id: `STU-${app.entityId}-${Date.now().toString().slice(-5)}`,
       codeEtudiant,
-      nif: formatHaitiNif(cand.nif),
-      cin: cand.ninu.trim(),
+      nif: hasValidNif ? formatHaitiNif(cand.nif!) : '',
+      cin: hasValidCin ? cand.ninu!.trim() : '',
       nom: cand.nom,
       prenom: cand.prenom,
       sexe: cand.sexe === 'FEMININ' ? 'F' : 'M',
@@ -7061,6 +7249,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       void hydrateAdmissionsFromApi();
       return;
     }
+    void fetch('/api/local-admissions/reset-registry', { method: 'POST' }).catch(
+      () => undefined
+    );
     const fresh = createSeedData();
     setDb(fresh);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
@@ -7088,8 +7279,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       entitySystem: entityCfg?.systeme,
       entitySigle: entityCfg?.sigle,
       entityCount: Object.keys(db.entityConfigs).length,
+      language,
     };
-  }, [activeRole, activeScope, db.entityConfigs]);
+  }, [activeRole, activeScope, db.entityConfigs, language]);
 
   const getModuleMeta = (
     moduleId: ModuleId,
@@ -7153,6 +7345,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         deleteCurrentUserAccount,
         darkMode,
         toggleDarkMode,
+        language,
+        setLanguage,
+        dict,
         isLocked,
         setIsLocked,
         isCommandOpen,

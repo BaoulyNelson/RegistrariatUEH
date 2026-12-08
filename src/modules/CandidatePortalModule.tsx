@@ -54,40 +54,17 @@ import {
   PageHeader,
   Stepper,
 } from '../components/ui/CommonUI';
-import { OfficialSealSvg, QrCodeSvg } from '../components/ui/OfficialGraphics';
+import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphics';
+import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
+import { getCandidateCopy } from '../i18n/candidateTranslations';
 
 const MAX_DOC_BYTES = 2 * 1024 * 1024; // 2 MB par document
 
-const DOC_TYPE_LABELS: Record<AdmissionDocumentType, string> = {
-  NAISSANCE: 'Acte de naissance',
-  PHOTO: "Photo d'identité",
-  DIPLOME: 'Diplôme / Attestation Bacc II',
-  PAIEMENT: 'Reçu de paiement',
-  NIF: 'Carte NIF',
-  NINU: 'Carte NINU',
-  AUTRE: 'Autre justificatif',
-};
-
-const APP_STATUS_STYLES: Record<
-  AdmissionApplicationStatus,
-  { label: string; badgeClass: string }
-> = {
-  EN_ATTENTE: {
-    label: 'En attente',
-    badgeClass:
-      'bg-amber-50 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300',
-  },
-  VALIDE: {
-    label: 'Validé',
-    badgeClass:
-      'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300',
-  },
-  REJETE: {
-    label: 'Rejeté',
-    badgeClass:
-      'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300',
-  },
+const APP_STATUS_BADGE_CLASSES: Record<AdmissionApplicationStatus, string> = {
+  EN_ATTENTE: 'bg-amber-50 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300',
+  VALIDE: 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300',
+  REJETE: 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300',
 };
 
 export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
@@ -96,6 +73,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const {
     db,
     currentUser,
+    language,
     setActiveModule,
     getModuleMeta,
     pushToast,
@@ -105,6 +83,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     submitAdmissionApplication,
   } = useGP7();
 
+  const copy = getCandidateCopy(language);
   const meta = getModuleMeta(activeSection);
 
   // Profil candidat rattaché à l'utilisateur connecté
@@ -174,6 +153,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const [profileStep, setProfileStep] = useState(0);
   // Si au moins 1 inscription est soumise, Mon Profil s'ouvre d'abord sur le Récapitulatif
   const [editingProfile, setEditingProfile] = useState(false);
+  const [activeIdField, setActiveIdField] = useState<'nif' | 'ninu' | null>(null);
 
   useEffect(() => {
     if (linkedProfile) {
@@ -211,13 +191,29 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const [newDocType, setNewDocType] = useState<AdmissionDocumentType>('DIPLOME');
   const [newDocName, setNewDocName] = useState('');
 
+  // Entités où le candidat n'a pas encore effectué d'inscription
+  const alreadyAppliedEntityIds = useMemo(
+    () => new Set(myApps.map((a) => a.entityId)),
+    [myApps]
+  );
+
+  const availableEntitiesForApp = useMemo(
+    () =>
+      Object.values(db.entityConfigs).filter(
+        (cfg) => !alreadyAppliedEntityIds.has(cfg.id)
+      ),
+    [db.entityConfigs, alreadyAppliedEntityIds]
+  );
+
   // Formulaire Mes Inscriptions
   const defaultEntityForApp: EntityCode = useMemo(() => {
-    const firstOpen = Object.values(db.entityConfigs).find(
+    const firstOpen = availableEntitiesForApp.find(
       (e) => e.inscriptionAdmissionOuverte !== false
     );
-    return firstOpen?.id || Object.keys(db.entityConfigs)[0] || 'FAMV';
-  }, [db.entityConfigs]);
+    return firstOpen?.id || availableEntitiesForApp[0]?.id || '';
+  }, [availableEntitiesForApp]);
+
+  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
 
   const [appForm, setAppForm] = useState<{
     entityId: EntityCode;
@@ -233,11 +229,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   }>(() => ({
     entityId: defaultEntityForApp,
     optionNom:
-      getAdmissionOptionsForEntity(
-        defaultEntityForApp,
-        db.programs,
-        db.entityConfigs[defaultEntityForApp]?.optionsAdmission
-      )[0] || '',
+      (defaultEntityForApp &&
+        getAdmissionOptionsForEntity(
+          defaultEntityForApp,
+          db.programs,
+          db.entityConfigs[defaultEntityForApp]?.optionsAdmission
+        )[0]) ||
+      '',
     anneeAcademique: db.platformConfig.anneeAcademiqueActive || '2025-2026',
     horaire: 'AM',
     seq: '',
@@ -246,25 +244,43 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     recuPaiementNom: '',
   }));
 
+  useEffect(() => {
+    const stillValid = availableEntitiesForApp.some((e) => e.id === appForm.entityId);
+    if (!stillValid) {
+      const nextId =
+        availableEntitiesForApp.find((e) => e.inscriptionAdmissionOuverte !== false)?.id ||
+        availableEntitiesForApp[0]?.id ||
+        '';
+      setAppForm((prev) => ({
+        ...prev,
+        entityId: nextId,
+      }));
+    }
+  }, [availableEntitiesForApp, appForm.entityId]);
+
   const availableOptions = useMemo(
     () =>
-      getAdmissionOptionsForEntity(
-        appForm.entityId,
-        db.programs,
-        db.entityConfigs[appForm.entityId]?.optionsAdmission
-      ),
+      appForm.entityId
+        ? getAdmissionOptionsForEntity(
+            appForm.entityId,
+            db.programs,
+            db.entityConfigs[appForm.entityId]?.optionsAdmission
+          )
+        : [],
     [appForm.entityId, db.programs, db.entityConfigs]
   );
 
-  const selectedEntityCfg = db.entityConfigs[appForm.entityId];
+  const selectedEntityCfg = appForm.entityId ? db.entityConfigs[appForm.entityId] : undefined;
   const allowedShifts: AdmissionShift[] =
     selectedEntityCfg?.horairesAdmission && selectedEntityCfg.horairesAdmission.length > 0
       ? selectedEntityCfg.horairesAdmission
       : ['AM', 'PM'];
 
   useEffect(() => {
-    if (!availableOptions.includes(appForm.optionNom)) {
+    if (availableOptions.length > 0 && !availableOptions.includes(appForm.optionNom)) {
       setAppForm((prev) => ({ ...prev, optionNom: availableOptions[0] || '' }));
+    } else if (availableOptions.length === 0 && appForm.optionNom !== '') {
+      setAppForm((prev) => ({ ...prev, optionNom: '' }));
     }
   }, [availableOptions, appForm.optionNom]);
 
@@ -312,7 +328,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       return res.profile;
     }
     pushToast({
-      titre: 'Profil incomplet ou invalide',
+      titre: copy.toasts.incompleteTitle,
       message: res.message,
       type: 'ERREUR',
     });
@@ -327,8 +343,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     if (!file) return;
     if (file.size > MAX_DOC_BYTES) {
       pushToast({
-        titre: 'Fichier trop volumineux',
-        message: 'La taille maximale autorisée est de 2 MB par document.',
+        titre: copy.toasts.fileTooLargeTitle,
+        message: copy.toasts.fileTooLargeMsg,
         type: 'ALERTE',
       });
       return;
@@ -355,14 +371,42 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   };
 
   const handleSubmitApp = async (asDraft: boolean) => {
-    let targetProfile = linkedProfile;
-    if (!targetProfile) {
-      targetProfile = await handleSaveProfile();
-      if (!targetProfile) return;
+    if (isSubmittingApp) return;
+    if (!appForm.entityId) {
+      pushToast({
+        titre: copy.toasts.submissionRefusedTitle,
+        message: copy.inscriptions.noAvailableEntitiesOption,
+        type: 'ALERTE',
+      });
+      return;
     }
 
-    if (asDraft) {
-      const res = await saveAdmissionDraft({
+    setIsSubmittingApp(true);
+    try {
+      let targetProfile = linkedProfile;
+      if (!targetProfile) {
+        targetProfile = await handleSaveProfile();
+        if (!targetProfile) return;
+      }
+
+      if (asDraft) {
+        const res = await saveAdmissionDraft({
+          candidatId: targetProfile.id,
+          entityId: appForm.entityId,
+          optionNom: appForm.optionNom,
+          anneeAcademique: appForm.anneeAcademique,
+          horaire: appForm.horaire,
+          seq: appForm.seq,
+          till: appForm.till,
+          dateDepot: appForm.dateDepot,
+        });
+        if (!res.ok) {
+          pushToast({ titre: copy.toasts.draftErrorTitle, message: res.message, type: 'ERREUR' });
+        }
+        return;
+      }
+
+      const res = await submitAdmissionApplication({
         candidatId: targetProfile.id,
         entityId: appForm.entityId,
         optionNom: appForm.optionNom,
@@ -371,44 +415,31 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
         seq: appForm.seq,
         till: appForm.till,
         dateDepot: appForm.dateDepot,
+        recuPaiementNom: appForm.recuPaiementNom,
+        recuPaiementDataUrl: appForm.recuPaiementDataUrl,
+        draftId: appForm.draftId,
       });
       if (!res.ok) {
-        pushToast({ titre: 'Erreur brouillon', message: res.message, type: 'ERREUR' });
+        pushToast({ titre: copy.toasts.submissionRefusedTitle, message: res.message, type: 'ERREUR' });
+        return;
       }
-      return;
+      if (res.application) {
+        setSubmissionModal({
+          app: res.application,
+          confirmationEmailSent: res.confirmationEmailSent,
+        });
+      }
+      setAppForm((prev) => ({
+        ...prev,
+        seq: '',
+        till: '',
+        recuPaiementNom: '',
+        recuPaiementDataUrl: undefined,
+        draftId: undefined,
+      }));
+    } finally {
+      setIsSubmittingApp(false);
     }
-
-    const res = await submitAdmissionApplication({
-      candidatId: targetProfile.id,
-      entityId: appForm.entityId,
-      optionNom: appForm.optionNom,
-      anneeAcademique: appForm.anneeAcademique,
-      horaire: appForm.horaire,
-      seq: appForm.seq,
-      till: appForm.till,
-      dateDepot: appForm.dateDepot,
-      recuPaiementNom: appForm.recuPaiementNom,
-      recuPaiementDataUrl: appForm.recuPaiementDataUrl,
-      draftId: appForm.draftId,
-    });
-    if (!res.ok) {
-      pushToast({ titre: 'Soumission refusée', message: res.message, type: 'ERREUR' });
-      return;
-    }
-    if (res.application) {
-      setSubmissionModal({
-        app: res.application,
-        confirmationEmailSent: res.confirmationEmailSent,
-      });
-    }
-    setAppForm((prev) => ({
-      ...prev,
-      seq: '',
-      till: '',
-      recuPaiementNom: '',
-      recuPaiementDataUrl: undefined,
-      draftId: undefined,
-    }));
   };
 
   const publishedResults = useMemo(
@@ -417,7 +448,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-no-translate="true">
       <PageHeader
         title={meta.titre}
         description={meta.description}
@@ -430,7 +461,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <UserCheck className="h-3.5 w-3.5" />
-                Mon Profil
+                {copy.headerMyProfile}
               </button>
             )}
             {activeSection !== 'candidat_inscriptions' && (
@@ -440,7 +471,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 <FilePlus2 className="h-3.5 w-3.5" />
-                Mes Inscriptions ({myApps.length}/{ADMISSION_MAX_CANDIDATURES})
+                {copy.headerMyApplications(myApps.length, ADMISSION_MAX_CANDIDATURES)}
               </button>
             )}
           </div>
@@ -454,20 +485,18 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
         <div className="space-y-6">
           <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#11192C]">
             <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg dark:text-white">
-              Préparez vos documents et informations pour un processus d&apos;admission simplifié.
+              {copy.intro.title}
             </h2>
 
             <div className="mt-4 flex items-start gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs leading-relaxed text-[#334155] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
               <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-400" />
-              <p>
-                Assurez-vous que vos documents sont valides, lisibles et correctement numérisés. De nombreuses applications mobiles gratuites vous permettent de numériser facilement vos documents en haute qualité.
-              </p>
+              <p>{copy.intro.scanTip}</p>
             </div>
 
             <div className="mt-3 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309] dark:text-amber-300" />
               <p>
-                <strong>Note importante :</strong> La validation de votre candidature se fait en deux étapes : une première vérification en ligne via cette plateforme, puis une validation définitive en présentiel où vos documents originaux seront examinés.
+                <strong>{copy.intro.noteLabel}</strong> {copy.intro.noteText}
               </p>
             </div>
           </div>
@@ -478,32 +507,32 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="flex items-center gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                 <UserCheck className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                 <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                  Documents Personnels
+                  {copy.intro.personalDocsTitle}
                 </h3>
               </div>
               <ul className="mt-3.5 space-y-3 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
                 <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                   <div className="font-semibold text-[#0F172A] dark:text-white">
-                    Numéro d&apos;Immatriculation Fiscale (NIF) ou Numéro d&apos;Identification Nationale Unique (NINU)
+                    {copy.intro.nifTitle}
                   </div>
                   <p className="mt-1 text-[#475569] dark:text-slate-400">
-                    Assurez-vous qu&apos;il est valide et lisible. Si vous n&apos;avez pas encore de NIF ou NINU personnel, vous pouvez utiliser celui de l&apos;un de vos parents.
+                    {copy.intro.nifDesc}
                   </p>
                 </li>
                 <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                   <div className="font-semibold text-[#0F172A] dark:text-white">
-                    Acte de naissance
+                    {copy.intro.birthTitle}
                   </div>
                   <p className="mt-1 text-[#475569] dark:text-slate-400">
-                    Document original
+                    {copy.intro.birthDesc}
                   </p>
                 </li>
                 <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                   <div className="font-semibold text-[#0F172A] dark:text-white">
-                    Photos d&apos;identité
+                    {copy.intro.photosTitle}
                   </div>
                   <p className="mt-1 text-[#475569] dark:text-slate-400">
-                    2 photos récentes format passeport (fond blanc)
+                    {copy.intro.photosDesc}
                   </p>
                 </li>
               </ul>
@@ -515,24 +544,24 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="flex items-center gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                   <GraduationCap className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                   <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Documents Éducatifs
+                    {copy.intro.eduDocsTitle}
                   </h3>
                 </div>
                 <ul className="mt-3.5 space-y-2.5 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
                   <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                     <div className="font-semibold text-[#0F172A] dark:text-white">
-                      Diplôme de Baccalauréat
+                      {copy.intro.diplomaTitle}
                     </div>
                     <p className="mt-0.5 text-[#475569] dark:text-slate-400">
-                      Original et photocopie
+                      {copy.intro.diplomaDesc}
                     </p>
                   </li>
                   <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                     <div className="font-semibold text-[#0F172A] dark:text-white">
-                      Attestation de réussite
+                      {copy.intro.attestationTitle}
                     </div>
                     <p className="mt-0.5 text-[#475569] dark:text-slate-400">
-                      Si le diplôme n&apos;est pas encore disponible
+                      {copy.intro.attestationDesc}
                     </p>
                   </li>
                 </ul>
@@ -543,15 +572,15 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="flex items-center gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                   <CreditCard className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                   <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Documents Financiers
+                    {copy.intro.finDocsTitle}
                   </h3>
                 </div>
                 <div className="mt-3.5 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                   <div className="font-semibold text-[#0F172A] dark:text-white">
-                    Reçu des frais d&apos;inscription
+                    {copy.intro.receiptTitle}
                   </div>
                   <p className="mt-0.5 text-[#475569] dark:text-slate-400">
-                    Preuve de paiement original
+                    {copy.intro.receiptDesc}
                   </p>
                 </div>
               </div>
@@ -564,45 +593,45 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                 <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                  Préparez Vos Documents Numériques
+                  {copy.intro.digitalTitle}
                 </h3>
               </div>
               <span className="rounded-md bg-[#E8EEFB] px-2.5 py-1 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
-                Max 2 MB par document
+                {copy.intro.maxSizeBadge}
               </span>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                 <div className="font-semibold text-[#0F172A] dark:text-white">
-                  Scannez tous les documents
+                  {copy.intro.scanAllTitle}
                 </div>
                 <p className="mt-1 text-[#475569] dark:text-slate-400">
-                  Format PDF de haute qualité (300 DPI)
+                  {copy.intro.scanAllDesc}
                 </p>
               </div>
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                 <div className="font-semibold text-[#0F172A] dark:text-white">
-                  Photo numérique
+                  {copy.intro.digitalPhotoTitle}
                 </div>
                 <p className="mt-1 text-[#475569] dark:text-slate-400">
-                  Format JPEG (fond blanc, 35mm × 45mm)
+                  {copy.intro.digitalPhotoDesc}
                 </p>
               </div>
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                 <div className="font-semibold text-[#0F172A] dark:text-white">
-                  Nommez clairement vos fichiers
+                  {copy.intro.fileNameTitle}
                 </div>
                 <p className="font-mono-tabular mt-1 text-[#14307A] dark:text-blue-300">
-                  Nom_Prénom_TypeDocument
+                  {copy.intro.fileNameFormat}
                 </p>
               </div>
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                 <div className="font-semibold text-[#0F172A] dark:text-white">
-                  Taille maximale
+                  {copy.intro.maxSizeTitle}
                 </div>
                 <p className="mt-1 font-semibold text-[#0E9F6E] dark:text-emerald-400">
-                  2 MB par document
+                  {copy.intro.maxSizeDesc}
                 </p>
               </div>
             </div>
@@ -613,7 +642,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 onClick={() => setActiveModule('candidat_profil')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
-                <span>Passer à Mon Profil</span>
+                <span>{copy.intro.goToProfile}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -630,7 +659,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           <div className="rounded-xl border border-[#E3E8EF] bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#11192C]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
               <span className="text-[#0F172A] dark:text-slate-200">
-                Complétude de votre profil candidat
+                {copy.profile.completenessLabel}
               </span>
               <span className="font-mono-tabular text-[#14307A] dark:text-blue-400">
                 {profileCompleteness.percent}%
@@ -646,7 +675,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
             </div>
             {!profileCompleteness.isComplete && (
               <p className="mt-2 text-[11px] text-[#B45309] dark:text-amber-300">
-                Éléments manquants :{' '}
+                {copy.profile.missingElementsPrefix}{' '}
                 {[
                   ...profileCompleteness.missingFields,
                   ...profileCompleteness.missingDocuments,
@@ -662,13 +691,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div>
                   <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Récapitulatif du profil candidat
+                    {copy.profile.recapBadge}
                   </div>
                   <h2 className="mt-2 font-display text-base font-bold text-[#0F172A] dark:text-white">
                     {profileForm.prenom} {profileForm.nom}
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
-                    Profil utilisé pour vos inscriptions au concours d&apos;admission UEH ({myApps.length} dossier{myApps.length > 1 ? 's' : ''} soumis).
+                    {copy.profile.recapSub(myApps.length)}
                   </p>
                 </div>
                 <button
@@ -680,82 +709,90 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  Modifier mon profil
+                  {copy.profile.editProfileBtn}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
                   <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    Identité &amp; État civil
+                    {copy.profile.identityTitle}
                   </h3>
                   <dl className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Prénom</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.firstName}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.prenom || '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Nom</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.lastName}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.nom || '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Date &amp; lieu de naissance</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.birthDatePlace}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.dateNaissance} · {profileForm.lieuNaissance || '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Sexe &amp; Nationalité</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.genderNat}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.sexe} · {profileForm.nationalite}
+                        {profileForm.sexe === 'FEMININ'
+                          ? copy.profile.genderFemale
+                          : profileForm.sexe === 'MASCULIN'
+                            ? copy.profile.genderMale
+                            : copy.profile.genderOther}{' '}
+                        · {profileForm.nationalite}
                       </dd>
                     </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">NIF</dt>
-                      <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.nif || 'Non renseigné'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">NINU / CIN</dt>
-                      <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.ninu || 'Non renseigné'}
-                      </dd>
-                    </div>
+                    {profileForm.nif?.trim() ? (
+                      <div>
+                        <dt className="text-[#64748B] dark:text-slate-400">NIF</dt>
+                        <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
+                          {profileForm.nif}
+                        </dd>
+                      </div>
+                    ) : (
+                      <div>
+                        <dt className="text-[#64748B] dark:text-slate-400">CIN / NINU</dt>
+                        <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
+                          {profileForm.ninu || copy.profile.notProvided}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
                 </div>
 
                 <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
                   <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    Coordonnées &amp; Scolarité
+                    {copy.profile.contactSchoolTitle}
                   </h3>
                   <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Adresse e-mail</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.emailLabel}</dt>
                       <dd className="truncate font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.email || '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">Téléphone</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.phoneLabel}</dt>
                       <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.telephone || '—'}
                       </dd>
                     </div>
                     <div className="sm:col-span-2">
-                      <dt className="text-[#64748B] dark:text-slate-400">Adresse complète</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.fullAddressLabel}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.adresse
                           ? `${profileForm.adresse}, ${profileForm.ville} (${profileForm.departementGeographique})`
-                          : 'Non renseignée'}
+                          : copy.profile.addressNotProvided}
                       </dd>
                     </div>
                     <div className="sm:col-span-2">
-                      <dt className="text-[#64748B] dark:text-slate-400">Établissement secondaire &amp; Bacc II</dt>
+                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.secSchoolLabel}</dt>
                       <dd className="font-semibold text-[#0F172A] dark:text-white">
                         {profileForm.etablissementScolaire ||
                           profileForm.ecoles[0]?.nom ||
@@ -771,12 +808,12 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    Pièces justificatives numérisées ({profileForm.documents.length})
+                    {copy.profile.docsSectionTitle(profileForm.documents.length)}
                   </h3>
                 </div>
                 {profileForm.documents.length === 0 ? (
                   <p className="mt-2 text-xs text-[#64748B] dark:text-slate-400">
-                    Aucune pièce jointe enregistrée pour le moment.
+                    {copy.profile.noDocsYet}
                   </p>
                 ) : (
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -787,7 +824,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       >
                         <div className="min-w-0">
                           <div className="font-semibold text-[#14307A] dark:text-blue-300">
-                            {DOC_TYPE_LABELS[d.typeDocument]}
+                            {copy.docTypeLabels[d.typeDocument]}
                           </div>
                           <div className="truncate text-[11px] text-[#475569] dark:text-slate-400">
                             {d.nomFichier}
@@ -797,13 +834,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           type="button"
                           onClick={() =>
                             setPreviewDoc({
-                              title: DOC_TYPE_LABELS[d.typeDocument],
+                              title: copy.docTypeLabels[d.typeDocument],
                               fileName: d.nomFichier,
                               date: d.dateTeleversement,
                               dataUrl: d.dataUrl,
                             })
                           }
-                          aria-label={`Aperçu ${d.nomFichier}`}
+                          aria-label={copy.profile.previewAria(d.nomFichier)}
                           className="shrink-0 rounded-md p-1.5 text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
                         >
                           <Eye className="h-4 w-4" />
@@ -820,10 +857,10 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E8EF] pb-4 dark:border-slate-800">
                 <div>
                   <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Renseignements du profil candidat
+                    {copy.profile.editTitle}
                   </h2>
                   <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                    Votre nom, prénom et e-mail sont préremplis depuis votre inscription. Complétez vos coordonnées (téléphone obligatoire), votre parcours et vos pièces (max 2 MB).
+                    {copy.profile.editSubtitle}
                   </p>
                 </div>
                 {myApps.length >= 1 && (
@@ -832,7 +869,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     onClick={() => setEditingProfile(false)}
                     className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    Voir le récapitulatif
+                    {copy.profile.viewRecapBtn}
                   </button>
                 )}
               </div>
@@ -840,10 +877,10 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="mt-4">
                 <Stepper
                   steps={[
-                    { id: 'identite', label: 'Identité & pièces' },
-                    { id: 'adresse', label: 'Adresse & commune' },
-                    { id: 'secondaire', label: 'Scolarité secondaire' },
-                    { id: 'superieur', label: 'Études sup. & justificatifs' },
+                    { id: 'identite', label: copy.profile.steps.identite },
+                    { id: 'adresse', label: copy.profile.steps.adresse },
+                    { id: 'secondaire', label: copy.profile.steps.secondaire },
+                    { id: 'superieur', label: copy.profile.steps.superieur },
                   ]}
                   currentIndex={profileStep}
                   onStepClick={setProfileStep}
@@ -867,7 +904,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Prénom * (prérempli)
+                              {copy.profile.firstNamePrefilled}
                             </label>
                             <input
                               value={profileForm.prenom}
@@ -879,7 +916,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Nom * (prérempli)
+                              {copy.profile.lastNamePrefilled}
                             </label>
                             <input
                               value={profileForm.nom}
@@ -891,7 +928,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Adresse e-mail * (préremplie)
+                              {copy.profile.emailPrefilled}
                             </label>
                             <input
                               type="email"
@@ -902,21 +939,19 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Téléphone * (obligatoire)
+                              {copy.profile.phoneRequired}
                             </label>
-                            <input
+                            <HaitiPhoneInput
                               required
                               value={profileForm.telephone}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, telephone: e.target.value }))
+                              onChange={(fullPhone) =>
+                                setProfileForm((p) => ({ ...p, telephone: fullPhone }))
                               }
-                              placeholder="+509 3XXX-XXXX"
-                              className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Date de naissance *
+                              {copy.profile.birthDateRequired}
                             </label>
                             <input
                               type="date"
@@ -932,7 +967,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Lieu de naissance *
+                              {copy.profile.birthPlaceRequired}
                             </label>
                             <input
                               value={profileForm.lieuNaissance}
@@ -947,7 +982,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Sexe *
+                              {copy.profile.genderRequired}
                             </label>
                             <select
                               value={profileForm.sexe}
@@ -959,14 +994,14 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               }
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             >
-                              <option value="FEMININ">Féminin</option>
-                              <option value="MASCULIN">Masculin</option>
-                              <option value="AUTRE">Autre</option>
+                              <option value="FEMININ">{copy.profile.genderFemale}</option>
+                              <option value="MASCULIN">{copy.profile.genderMale}</option>
+                              <option value="AUTRE">{copy.profile.genderOther}</option>
                             </select>
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Nationalité *
+                              {copy.profile.nationalityRequired}
                             </label>
                             <input
                               value={profileForm.nationalite}
@@ -979,36 +1014,27 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                           </div>
-                          <div>
-                            <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              NIF (10 chiffres)
-                            </label>
-                            <input
-                              value={profileForm.nif || ''}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, nif: e.target.value }))
-                              }
-                              placeholder="123-456-789-0 (ou celui d'un parent)"
-                              className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              NINU / CIN
-                            </label>
-                            <input
-                              value={profileForm.ninu || ''}
-                              onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, ninu: e.target.value }))
-                              }
-                              placeholder="Numéro NINU personnel ou d'un parent"
-                              className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                            />
-                          </div>
+                          <ExclusiveNifCinFields
+                            nif={profileForm.nif || ''}
+                            ninu={profileForm.ninu || ''}
+                            onChange={({ nif, ninu }) =>
+                              setProfileForm((p) => ({ ...p, nif, ninu }))
+                            }
+                            nifLabel={copy.profile.nifLabel}
+                            nifPlaceholder={copy.profile.nifPlaceholder}
+                            cinLabel={copy.profile.ninuLabel}
+                            cinPlaceholder={copy.profile.ninuPlaceholder}
+                            hintText={copy.profile.nifOrCinHint}
+                            switchToCinLabel={copy.profile.switchToCinBtn}
+                            switchToNifLabel={copy.profile.switchToNifBtn}
+                            onActiveFieldChange={setActiveIdField}
+                          />
                           <div className="sm:col-span-2">
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Parent / Responsable légal{' '}
-                              {isMinor ? '*' : '(requis si mineur < 18 ans)'}
+                              {copy.profile.guardianLabel}{' '}
+                              {isMinor
+                                ? copy.profile.guardianMinorSuffix
+                                : copy.profile.guardianAdultSuffix}
                             </label>
                             <input
                               value={profileForm.nomParentResponsable || ''}
@@ -1018,13 +1044,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   nomParentResponsable: e.target.value,
                                 }))
                               }
-                              placeholder="Nom complet du parent ou tuteur légal"
+                              placeholder={copy.profile.guardianPlaceholder}
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                             {isMinor && (
                               <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#B45309] dark:text-amber-300">
                                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                Candidat mineur ({ageYears} ans) : le nom du parent ou responsable légal est obligatoire.
+                                {copy.profile.minorWarning(ageYears)}
                               </p>
                             )}
                           </div>
@@ -1033,17 +1059,22 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         <div className="space-y-2 border-t border-[#E3E8EF] pt-3.5 dark:border-slate-800">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-bold text-[#0F172A] dark:text-white">
-                              Pièces d&apos;état civil &amp; identité (max 2 MB)
+                              {copy.profile.idDocsHeading}
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {(['NAISSANCE', 'PHOTO', 'NIF', 'NINU'] as AdmissionDocumentType[]).map(
-                                (dt) => (
+                              {(['NAISSANCE', 'PHOTO', 'NIF', 'NINU'] as AdmissionDocumentType[])
+                                .filter((dt) => {
+                                  if (activeIdField === 'nif' && dt === 'NINU') return false;
+                                  if (activeIdField === 'ninu' && dt === 'NIF') return false;
+                                  return true;
+                                })
+                                .map((dt) => (
                                   <label
                                     key={dt}
                                     className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
                                   >
                                     <Upload className="h-3 w-3" />
-                                    {DOC_TYPE_LABELS[dt]}
+                                    {copy.docTypeLabels[dt]}
                                     <input
                                       type="file"
                                       accept=".pdf,.jpg,.jpeg,.png"
@@ -1053,8 +1084,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                       }
                                     />
                                   </label>
-                                )
-                              )}
+                                ))}
                             </div>
                           </div>
 
@@ -1075,7 +1105,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   >
                                     <div className="min-w-0">
                                       <div className="font-semibold text-[#14307A] dark:text-blue-300">
-                                        {DOC_TYPE_LABELS[d.typeDocument]}
+                                        {copy.docTypeLabels[d.typeDocument]}
                                       </div>
                                       <div className="truncate text-[#475569] dark:text-slate-400">
                                         {d.nomFichier}
@@ -1086,7 +1116,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                         type="button"
                                         onClick={() =>
                                           setPreviewDoc({
-                                            title: DOC_TYPE_LABELS[d.typeDocument],
+                                            title: copy.docTypeLabels[d.typeDocument],
                                             fileName: d.nomFichier,
                                             date: d.dateTeleversement,
                                             dataUrl: d.dataUrl,
@@ -1124,7 +1154,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                         <div>
                           <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                            Département géographique *
+                            {copy.profile.deptLabel}
                           </label>
                           <select
                             value={profileForm.departementGeographique}
@@ -1149,7 +1179,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         </div>
                         <div>
                           <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                            Commune / Ville *
+                            {copy.profile.cityLabel}
                           </label>
                           <select
                             value={profileForm.ville}
@@ -1171,14 +1201,14 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         </div>
                         <div className="sm:col-span-2">
                           <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                            Adresse complète *
+                            {copy.profile.addressLabel}
                           </label>
                           <input
                             value={profileForm.adresse}
                             onChange={(e) =>
                               setProfileForm((p) => ({ ...p, adresse: e.target.value }))
                             }
-                            placeholder="Numéro, rue, quartier / section communale…"
+                            placeholder={copy.profile.addressPlaceholder}
                             className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                           />
                         </div>
@@ -1191,7 +1221,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Dernier établissement secondaire fréquenté *
+                              {copy.profile.lastSchoolLabel}
                             </label>
                             <input
                               value={profileForm.etablissementScolaire}
@@ -1201,13 +1231,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   etablissementScolaire: e.target.value,
                                 }))
                               }
-                              placeholder="Ex. Lycée Toussaint Louverture"
+                              placeholder={copy.profile.lastSchoolPlaceholder}
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Année d&apos;obtention du Baccalauréat *
+                              {copy.profile.baccYearLabel}
                             </label>
                             <input
                               value={profileForm.anneeObtention}
@@ -1225,7 +1255,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
 
                         <div className="space-y-2 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
                           <div className="font-bold text-[#0F172A] dark:text-white">
-                            Écoles secondaires fréquentées ({profileForm.ecoles.length})
+                            {copy.profile.schoolsAttendedTitle(profileForm.ecoles.length)}
                           </div>
                           {profileForm.ecoles.map((ec) => (
                             <div
@@ -1256,7 +1286,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           ))}
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <input
-                              placeholder="Nom du lycée / collège…"
+                              placeholder={copy.profile.schoolNamePlaceholder}
                               value={newSchool.nom}
                               onChange={(e) =>
                                 setNewSchool((s) => ({ ...s, nom: e.target.value }))
@@ -1264,7 +1294,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               className="rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] sm:col-span-5 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                             <input
-                              placeholder="Zone / Commune"
+                              placeholder={copy.profile.schoolZonePlaceholder}
                               value={newSchool.zone}
                               onChange={(e) =>
                                 setNewSchool((s) => ({ ...s, zone: e.target.value }))
@@ -1272,7 +1302,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               className="rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] sm:col-span-4 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                             <input
-                              placeholder="Année"
+                              placeholder={copy.profile.schoolYearPlaceholder}
                               value={newSchool.anneeObtention}
                               onChange={(e) =>
                                 setNewSchool((s) => ({
@@ -1310,15 +1340,15 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
                           <div>
                             <div className="font-semibold text-[#0F172A] dark:text-white">
-                              Diplôme de Baccalauréat ou Attestation de réussite
+                              {copy.profile.baccDocTitle}
                             </div>
                             <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                              Format PDF haute qualité (300 DPI) · max 2 MB · Nom_Prénom_TypeDocument
+                              {copy.profile.baccDocHint}
                             </div>
                           </div>
                           <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-3 py-1.5 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
                             <Upload className="h-3.5 w-3.5" />
-                            Joindre Diplôme / Attestation
+                            {copy.profile.attachDiplomaBtn}
                             <input
                               type="file"
                               accept=".pdf,.jpg,.jpeg,.png"
@@ -1337,7 +1367,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       <div className="mt-4 space-y-5 text-xs">
                         <div className="space-y-2">
                           <div className="font-bold text-[#0F172A] dark:text-white">
-                            Parcours universitaires antérieurs ({profileForm.parcours.length})
+                            {copy.profile.higherTracksTitle(profileForm.parcours.length)}
                           </div>
                           {profileForm.parcours.map((pr) => (
                             <div
@@ -1368,7 +1398,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           ))}
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <input
-                              placeholder="Établissement supérieur…"
+                              placeholder={copy.profile.higherSchoolPlaceholder}
                               value={newTrack.etablissement}
                               onChange={(e) =>
                                 setNewTrack((t) => ({
@@ -1388,12 +1418,12 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               }
                               className="rounded-lg border border-[#E3E8EF] bg-white px-2 py-1.5 text-[11px] sm:col-span-3 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             >
-                              <option value="LICENCE">Licence</option>
-                              <option value="MASTER">Master</option>
-                              <option value="AUTRE">Autre</option>
+                              <option value="LICENCE">{copy.profile.trackLevelLicence}</option>
+                              <option value="MASTER">{copy.profile.trackLevelMaster}</option>
+                              <option value="AUTRE">{copy.profile.trackLevelOther}</option>
                             </select>
                             <input
-                              placeholder="Filière / programme…"
+                              placeholder={copy.profile.trackProgramPlaceholder}
                               value={newTrack.programme}
                               onChange={(e) =>
                                 setNewTrack((t) => ({ ...t, programme: e.target.value }))
@@ -1408,9 +1438,9 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   id: `PAR-${Date.now()}`,
                                   etablissement: newTrack.etablissement.trim(),
                                   niveau: newTrack.niveau,
-                                  programme: newTrack.programme || 'Tronc commun',
+                                  programme: newTrack.programme || copy.profile.defaultCommonCore,
                                   anneeObtention: newTrack.anneeObtention,
-                                  typeDocument: newTrack.typeDocument,
+                                  typeDocument: copy.profile.defaultOtherTrackDoc,
                                 };
                                 setProfileForm((p) => ({
                                   ...p,
@@ -1431,7 +1461,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
 
                         <div className="space-y-2.5 border-t border-[#E3E8EF] pt-4 dark:border-slate-800">
                           <div className="font-bold text-[#0F172A] dark:text-white">
-                            Toutes les pièces justificatives ({profileForm.documents.length}) — Max 2 MB
+                            {copy.profile.allDocsTitle(profileForm.documents.length)}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <select
@@ -1441,21 +1471,21 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               }
                               className="rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             >
-                              {Object.entries(DOC_TYPE_LABELS).map(([k, v]) => (
+                              {Object.entries(copy.docTypeLabels).map(([k, v]) => (
                                 <option key={k} value={k}>
                                   {v}
                                 </option>
                               ))}
                             </select>
                             <input
-                              placeholder="Nom_Prénom_TypeDocument.pdf"
+                              placeholder={copy.profile.docNamePlaceholder}
                               value={newDocName}
                               onChange={(e) => setNewDocName(e.target.value)}
                               className="min-w-[160px] flex-1 rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
                             <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-3 py-1.5 font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
                               <Upload className="h-3.5 w-3.5" />
-                              Téléverser (≤ 2 MB)
+                              {copy.profile.uploadBtn}
                               <input
                                 type="file"
                                 accept=".pdf,.jpg,.jpeg,.png"
@@ -1489,7 +1519,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               }}
                               className="rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 font-semibold text-[#334155] dark:border-slate-700 dark:text-slate-200"
                             >
-                              + Référencer
+                              {copy.profile.referenceBtn}
                             </button>
                           </div>
 
@@ -1501,7 +1531,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               >
                                 <div className="min-w-0 truncate">
                                   <span className="font-semibold text-[#14307A] dark:text-blue-300">
-                                    {DOC_TYPE_LABELS[doc.typeDocument]}
+                                    {copy.docTypeLabels[doc.typeDocument]}
                                   </span>{' '}
                                   — {doc.nomFichier}
                                 </div>
@@ -1510,7 +1540,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                     type="button"
                                     onClick={() =>
                                       setPreviewDoc({
-                                        title: DOC_TYPE_LABELS[doc.typeDocument],
+                                        title: copy.docTypeLabels[doc.typeDocument],
                                         fileName: doc.nomFichier,
                                         date: doc.dateTeleversement,
                                         dataUrl: doc.dataUrl,
@@ -1554,7 +1584,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     onClick={() => setProfileStep((s) => Math.max(0, s - 1))}
                     className="rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    Étape précédente
+                    {copy.profile.prevStep}
                   </button>
                   <button
                     type="button"
@@ -1562,7 +1592,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     onClick={() => setProfileStep((s) => Math.min(3, s + 1))}
                     className="rounded-lg border border-[#14307A]/30 bg-[#E8EEFB] px-3 py-1.5 text-xs font-semibold text-[#14307A] disabled:opacity-40 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                   >
-                    Étape suivante
+                    {copy.profile.nextStep}
                   </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1574,7 +1604,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    Enregistrer mon profil
+                    {copy.profile.saveProfileBtn}
                   </button>
                 </div>
               </div>
@@ -1590,21 +1620,21 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <KpiCard
-              label="Inscriptions soumises (max 3)"
+              label={copy.inscriptions.kpiSubmittedLabel}
               value={`${myApps.length} / ${ADMISSION_MAX_CANDIDATURES}`}
-              subtext="Jusqu'à 3 entités ou options UEH"
+              subtext={copy.inscriptions.kpiSubmittedSub}
               icon={<FileText className="h-4 w-4" />}
             />
             <KpiCard
-              label="En attente de vérification"
+              label={copy.inscriptions.kpiPendingLabel}
               value={myApps.filter((a) => a.statut === 'EN_ATTENTE').length}
-              subtext="Contrôle pièces & reçu SEQ/TILL"
+              subtext={copy.inscriptions.kpiPendingSub}
               icon={<Clock className="h-4 w-4" />}
             />
             <KpiCard
-              label="Dossiers validés"
+              label={copy.inscriptions.kpiValidatedLabel}
               value={myApps.filter((a) => a.statut === 'VALIDE').length}
-              subtext="Prêts pour le concours"
+              subtext={copy.inscriptions.kpiValidatedSub}
               icon={<CheckCircle2 className="h-4 w-4" />}
             />
           </div>
@@ -1614,7 +1644,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="flex items-start gap-2.5">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309] dark:text-amber-300" />
                 <div>
-                  <strong>Profil requis avant soumission :</strong> Complétez et enregistrez d&apos;abord votre profil candidat (téléphone, adresse et pièces justificatives) dans « Mon Profil ».
+                  <strong>{copy.inscriptions.profileRequiredLabel}</strong>{' '}
+                  {copy.inscriptions.profileRequiredText}
                 </div>
               </div>
               <button
@@ -1622,7 +1653,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 onClick={() => setActiveModule('candidat_profil')}
                 className="rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0"
               >
-                Compléter Mon Profil
+                {copy.inscriptions.completeProfileBtn}
               </button>
             </div>
           )}
@@ -1633,45 +1664,52 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                 <div>
                   <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Nouvelle inscription au concours d&apos;admission
+                    {copy.inscriptions.newAppTitle}
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
-                    Vous pouvez choisir jusqu&apos;à 3 entités ou options UEH au total.
+                    {copy.inscriptions.newAppSubtitle}
                   </p>
                 </div>
                 <span className="font-mono-tabular rounded-md bg-[#E8EEFB] px-2.5 py-1 text-[11px] font-bold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
-                  {myApps.length} / {ADMISSION_MAX_CANDIDATURES} choix
+                  {copy.inscriptions.choicesBadge(myApps.length, ADMISSION_MAX_CANDIDATURES)}
                 </span>
               </div>
 
               <div className="mt-4 space-y-3 text-xs">
                 <div>
                   <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                    Entité visée (Faculté / École / Institut) *
+                    {copy.inscriptions.targetEntityLabel}
                   </label>
                   <select
                     value={appForm.entityId}
+                    disabled={availableEntitiesForApp.length === 0}
                     onChange={(e) =>
                       setAppForm((prev) => ({ ...prev, entityId: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    {Object.values(db.entityConfigs).map((cfg) => (
-                      <option
-                        key={cfg.id}
-                        value={cfg.id}
-                        disabled={cfg.inscriptionAdmissionOuverte === false}
-                      >
-                        {cfg.sigle} — {cfg.nomComplet}{' '}
-                        {cfg.inscriptionAdmissionOuverte === false ? '(Fermée)' : ''}
-                      </option>
-                    ))}
+                    {availableEntitiesForApp.length === 0 ? (
+                      <option value="">{copy.inscriptions.noAvailableEntitiesOption}</option>
+                    ) : (
+                      availableEntitiesForApp.map((cfg) => (
+                        <option
+                          key={cfg.id}
+                          value={cfg.id}
+                          disabled={cfg.inscriptionAdmissionOuverte === false}
+                        >
+                          {cfg.sigle} — {cfg.nomComplet}{' '}
+                          {cfg.inscriptionAdmissionOuverte === false
+                            ? copy.inscriptions.closedTag
+                            : ''}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
                 <div>
                   <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                    Option / Programme souhaité *
+                    {copy.inscriptions.targetOptionLabel}
                   </label>
                   <select
                     value={appForm.optionNom}
@@ -1691,7 +1729,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Année académique *
+                      {copy.inscriptions.academicYearLabel}
                     </label>
                     <input
                       value={appForm.anneeAcademique}
@@ -1703,7 +1741,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   </div>
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Vacation / Horaire *
+                      {copy.inscriptions.shiftLabel}
                     </label>
                     <select
                       value={appForm.horaire}
@@ -1717,7 +1755,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     >
                       {allowedShifts.map((h) => (
                         <option key={h} value={h}>
-                          {h === 'AM' ? 'Matin (AM)' : 'Après-midi (PM)'}
+                          {h === 'AM' ? copy.inscriptions.shiftAM : copy.inscriptions.shiftPM}
                         </option>
                       ))}
                     </select>
@@ -1727,7 +1765,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Numéro SEQ du reçu *
+                      {copy.inscriptions.seqLabel}
                     </label>
                     <input
                       value={appForm.seq}
@@ -1743,7 +1781,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   </div>
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Numéro TILL *
+                      {copy.inscriptions.tillLabel}
                     </label>
                     <input
                       value={appForm.till}
@@ -1762,7 +1800,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Date de dépôt bancaire *
+                      {copy.inscriptions.bankDateLabel}
                     </label>
                     <input
                       type="date"
@@ -1775,7 +1813,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   </div>
                   <div>
                     <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                      Scan du reçu des frais (max 2 MB)
+                      {copy.inscriptions.receiptScanLabel}
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -1791,7 +1829,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       />
                       <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-2.5 py-2 text-xs font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300">
                         <Upload className="h-3.5 w-3.5" />
-                        <span>Scan</span>
+                        <span>{copy.inscriptions.scanBtn}</span>
                         <input
                           type="file"
                           accept=".pdf,.jpg,.jpeg,.png"
@@ -1815,7 +1853,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           type="button"
                           onClick={() =>
                             setPreviewDoc({
-                              title: 'Reçu des frais d’inscription',
+                              title: copy.inscriptions.receiptPreviewTitle,
                               fileName: appForm.recuPaiementNom || 'recu_paiement',
                               dataUrl: appForm.recuPaiementDataUrl,
                             })
@@ -1832,15 +1870,20 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
                   <button
                     type="button"
+                    disabled={isSubmittingApp || availableEntitiesForApp.length === 0}
                     onClick={() => handleSubmitApp(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    Enregistrer brouillon
+                    {copy.inscriptions.saveDraftBtn}
                   </button>
                   <button
                     type="button"
                     disabled={
+                      isSubmittingApp ||
+                      availableEntitiesForApp.length === 0 ||
+                      !appForm.entityId ||
+                      alreadyAppliedEntityIds.has(appForm.entityId) ||
                       myApps.length >= ADMISSION_MAX_CANDIDATURES ||
                       selectedEntityCfg?.inscriptionAdmissionOuverte === false
                     }
@@ -1848,7 +1891,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-45 whitespace-nowrap shrink-0"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    Soumettre ma candidature
+                    {copy.inscriptions.submitAppBtn}
                   </button>
                 </div>
               </div>
@@ -1860,44 +1903,50 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="flex items-center gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                   <Building2 className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
                   <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Entités UEH ouvertes au concours
+                    {copy.inscriptions.openEntitiesTitle}
                   </h3>
                 </div>
                 <div className="mt-3 space-y-2">
-                  {Object.values(db.entityConfigs).map((cfg) => {
-                    const isOpen = cfg.inscriptionAdmissionOuverte !== false;
-                    return (
-                      <div
-                        key={cfg.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-[#0F172A] dark:text-white">
-                            {cfg.sigle}
-                          </div>
-                          <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
-                            {cfg.nomComplet}
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                            isOpen
-                              ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
-                              : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
-                          }`}
+                  {availableEntitiesForApp.length === 0 ? (
+                    <p className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-3 py-3 text-xs text-[#64748B] dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+                      {copy.inscriptions.noAvailableEntitiesOption}
+                    </p>
+                  ) : (
+                    availableEntitiesForApp.map((cfg) => {
+                      const isOpen = cfg.inscriptionAdmissionOuverte !== false;
+                      return (
+                        <div
+                          key={cfg.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
                         >
-                          {isOpen ? 'Ouverte' : 'Fermée'}
-                        </span>
-                      </div>
-                    );
-                  })}
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#0F172A] dark:text-white">
+                              {cfg.sigle}
+                            </div>
+                            <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                              {cfg.nomComplet}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              isOpen
+                                ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
+                                : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
+                            }`}
+                          >
+                            {isOpen ? copy.inscriptions.statusOpen : copy.inscriptions.statusClosed}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
               {myDrafts.length > 0 && (
                 <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
                   <h3 className="font-display text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    Brouillons enregistrés ({myDrafts.length})
+                    {copy.inscriptions.savedDraftsTitle(myDrafts.length)}
                   </h3>
                   <div className="mt-3 space-y-2">
                     {myDrafts.map((drf) => (
@@ -1910,7 +1959,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             {drf.entityId} — {drf.optionNom} ({drf.horaire})
                           </div>
                           <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                            SEQ {drf.seq || '—'} · Modifié {drf.dateModification}
+                            SEQ {drf.seq || '—'} · {copy.inscriptions.modifiedOn(drf.dateModification)}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1931,7 +1980,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             }
                             className="rounded-lg bg-[#E8EEFB] px-2.5 py-1 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300"
                           >
-                            Reprendre
+                            {copy.inscriptions.resumeDraftBtn}
                           </button>
                           <button
                             type="button"
@@ -1954,13 +2003,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           {/* Liste des dossiers soumis */}
           <div className="space-y-3">
             <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-              Mes dossiers soumis ({myApps.length})
+              {copy.inscriptions.submittedListTitle(myApps.length)}
             </h2>
             {myApps.length === 0 ? (
               <EmptyState
                 icon={<ClipboardCheck className="h-6 w-6" />}
-                title="Aucune inscription soumise"
-                description="Sélectionnez votre première entité et programme ci-dessus pour déposer votre candidature (jusqu'à 3 choix)."
+                title={copy.inscriptions.emptyAppsTitle}
+                description={copy.inscriptions.emptyAppsDesc}
               />
             ) : (
               <div className="overflow-hidden rounded-xl border border-[#E3E8EF] bg-white dark:border-slate-800 dark:bg-[#11192C]">
@@ -1968,17 +2017,18 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#F8FAFC] font-semibold text-[#475569] dark:bg-slate-900 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3 whitespace-nowrap"># Dossier</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Entité &amp; Option</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Vacation &amp; Salle</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Paiement (SEQ / TILL)</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Statut</th>
-                        <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
+                        <th className="px-4 py-3 whitespace-nowrap">{copy.inscriptions.colFile}</th>
+                        <th className="px-4 py-3 whitespace-nowrap">{copy.inscriptions.colEntityOption}</th>
+                        <th className="px-4 py-3 whitespace-nowrap">{copy.inscriptions.colShiftRoom}</th>
+                        <th className="px-4 py-3 whitespace-nowrap">{copy.inscriptions.colPayment}</th>
+                        <th className="px-4 py-3 whitespace-nowrap">{copy.inscriptions.colStatus}</th>
+                        <th className="px-4 py-3 text-right whitespace-nowrap">{copy.inscriptions.colActions}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E3E8EF] dark:divide-slate-800">
                       {myApps.map((app) => {
-                        const st = APP_STATUS_STYLES[app.statut];
+                        const badgeClass = APP_STATUS_BADGE_CLASSES[app.statut];
+                        const statusLabel = copy.appStatusLabels[app.statut];
                         return (
                           <tr key={app.id} className="hover:bg-[#F8FAFC]/70 dark:hover:bg-slate-900/40">
                             <td className="px-4 py-3 font-mono-tabular font-bold text-[#14307A] dark:text-blue-300">
@@ -1989,23 +2039,23 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                 {app.entityId} — {app.optionNom}
                               </div>
                               <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                                {app.anneeAcademique} · Soumis le {app.dateInscription}
+                                {app.anneeAcademique} · {copy.inscriptions.submittedOn(app.dateInscription)}
                               </div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="font-medium text-[#0F172A] dark:text-slate-200">
-                                {app.horaire === 'AM' ? 'Matin (AM)' : 'Après-midi (PM)'}
+                                {app.horaire === 'AM' ? copy.inscriptions.shiftAM : copy.inscriptions.shiftPM}
                               </div>
                               <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                                {app.salleNom || 'Salle en attente d’affectation'}
+                                {app.salleNom || copy.inscriptions.roomPending}
                               </div>
                             </td>
                             <td className="px-4 py-3 font-mono-tabular text-[#334155] dark:text-slate-300">
                               SEQ {app.seq} · TILL {app.till}
                             </td>
                             <td className="px-4 py-3">
-                              <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${st.badgeClass}`}>
-                                {st.label}
+                              <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}>
+                                {statusLabel}
                               </span>
                             </td>
                             <td className="px-4 py-3 text-right">
@@ -2015,7 +2065,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   onClick={() => setInspectAppId(app.id)}
                                   className="rounded-lg border border-[#E3E8EF] px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
                                 >
-                                  Détails
+                                  {copy.inscriptions.detailsBtn}
                                 </button>
                                 <button
                                   type="button"
@@ -2023,7 +2073,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   className="inline-flex items-center gap-1 rounded-lg bg-[#E8EEFB] px-2.5 py-1 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300"
                                 >
                                   <Printer className="h-3 w-3" />
-                                  Reçu A4
+                                  {copy.inscriptions.receiptA4Btn}
                                 </button>
                               </div>
                             </td>
@@ -2047,8 +2097,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           {publishedResults.length === 0 ? (
             <EmptyState
               icon={<Award className="h-6 w-6" />}
-              title="Aucun résultat publié pour le moment"
-              description="Vos résultats au concours d’admission apparaîtront ici dès leur publication officielle par le décanat de l’entité visée. En cas d’admission, votre accès étudiant sera activé automatiquement."
+              title={copy.results.emptyTitle}
+              description={copy.results.emptyDesc}
               action={
                 <button
                   type="button"
@@ -2056,7 +2106,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
                 >
                   <BookOpen className="h-3.5 w-3.5" />
-                  Voir Mes Inscriptions
+                  {copy.results.emptyAction}
                 </button>
               }
             />
@@ -2073,13 +2123,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     <div className="flex items-start justify-between gap-3 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                       <div>
                         <div className="font-mono-tabular text-[11px] font-bold text-[#14307A] dark:text-blue-400">
-                          DOSSIER #{app.numeroDossier}
+                          {copy.results.filePrefix}{app.numeroDossier}
                         </div>
                         <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
                           {ent?.sigle || app.entityId} — {app.optionNom}
                         </h3>
                         <p className="text-[11px] text-[#64748B] dark:text-slate-400">
-                          Publié le {res.datePublication || app.dateInscription}
+                          {copy.results.publishedOn(res.datePublication || app.dateInscription)}
                         </p>
                       </div>
                       <span
@@ -2089,13 +2139,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
                         }`}
                       >
-                        {res.admis ? 'ADMIS(E)' : 'AJOURNÉ(E)'}
+                        {res.admis ? copy.results.admittedBadge : copy.results.deferredBadge}
                       </span>
                     </div>
 
                     <div className="mt-3 flex items-baseline justify-between rounded-lg bg-[#F8FAFC] p-3 dark:bg-slate-900/60">
                       <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
-                        Moyenne générale pondérée
+                        {copy.results.weightedAverage}
                       </span>
                       <span className="font-mono-tabular text-lg font-extrabold text-[#0F172A] dark:text-white">
                         {res.moyenne.toFixed(2)} / 100
@@ -2109,7 +2159,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           className="flex items-center justify-between border-b border-dashed border-[#E3E8EF] py-1 last:border-b-0 dark:border-slate-800"
                         >
                           <span className="text-[#334155] dark:text-slate-300">
-                            {ep.matiere} (coef. {ep.coefficient})
+                            {ep.matiere} ({copy.results.coefLabel(ep.coefficient)})
                           </span>
                           <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
                             {ep.note} / {ep.bareme}
@@ -2125,7 +2175,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         className="inline-flex items-center gap-1.5 rounded-lg bg-[#E8EEFB] px-3 py-1.5 text-xs font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300"
                       >
                         <Printer className="h-3.5 w-3.5" />
-                        Ticket A4 Résultat
+                        {copy.results.ticketA4Btn}
                       </button>
                     </div>
                   </div>
@@ -2142,12 +2192,12 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       <Modal
         open={Boolean(previewDoc)}
         onClose={() => setPreviewDoc(null)}
-        title={previewDoc?.title || 'Aperçu du document'}
+        title={previewDoc?.title || copy.modals.previewDefaultTitle}
         subtitle={previewDoc?.fileName}
         maxWidthClass="max-w-2xl"
       >
         {previewDoc && (
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3 text-xs" data-no-translate="true">
             {previewDoc.dataUrl?.startsWith('data:image/') ? (
               <img
                 src={previewDoc.dataUrl}
@@ -2168,7 +2218,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 </p>
                 {previewDoc.date && (
                   <p className="mt-1 text-[#64748B] dark:text-slate-400">
-                    Téléversé le {previewDoc.date}
+                    {copy.modals.uploadedOn(previewDoc.date)}
                   </p>
                 )}
               </div>
@@ -2183,52 +2233,52 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       <Modal
         open={Boolean(inspectedApp)}
         onClose={() => setInspectAppId(null)}
-        title={`Dossier #${inspectedApp?.numeroDossier || ''}`}
+        title={copy.modals.inspectTitle(inspectedApp?.numeroDossier || '')}
         subtitle={
           inspectedApp ? `${inspectedApp.entityId} — ${inspectedApp.optionNom}` : ''
         }
       >
         {inspectedApp && (
-          <div className="space-y-4 text-xs">
+          <div className="space-y-4 text-xs" data-no-translate="true">
             <dl className="grid grid-cols-2 gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
               <div>
-                <dt className="text-[#64748B]">Entité</dt>
+                <dt className="text-[#64748B]">{copy.modals.entityLabel}</dt>
                 <dd className="font-bold text-[#0F172A] dark:text-white">
                   {inspectedApp.entityId}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Option</dt>
+                <dt className="text-[#64748B]">{copy.modals.optionLabel}</dt>
                 <dd className="font-bold text-[#0F172A] dark:text-white">
                   {inspectedApp.optionNom}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Vacation &amp; Salle</dt>
+                <dt className="text-[#64748B]">{copy.modals.shiftRoomLabel}</dt>
                 <dd className="font-semibold">
-                  {inspectedApp.horaire} · {inspectedApp.salleNom || 'Non affectée'}
+                  {inspectedApp.horaire} · {inspectedApp.salleNom || copy.modals.roomUnassigned}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Références SEQ / TILL</dt>
+                <dt className="text-[#64748B]">{copy.modals.seqTillLabel}</dt>
                 <dd className="font-mono-tabular font-semibold">
                   SEQ {inspectedApp.seq} · TILL {inspectedApp.till}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Statut</dt>
+                <dt className="text-[#64748B]">{copy.modals.statusLabel}</dt>
                 <dd className="font-bold">
-                  {APP_STATUS_STYLES[inspectedApp.statut].label}
+                  {copy.appStatusLabels[inspectedApp.statut]}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Date de soumission</dt>
+                <dt className="text-[#64748B]">{copy.modals.submittedDateLabel}</dt>
                 <dd className="font-semibold">{inspectedApp.dateInscription}</dd>
               </div>
             </dl>
             {inspectedApp.motifRejet && (
               <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[#991B1B] dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
-                <strong>Motif de rejet :</strong> {inspectedApp.motifRejet}
+                <strong>{copy.modals.rejectionReasonLabel}</strong> {inspectedApp.motifRejet}
               </div>
             )}
           </div>
@@ -2241,27 +2291,27 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       <Modal
         open={Boolean(submissionModal)}
         onClose={() => setSubmissionModal(null)}
-        title={`Candidature enregistrée (#${submissionModal?.app.numeroDossier || ''})`}
+        title={copy.modals.submissionTitle(submissionModal?.app.numeroDossier || '')}
         footer={
           <button
             type="button"
             onClick={() => setSubmissionModal(null)}
             className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
           >
-            Fermer
+            {copy.modals.closeBtn}
           </button>
         }
       >
         {submissionModal && (
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3 text-xs" data-no-translate="true">
             <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
               <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0E9F6E]" />
               <div>
-                Votre candidature pour <strong>{submissionModal.app.entityId}</strong> ({submissionModal.app.optionNom}) a été enregistrée sous le numéro{' '}
-                <strong className="font-mono-tabular">
-                  #{submissionModal.app.numeroDossier}
-                </strong>
-                . Conservez ce numéro et présentez vos documents originaux lors de la validation en présentiel.
+                {copy.modals.submissionBody(
+                  submissionModal.app.entityId,
+                  submissionModal.app.optionNom,
+                  submissionModal.app.numeroDossier
+                )}
               </div>
             </div>
           </div>
@@ -2276,8 +2326,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
         onClose={() => setReceiptModal(null)}
         title={
           receiptModal?.mode === 'RESULTAT'
-            ? `Ticket de résultat #${receiptModal.app.numeroDossier}`
-            : `Reçu d’inscription #${receiptModal?.app.numeroDossier || ''}`
+            ? copy.modals.receiptResultTitle(receiptModal.app.numeroDossier)
+            : copy.modals.receiptAppTitle(receiptModal?.app.numeroDossier || '')
         }
         maxWidthClass="max-w-3xl"
         footer={
@@ -2287,7 +2337,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               onClick={() => setReceiptModal(null)}
               className="rounded-lg border border-[#E3E8EF] px-3.5 py-2 text-xs font-semibold text-[#475569] dark:border-slate-700 dark:text-slate-300"
             >
-              Fermer
+              {copy.modals.closeBtn}
             </button>
             <button
               type="button"
@@ -2303,7 +2353,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
             >
               <Printer className="h-3.5 w-3.5" />
-              Imprimer / PDF A4
+              {copy.modals.printPdfBtn}
             </button>
           </>
         }
@@ -2313,10 +2363,21 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
             const { app, mode } = receiptModal;
             const ent = db.entityConfigs[app.entityId];
             return (
-              <div className="print-only-sheet relative mx-auto w-full max-w-[720px] rounded-lg border border-slate-300 bg-white p-6 text-[#0F172A] sm:p-8">
+              <div
+                data-no-translate="true"
+                className="print-only-sheet relative mx-auto w-full max-w-[720px] rounded-lg border border-slate-300 bg-white p-6 text-[#0F172A] sm:p-8"
+              >
                 <div className="flex items-center justify-between border-b-2 border-[#14307A] pb-4">
                   <div className="flex items-center gap-3">
-                    <OfficialSealSvg className="h-14 w-14 shrink-0" />
+                    {db.platformConfig.logoPlateformeDataUrl ? (
+                      <img
+                        src={db.platformConfig.logoPlateformeDataUrl}
+                        alt={db.platformConfig.nomInstitution}
+                        className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                      />
+                    ) : (
+                      <OfficialSealSvg className="h-14 w-14 shrink-0" />
+                    )}
                     <div>
                       <div className="text-[11px] font-bold tracking-wider text-[#64748B] uppercase">
                         {db.platformConfig.republiqueIntitule}
@@ -2329,67 +2390,76 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       </div>
                     </div>
                   </div>
-                  <QrCodeSvg value={`UEH-ADM-${app.entityId}-${app.numeroDossier}`} size={68} />
+                  <EntityLogoMark
+                    sigle={ent?.sigle || app.entityId}
+                    nomComplet={ent?.nomComplet}
+                    logoDataUrl={ent?.logoDataUrl}
+                    accentColor={ent?.couleurAccent}
+                    className="h-16 w-16"
+                  />
                 </div>
 
                 <div className="mt-5 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-center">
                   <div className="text-[11px] font-semibold tracking-wider text-[#64748B] uppercase">
                     {mode === 'RESULTAT'
-                      ? 'TICKET OFFICIEL DE RÉSULTAT DU CONCOURS'
-                      : "JUSTIFICATIF D'INSCRIPTION AU CONCOURS D'ADMISSION"}
+                      ? copy.modals.officialResultHeader
+                      : copy.modals.officialAppHeader}
                   </div>
                   <div className="font-mono-tabular mt-1 text-xl font-extrabold text-[#14307A]">
-                    DOSSIER #{app.numeroDossier}
+                    {copy.results.filePrefix}{app.numeroDossier}
                   </div>
                 </div>
 
                 <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
                   <div>
-                    <dt className="text-[#64748B]">Candidat(e)</dt>
+                    <dt className="text-[#64748B]">{copy.modals.candidateLabel}</dt>
                     <dd className="font-bold">
                       {profileForm.prenom} {profileForm.nom}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Option / Programme</dt>
+                    <dt className="text-[#64748B]">{copy.modals.programLabel}</dt>
                     <dd className="font-bold">{app.optionNom}</dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Année académique</dt>
+                    <dt className="text-[#64748B]">{copy.modals.academicYearLabel}</dt>
                     <dd className="font-semibold">{app.anneeAcademique}</dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Vacation &amp; Salle</dt>
+                    <dt className="text-[#64748B]">{copy.modals.shiftRoomLabel}</dt>
                     <dd className="font-semibold">
-                      {app.horaire} · {app.salleNom || 'En attente d’affectation'}
+                      {app.horaire} · {app.salleNom || copy.inscriptions.roomPending}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Référence bancaire (SEQ / TILL)</dt>
+                    <dt className="text-[#64748B]">{copy.modals.bankRefLabel}</dt>
                     <dd className="font-mono-tabular font-semibold">
                       SEQ {app.seq} · TILL {app.till}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Statut</dt>
-                    <dd className="font-bold">{APP_STATUS_STYLES[app.statut].label}</dd>
+                    <dt className="text-[#64748B]">{copy.modals.statusLabel}</dt>
+                    <dd className="font-bold">{copy.appStatusLabels[app.statut]}</dd>
                   </div>
                 </dl>
 
                 {mode === 'RESULTAT' && app.resultat && (
                   <div className="mt-5 rounded-lg border border-[#E3E8EF] p-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E8EF] pb-2 font-bold">
-                      <span>Détail des épreuves</span>
+                      <span>{copy.modals.examDetailsTitle}</span>
                       <span>
-                        Moyenne : {app.resultat.moyenne.toFixed(2)} / 100 (
-                        {app.resultat.admis ? 'ADMIS(E)' : 'AJOURNÉ(E)'})
+                        {copy.modals.averagePrefix} {app.resultat.moyenne.toFixed(2)} / 100 (
+                        {app.resultat.admis
+                          ? copy.results.admittedBadge
+                          : copy.results.deferredBadge}
+                        )
                       </span>
                     </div>
                     <div className="mt-2 space-y-1.5">
                       {app.resultat.epreuves.map((ep) => (
                         <div key={ep.id} className="flex justify-between">
                           <span>
-                            {ep.matiere} (coef. {ep.coefficient})
+                            {ep.matiere} ({copy.results.coefLabel(ep.coefficient)})
                           </span>
                           <span className="font-mono-tabular font-semibold">
                             {ep.note} / {ep.bareme}

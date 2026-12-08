@@ -19,12 +19,15 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import { FR } from '../i18n/fr';
 import { PageHeader, UserAvatar } from '../components/ui/CommonUI';
+import { HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { ConfirmDangerModal } from '../components/ui/ConfirmDangerModal';
 import { readAndOptimizeImageFile } from '../services/imageHelper';
 import {
+  buildHaitiFullPhone,
   isValidEmail,
   isValidPersonName,
   isValidPhone,
+  resolveStudentForUser,
 } from '../services/validationHelper';
 
 type ProfileTab = 'infos' | 'securite' | 'activite' | 'danger';
@@ -43,10 +46,30 @@ export const ProfileModule: React.FC = () => {
   } = useGP7();
   const profileMeta = getModuleMeta('profile');
 
+  const resolvedStudentPhone = useMemo(() => {
+    if (currentUser.telephone?.trim()) {
+      return buildHaitiFullPhone(currentUser.telephone) || currentUser.telephone.trim();
+    }
+    const isAdmittedStudent =
+      activeRole === 'ETUDIANT' ||
+      currentUser.role === 'ETUDIANT' ||
+      Boolean(currentUser.admittedEntities?.length);
+    if (!isAdmittedStudent) return '';
+    const linkedStudent = resolveStudentForUser(db.students, currentUser);
+    const linkedAdmProfile = db.admissionProfiles.find(
+      (p) =>
+        p.userId === currentUser.id ||
+        p.email.toLowerCase() === currentUser.email.toLowerCase()
+    );
+    const raw =
+      linkedStudent?.telephone?.trim() || linkedAdmProfile?.telephone?.trim() || '';
+    return raw ? buildHaitiFullPhone(raw) || raw : '';
+  }, [activeRole, currentUser, db.admissionProfiles, db.students]);
+
   const [tab, setTab] = useState<ProfileTab>('infos');
   const [nomComplet, setNomComplet] = useState(currentUser.nomComplet);
   const [email, setEmail] = useState(currentUser.email);
-  const [telephone, setTelephone] = useState(currentUser.telephone || '');
+  const [telephone, setTelephone] = useState(resolvedStudentPhone);
   const [titrePoste, setTitrePoste] = useState(currentUser.titrePoste || '');
   const [departement, setDepartement] = useState(currentUser.departement || '');
   const [bio, setBio] = useState(currentUser.bio || '');
@@ -64,13 +87,13 @@ export const ProfileModule: React.FC = () => {
   useEffect(() => {
     setNomComplet(currentUser.nomComplet);
     setEmail(currentUser.email);
-    setTelephone(currentUser.telephone || '');
+    setTelephone(resolvedStudentPhone);
     setTitrePoste(currentUser.titrePoste || '');
     setDepartement(currentUser.departement || '');
     setBio(currentUser.bio || '');
     setPinCode(currentUser.pinCode || '2025');
     setDoubleFacteur(currentUser.doubleFacteurActive);
-  }, [currentUser]);
+  }, [currentUser, resolvedStudentPhone]);
 
   const personalLogs = useMemo(() => {
     return db.auditLogs
@@ -115,10 +138,12 @@ export const ProfileModule: React.FC = () => {
       });
       return;
     }
-    if (telephone.trim() && !isValidPhone(telephone)) {
+    const normalizedPhone =
+      buildHaitiFullPhone(telephone) || telephone.trim();
+    if (normalizedPhone && !isValidPhone(normalizedPhone)) {
       pushToast({
         titre: 'Téléphone invalide',
-        message: 'Le numéro de téléphone doit contenir entre 8 et 15 chiffres.',
+        message: 'Le numéro de téléphone haïtien doit contenir exactement 8 chiffres après +509.',
         type: 'ERREUR',
       });
       return;
@@ -126,7 +151,7 @@ export const ProfileModule: React.FC = () => {
     updateCurrentUserProfile({
       nomComplet: nomComplet.trim(),
       email: email.trim(),
-      telephone: telephone.trim(),
+      telephone: normalizedPhone,
       titrePoste: titrePoste.trim(),
       departement: departement.trim(),
       bio: bio.trim(),
@@ -239,10 +264,10 @@ export const ProfileModule: React.FC = () => {
                   <Mail className="h-3.5 w-3.5" />
                   <span>{currentUser.email}</span>
                 </span>
-                {currentUser.telephone && (
+                {(currentUser.telephone || resolvedStudentPhone) && (
                   <span className="font-mono-tabular inline-flex items-center gap-1.5">
                     <Phone className="h-3.5 w-3.5" />
-                    <span>{currentUser.telephone}</span>
+                    <span>{currentUser.telephone || resolvedStudentPhone}</span>
                   </span>
                 )}
               </div>
@@ -349,12 +374,11 @@ export const ProfileModule: React.FC = () => {
               <label className="block text-xs font-medium text-[#475569] dark:text-slate-300">
                 Téléphone
               </label>
-              <input
-                type="text"
+              <HaitiPhoneInput
                 value={telephone}
-                onChange={(e) => setTelephone(e.target.value)}
-                placeholder="+509 ..."
-                className="font-mono-tabular mt-1 w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-sm text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                onChange={setTelephone}
+                className="mt-1"
+                inputClassName="text-sm"
               />
             </div>
             <div>
