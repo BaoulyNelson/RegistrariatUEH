@@ -19,11 +19,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.entites.models import PlatformConfig
+from apps.entites.models import EntityConfig, PlatformConfig
 from apps.etudiants.models import Student
 from apps.portail.models import AuditLog
-from .emails import build_activation_link, send_invitation_email
-from .models import RolePermissionMatrix, UserAccount, UserInvitation
+from .emails import (
+    build_activation_link,
+    build_verification_link,
+    send_invitation_email,
+    send_verification_email,
+)
+from .models import EmailVerificationToken, RolePermissionMatrix, UserAccount, UserInvitation
 from .permissions import (
     CENTRAL_ROLES,
     CanInviteUsers,
@@ -33,14 +38,17 @@ from .permissions import (
 from .serializers import (
     AcceptInvitationSerializer,
     BulkInviteSerializer,
+    CandidateRegisterSerializer,
     FirstLoginPasswordSerializer,
     GoogleAuthSerializer,
     InviteUserItemSerializer,
     LoginSerializer,
+    ResendVerificationSerializer,
     RolePermissionMatrixSerializer,
     TwoFactorSerializer,
     UserAccountSerializer,
     UserInvitationSerializer,
+    VerifyEmailSerializer,
 )
 
 SENSITIVE_ROLES = ('ADMIN', 'REGISTRAIRE_CENTRAL', 'DOYEN', 'AUDITEUR')
@@ -195,6 +203,15 @@ class LoginView(APIView):
             return Response(
                 {'detail': 'Identifiant ou mot de passe incorrect.'},
                 status=status.HTTP_401_UNAUTHORIZED,
+            )
+        if not user.email_verifie:
+            return Response(
+                {
+                    'detail': "Votre adresse e-mail n'a pas encore été vérifiée. Cliquez sur le lien reçu par courriel avant de vous connecter.",
+                    'needs_email_verification': True,
+                    'email': user.email,
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
         if not user.actif:
             return Response(
@@ -630,3 +647,231 @@ class RolePermissionMatrixViewSet(viewsets.ModelViewSet):
     serializer_class = RolePermissionMatrixSerializer
     permission_classes = [CanManageUsers]
     lookup_field = 'role'
+
+
+def _issue_email_verification_token(user: UserAccount) -> tuple[EmailVerificationToken, str, bool]:
+    """Révoque les anciens jetons non utilisés et génère un lien unique de confirmation d'e-mail."""
+    now = timezone.now()
+    EmailVerificationToken.objects.filter(
+        user=user,
+        verified_at__isnull=True,
+        revoked=False,
+    ).update(revoked=True)
+
+    raw_token = secrets.token_urlsafe(32)
+    expiry_hours = int(getattr(settings, 'EMAIL_VERIFICATION_EXPIRY_HOURS', 48))
+    expires_at = now + timedelta(hours=expiry_hours)
+    token_obj = EmailVerificationToken.objects.create(
+        user=user,
+        email=user.email,
+        token_hash=_hash_invitation_token(raw_token),
+        expires_at=expires_at,
+    )
+    email_sent, email_error = send_verification_email(user, raw_token, expires_at)
+    token_obj.email_sent = email_sent
+    token_obj.email_error = email_error
+    token_obj.save(update_fields=['email_sent', 'email_error'])
+    return token_obj, build_verification_link(raw_token), email_sent
+
+
+class RegisterCandidateView(APIView):
+    """Inscription publique sécurisée pour candidats à l'admission UEH (rôle forcé ETUDIANT, e-mail à vérifier)."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = CandidateRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        email = data['email'].strip().lower()
+        prenom = data['prenom'].strip()
+        nom = data['nom'].strip()
+        nom_complet = f'{prenom} {nom}'.strip()
+        telephone = (data.get('telephone') or '').strip()
+        raw_entity = (data.get('entity_id') or 'FAMV').strip().upper()
+        if raw_entity == 'DREG' or not EntityConfig.objects.filter(id=raw_entity).exists():
+            first_open = EntityConfig.objects.filter(inscription_admission_ouverte=True).first()
+            target_entity = first_open.id if first_open else 'FAMV'
+        else:
+            target_entity = raw_entity
+
+        password = data['password']
+        _validate_strong_password(password)
+
+        existing = UserAccount.objects.filter(email__iexact=email).first()
+        if existing:
+            if existing.email_verifie:
+                return Response(
+                    {
+                        'detail': 'Un compte actif est déjà enregistré avec cette adresse e-mail. Veuillez vous connecter.',
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if existing.role != 'ETUDIANT':
+                return Response(
+                    {
+                        'detail': 'Cette adresse e-mail est réservée à un compte institutionnel.',
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+        with transaction.atomic():
+            if existing:
+                user = existing
+                user.nom_complet = nom_complet
+                user.telephone = telephone
+                user.entity_id = target_entity
+                user.role = 'ETUDIANT'
+                user.actif = False
+                user.email_verifie = False
+                user.doit_changer_mot_de_passe = False
+                user.set_password(password)
+                user.save()
+            else:
+                user = UserAccount(
+                    username=email,
+                    email=email,
+                    nom_complet=nom_complet,
+                    telephone=telephone,
+                    entity_id=target_entity,
+                    role='ETUDIANT',
+                    role_editorial='LECTEUR',
+                    actif=False,
+                    email_verifie=False,
+                    double_facteur_active=False,
+                    doit_changer_mot_de_passe=False,
+                )
+                user.set_password(password)
+                user.save()
+
+            token_obj, verification_link, email_sent = _issue_email_verification_token(user)
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role='ETUDIANT',
+            entity_id=target_entity,
+            module='users',
+            action='Création compte candidat (attente confirmation e-mail)',
+            cible=user.email,
+            niveau='INFO',
+        )
+
+        payload = {
+            'detail': 'Compte créé. Un lien de confirmation vient d’être envoyé à votre adresse e-mail.',
+            'email': user.email,
+            'email_sent': email_sent,
+            'expires_at': token_obj.expires_at,
+        }
+        if settings.DEBUG:
+            payload['verification_link'] = verification_link
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class VerifyEmailView(APIView):
+    """Confirme l'adresse e-mail via le lien unique envoyé par courriel, active le compte et ouvre la session."""
+    permission_classes = [AllowAny]
+
+    def _handle(self, raw_token: str):
+        clean = (raw_token or '').strip()
+        if len(clean) < 16:
+            return Response(
+                {'detail': 'Lien de confirmation e-mail manquant ou malformé.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        token_hash = _hash_invitation_token(clean)
+        with transaction.atomic():
+            token_obj = (
+                EmailVerificationToken.objects.select_for_update()
+                .select_related('user')
+                .filter(token_hash=token_hash)
+                .first()
+            )
+            if not token_obj:
+                return Response(
+                    {'detail': 'Lien de confirmation introuvable ou invalide.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if token_obj.verified_at:
+                return Response(
+                    {'detail': 'Cette adresse e-mail est déjà vérifiée. Vous pouvez vous connecter.'},
+                    status=status.HTTP_410_GONE,
+                )
+            if token_obj.revoked:
+                return Response(
+                    {'detail': 'Ce lien a été remplacé par un envoi plus récent.'},
+                    status=status.HTTP_410_GONE,
+                )
+            if token_obj.is_expired:
+                return Response(
+                    {'detail': 'Ce lien de confirmation a expiré. Demandez un nouvel envoi.'},
+                    status=status.HTTP_410_GONE,
+                )
+
+            user = token_obj.user
+            token_obj.verified_at = timezone.now()
+            token_obj.save(update_fields=['verified_at'])
+
+            user.email_verifie = True
+            user.actif = True
+            user.save(update_fields=['email_verifie', 'actif'])
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role=user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action='Confirmation adresse e-mail candidat',
+            cible=user.email,
+            niveau='INFO',
+        )
+
+        jwt_payload = _issue_jwt_payload(user)
+        jwt_payload['verified'] = True
+        return Response(jwt_payload, status=status.HTTP_200_OK)
+
+    def get(self, request):
+        return self._handle(request.query_params.get('token', ''))
+
+    def post(self, request):
+        serializer = VerifyEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._handle(serializer.validated_data['token'])
+
+
+class ResendVerificationView(APIView):
+    """Renvoie un nouveau lien de confirmation e-mail pour un compte candidat en attente."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ResendVerificationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email'].strip().lower()
+
+        user = UserAccount.objects.filter(
+            email__iexact=email,
+            email_verifie=False,
+            role='ETUDIANT',
+        ).first()
+
+        debug_link = None
+        if user:
+            with transaction.atomic():
+                _, verification_link, _ = _issue_email_verification_token(user)
+            debug_link = verification_link
+            AuditLog.objects.create(
+                utilisateur=user.nom_complet,
+                role='ETUDIANT',
+                entity_id=user.entity_id,
+                module='users',
+                action='Renvoi du lien de confirmation e-mail candidat',
+                cible=user.email,
+                niveau='INFO',
+            )
+
+        payload = {
+            'detail': 'Si un compte candidat en attente de confirmation correspond à cette adresse, un nouveau lien vient d’être envoyé.',
+        }
+        if settings.DEBUG and debug_link:
+            payload['verification_link'] = debug_link
+        return Response(payload, status=status.HTTP_200_OK)

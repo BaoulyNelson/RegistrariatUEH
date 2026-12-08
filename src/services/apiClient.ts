@@ -70,6 +70,18 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
+export class ApiRequestError extends Error {
+  status: number;
+  payload: Record<string, unknown> | null;
+
+  constructor(message: string, status: number, payload: Record<string, unknown> | null = null) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
@@ -102,7 +114,12 @@ export async function apiRequest<T>(
     : await res.text().catch(() => null);
 
   if (!res.ok) {
-    throw new Error(extractErrorMessage(data, `Erreur serveur HTTP ${res.status}`));
+    const objPayload = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+    throw new ApiRequestError(
+      extractErrorMessage(data, `Erreur serveur HTTP ${res.status}`),
+      res.status,
+      objPayload
+    );
   }
 
   return data as T;
@@ -117,6 +134,7 @@ export interface ApiAuthUser {
   linked_student_id?: string | null;
   linked_professor_id?: string | null;
   actif: boolean;
+  email_verifie?: boolean;
   double_facteur_active: boolean;
   doit_changer_mot_de_passe: boolean;
   role_editorial?: string;
@@ -304,4 +322,60 @@ export async function acceptInvitationViaApi(params: {
     setAuthTokens(res.access, res.refresh || null);
   }
   return res;
+}
+
+export async function registerCandidateViaApi(params: {
+  prenom: string;
+  nom: string;
+  email: string;
+  telephone?: string;
+  entityId?: string;
+  password: string;
+}): Promise<{
+  detail: string;
+  email: string;
+  email_sent: boolean;
+  expires_at: string;
+  verification_link?: string;
+}> {
+  return apiRequest('/api/auth/register/', {
+    method: 'POST',
+    skipAuth: true,
+    body: JSON.stringify({
+      prenom: params.prenom,
+      nom: params.nom,
+      email: params.email,
+      telephone: params.telephone || '',
+      entity_id: params.entityId || 'FAMV',
+      password: params.password,
+    }),
+  });
+}
+
+export async function verifyEmailViaApi(
+  token: string
+): Promise<ApiAuthResponse & { verified?: boolean }> {
+  const res = await apiRequest<ApiAuthResponse & { verified?: boolean }>(
+    '/api/auth/verify-email/',
+    {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify({ token }),
+    }
+  );
+  if (res.access) {
+    setAuthTokens(res.access, res.refresh || null);
+  }
+  return res;
+}
+
+export async function resendVerificationViaApi(email: string): Promise<{
+  detail: string;
+  verification_link?: string;
+}> {
+  return apiRequest('/api/auth/resend-verification/', {
+    method: 'POST',
+    skipAuth: true,
+    body: JSON.stringify({ email }),
+  });
 }

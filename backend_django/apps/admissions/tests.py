@@ -1,6 +1,8 @@
 """Tests unitaires et d'intégration API DRF pour le module Concours & Admissions UEH."""
 from datetime import date
 from django.contrib.auth import get_user_model
+from django.core import mail
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -18,6 +20,7 @@ from apps.admissions.models import (
 User = get_user_model()
 
 
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class AdmissionsWorkflowAPITests(APITestCase):
     def setUp(self):
         self.famv = EntityConfig.objects.create(
@@ -170,7 +173,10 @@ class AdmissionsWorkflowAPITests(APITestCase):
             payload['seq'] = f'10000{idx + 1}'
             resp = self.client.post('/api/admissions/applications/', payload, format='json')
             self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+            self.assertTrue(resp.data.get('confirmation_email_sent'))
+            self.assertIn(resp.data['numero_dossier'], mail.outbox[-1].body)
 
+        self.assertEqual(len(mail.outbox), 3)
         resp_4th = self.client.post('/api/admissions/applications/', {**payload, 'seq': '100004'}, format='json')
         self.assertEqual(resp_4th.status_code, status.HTTP_400_BAD_REQUEST)
 

@@ -7,9 +7,12 @@ from .views import (
     GoogleAuthView,
     LoginView,
     MeProfileView,
+    RegisterCandidateView,
+    ResendVerificationView,
     RolePermissionMatrixViewSet,
     UserAccountViewSet,
     UserInvitationViewSet,
+    VerifyEmailView,
     VerifyInvitationView,
     VerifyTwoFactorView,
 )
@@ -21,6 +24,9 @@ router.register('invitations', UserInvitationViewSet, basename='user-invitation'
 
 urlpatterns = [
     path('login/', LoginView.as_view(), name='auth-login'),
+    path('register/', RegisterCandidateView.as_view(), name='auth-register'),
+    path('verify-email/', VerifyEmailView.as_view(), name='auth-verify-email'),
+    path('resend-verification/', ResendVerificationView.as_view(), name='auth-resend-verification'),
     path('refresh/', TokenRefreshView.as_view(), name='auth-refresh'),
     path('token/refresh/', TokenRefreshView.as_view(), name='auth-token-refresh'),
     path('first-login-password/', FirstLoginPasswordView.as_view(), name='auth-first-login-password'),

@@ -711,11 +711,11 @@ export const LandingInfoAndFooter: React.FC = () => {
             ) : (
               <button
                 type="button"
-                onClick={openLoginScreen}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-bold text-[#14307A] shadow-sm hover:bg-blue-50"
+                onClick={() => openLoginScreen('login')}
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 py-3 text-xs font-bold text-[#14307A] shadow-sm hover:bg-blue-50"
               >
                 <LogIn className="h-4 w-4" />
-                <span>Se connecter</span>
+                <span>Se connecter ou Créer un compte</span>
               </button>
             )}
             <button
@@ -780,8 +780,10 @@ export const LandingInfoAndFooter: React.FC = () => {
                   { label: 'Calendrier académique', onClick: () => scrollTo('calendrier') },
                   { label: 'Actualités', onClick: () => scrollTo('actualites') },
                   {
-                    label: isAuthenticated ? 'Accéder à mon espace' : 'Se connecter',
-                    onClick: isAuthenticated ? enterWorkspace : openLoginScreen,
+                    label: isAuthenticated
+                      ? 'Accéder à mon espace'
+                      : 'Se connecter / Créer un compte',
+                    onClick: isAuthenticated ? enterWorkspace : () => openLoginScreen('login'),
                   },
                 ],
               },
@@ -977,11 +979,11 @@ export const LandingInfoAndFooter: React.FC = () => {
               type="button"
               onClick={() => {
                 setActiveHelpId(null);
-                isAuthenticated ? enterWorkspace() : openLoginScreen();
+                isAuthenticated ? enterWorkspace() : openLoginScreen('login');
               }}
               className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
             >
-              {isAuthenticated ? 'Accéder à mon espace' : 'Se connecter'}
+              {isAuthenticated ? 'Accéder à mon espace' : 'Se connecter ou Créer un compte'}
             </button>
           </div>
         }

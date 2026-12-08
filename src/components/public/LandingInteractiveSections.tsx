@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  BellRing,
   BookOpen,
   Building2,
   CalendarDays,
@@ -13,21 +14,29 @@ import {
   ClipboardCheck,
   FileBadge2,
   FileSpreadsheet,
+  FileText,
   History,
   LogIn,
+  MailCheck,
   Megaphone,
+  Printer,
   QrCode,
   Scale,
   Search,
   ShieldAlert,
   Sliders,
+  Upload,
   UserCheck,
   UserCog,
+  UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
-import { getAdmissionOptionsForEntity } from '../../data/admissionRefData';
+import {
+  getAdmissionOptionsForEntity,
+  getAdmissionSubjectsForEntity,
+} from '../../data/admissionRefData';
 import { computeMention } from '../../services/rulesEngine';
 import {
   LANDING_FEATURES,
@@ -264,6 +273,8 @@ export const LandingInteractiveSections: React.FC = () => {
     return { found: true as const, act, student, program, entity };
   }, [db.acts, db.students, db.programs, db.entityConfigs, searchedActQuery]);
 
+  const [selectedAdmissionEntity, setSelectedAdmissionEntity] = useState<EntityCode>('FAMV');
+
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -278,7 +289,7 @@ export const LandingInteractiveSections: React.FC = () => {
         <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12">
           {/* Colonne texte gauche */}
           <div className="lg:col-span-6">
-            <div className="inline-flex items-center gap-2 border-l-2 border-[#C8102E] pl-3 text-xs font-bold tracking-wide text-[#14307A] uppercase dark:border-rose-500 dark:text-blue-300">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-[#14307A] uppercase dark:text-blue-300">
               <span>{db.platformConfig.nomInstitution}</span>
               <span className="text-[#94A3B8]">·</span>
               <span>DReg</span>
@@ -292,7 +303,7 @@ export const LandingInteractiveSections: React.FC = () => {
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-[#475569] sm:text-lg dark:text-slate-300">
-              GP7 Web centralise les dossiers étudiants, les inscriptions pédagogiques, les délibérations multi-entités et la délivrance d’actes vérifiables par QR code pour la Direction du Bureau du Registraire.
+              GP7 Web centralise les dossiers étudiants, les admissions UEH, les inscriptions pédagogiques, les délibérations multi-entités et la délivrance d’actes vérifiables par QR code.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -300,28 +311,39 @@ export const LandingInteractiveSections: React.FC = () => {
                 <button
                   type="button"
                   onClick={enterWorkspace}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                  className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <span>Accéder à mon espace</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={openLoginScreen}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
-                >
-                  <LogIn className="h-4 w-4" />
-                  <span>Se connecter</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openLoginScreen('login')}
+                    className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>Se connecter ou Créer un compte</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openLoginScreen('register')}
+                    className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[#14307A] bg-white px-5 py-3 text-sm font-semibold text-[#14307A] transition-colors hover:bg-[#EEF4FF] dark:border-blue-400 dark:bg-[#11192C] dark:text-blue-300 dark:hover:bg-slate-800"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    <span>Créer un compte candidat</span>
+                  </button>
+                </>
               )}
 
               <button
                 type="button"
-                onClick={() => scrollToSection('fonctionnalites')}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-5 py-3 text-sm font-semibold text-[#0F172A] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-100 dark:hover:border-blue-400"
+                onClick={() => scrollToSection('entites')}
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm font-semibold text-[#0F172A] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-100 dark:hover:border-blue-400"
               >
-                <span>Découvrir les fonctionnalités</span>
+                <span>Admission UEH</span>
               </button>
             </div>
 
@@ -1026,67 +1048,282 @@ export const LandingInteractiveSections: React.FC = () => {
               );
             })}
           </div>
-          <div className="mt-8 rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]">
+          <div id="admission-ueh" className="mt-8 space-y-6 rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E3E8EF] pb-4 dark:border-slate-800">
               <div>
                 <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
                   Portail unifié Concours &amp; Admissions UEH
                 </div>
                 <h3 className="font-display mt-1 text-lg font-extrabold text-[#0F172A] dark:text-white">
-                  État d’ouverture des inscriptions par entité
+                  Entités ouvertes, parcours candidat en 6 étapes &amp; conseils pratiques
                 </h3>
                 <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                  Dépôt des candidatures (max 3), pièces justificatives, affectation en salle AM/PM et consultation des résultats directement dans GP7 Web.
+                  Créez votre compte candidat, vérifiez votre courriel, complétez votre dossier (max 3 choix) et suivez vos résultats directement dans GP7 Web.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen())}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
-              >
-                <span>{isAuthenticated ? 'Accéder aux admissions' : 'Postuler / Consulter mes résultats'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen('register'))}
+                  className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                >
+                  <span>{isAuthenticated ? 'Accéder aux admissions' : 'Se connecter ou Créer un compte'}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
-                const cfg = db.entityConfigs[code];
-                const isOpen = cfg.inscriptionAdmissionOuverte !== false;
-                const shifts = cfg.horairesAdmission || ['AM', 'PM'];
-                const optCount = getAdmissionOptionsForEntity(
-                  code,
+            {/* Explorateur interactif des entités & programmes ouverts */}
+            <div>
+              <div className="mb-2.5 text-xs font-bold text-[#0F172A] dark:text-white">
+                Entités et programmes disponibles (cliquez sur une entité pour voir ses options et épreuves)
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
+                  const cfg = db.entityConfigs[code];
+                  const isOpen = cfg.inscriptionAdmissionOuverte !== false;
+                  const shifts = cfg.horairesAdmission || ['AM', 'PM'];
+                  const optList = getAdmissionOptionsForEntity(
+                    code,
+                    db.programs,
+                    cfg.optionsAdmission
+                  );
+                  const isSelected = selectedAdmissionEntity === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setSelectedAdmissionEntity(code)}
+                      className={`flex flex-col justify-between rounded-xl border p-3.5 text-left text-xs transition-colors ${
+                        isSelected
+                          ? 'border-[#14307A] bg-[#EEF4FF] dark:border-blue-400 dark:bg-blue-950/35'
+                          : 'border-[#E3E8EF] bg-[#F8FAFC] hover:border-[#94A3B8] dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="font-display font-bold text-[#0F172A] dark:text-white">
+                          {cfg.sigle}
+                        </span>
+                        <span
+                          className={`text-[11px] font-bold ${
+                            isOpen
+                              ? 'text-[#0E9F6E] dark:text-emerald-400'
+                              : 'text-[#C8102E] dark:text-rose-400'
+                          }`}
+                        >
+                          {isOpen ? 'Inscriptions ouvertes' : 'Fermées'}
+                        </span>
+                      </div>
+                      <div className="mt-1 line-clamp-1 text-[11px] text-[#475569] dark:text-slate-300">
+                        {cfg.nomComplet}
+                      </div>
+                      <div className="mt-2 flex w-full items-center justify-between text-[11px] text-[#64748B] dark:text-slate-400">
+                        <span>Vacations : {shifts.join(' / ')}</span>
+                        <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
+                          {optList.length} programme{optList.length > 1 ? 's' : ''}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const previewCfg = db.entityConfigs[selectedAdmissionEntity];
+                if (!previewCfg) return null;
+                const previewOptions = getAdmissionOptionsForEntity(
+                  selectedAdmissionEntity,
                   db.programs,
-                  cfg.optionsAdmission
-                ).length;
+                  previewCfg.optionsAdmission
+                );
+                const previewSubjects = getAdmissionSubjectsForEntity(selectedAdmissionEntity);
+                const previewOpen = previewCfg.inscriptionAdmissionOuverte !== false;
                 return (
-                  <div
-                    key={code}
-                    className="flex flex-col justify-between rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/50"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display font-bold text-[#0F172A] dark:text-white">
-                        {cfg.sigle}
-                      </span>
-                      <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-bold ${
-                          isOpen
-                            ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
-                            : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
-                        }`}
-                      >
-                        {isOpen ? 'Ouvertes' : 'Fermées'}
-                      </span>
+                  <div className="mt-3 flex flex-col justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs md:flex-row md:items-center dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="space-y-1.5">
+                      <div className="font-display font-bold text-[#0F172A] dark:text-white">
+                        {previewCfg.sigle} — {previewCfg.nomComplet} ({previewCfg.adresse})
+                      </div>
+                      <div className="text-[#475569] dark:text-slate-300">
+                        <strong>Programmes / options :</strong> {previewOptions.join(' · ')}
+                      </div>
+                      <div className="text-[#64748B] dark:text-slate-400">
+                        <strong>Épreuves d’admission :</strong> {previewSubjects.join(' · ')}
+                      </div>
                     </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px] text-[#64748B] dark:text-slate-400">
-                      <span>Vacations : {shifts.join(' / ')}</span>
-                      <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
-                        {optCount} option{optCount > 1 ? 's' : ''}
+                    <button
+                      type="button"
+                      disabled={!previewOpen && !isAuthenticated}
+                      onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen('register'))}
+                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0E9F6E] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>
+                        {isAuthenticated
+                          ? `Postuler à ${previewCfg.sigle}`
+                          : `Créer mon compte pour ${previewCfg.sigle}`}
                       </span>
-                    </div>
+                    </button>
                   </div>
                 );
-              })}
+              })()}
+            </div>
+
+            {/* 6 étapes du parcours candidat */}
+            <div className="border-t border-[#E3E8EF] pt-5 dark:border-slate-800">
+              <h4 className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
+                6 étapes pour soumettre votre candidature à l’UEH
+              </h4>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  {
+                    num: '1',
+                    titre: 'Créez votre compte',
+                    texte:
+                      'Utilisez « Se connecter ou Créer un compte » avec un e-mail valide et un mot de passe sécurisé. Confirmez votre adresse via le lien envoyé automatiquement.',
+                    Icon: MailCheck,
+                  },
+                  {
+                    num: '2',
+                    titre: 'Complétez votre profil',
+                    texte:
+                      'Renseignez vos informations personnelles, adresse (département et commune) et détails de scolarité secondaire et universitaire.',
+                    Icon: UserCheck,
+                  },
+                  {
+                    num: '3',
+                    titre: 'Téléchargez vos documents',
+                    texte:
+                      'Préparez et importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU aux formats PDF, JPG ou PNG (≤ 1,5 Mo).',
+                    Icon: Upload,
+                  },
+                  {
+                    num: '4',
+                    titre: 'Choisissez votre entité et programme',
+                    texte:
+                      'Consultez les entités disponibles, sélectionnez la filière souhaitée et votre vacation (AM/PM) avec vos références SEQ/TILL.',
+                    Icon: Building2,
+                  },
+                  {
+                    num: '5',
+                    titre: 'Soumettez votre candidature',
+                    texte:
+                      'Vérifiez toutes vos données puis validez l’envoi. Un e-mail avec votre numéro de dossier officiel à conserver vous est envoyé.',
+                    Icon: FileText,
+                  },
+                  {
+                    num: '6',
+                    titre: 'Suivez votre candidature',
+                    texte:
+                      'Connectez-vous régulièrement pour suivre la validation, votre affectation de salle et la publication des résultats d’admission.',
+                    Icon: Award,
+                  },
+                ].map((etape) => {
+                  const StepIcon = etape.Icon;
+                  return (
+                    <div
+                      key={etape.num}
+                      className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/40"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono-tabular text-xs font-extrabold text-[#14307A] dark:text-blue-400">
+                          Étape {etape.num}
+                        </span>
+                        <StepIcon className="h-4 w-4 text-[#14307A] dark:text-blue-400" />
+                      </div>
+                      <div className="font-display mt-1.5 text-xs font-bold text-[#0F172A] dark:text-white">
+                        {etape.titre}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#475569] dark:text-slate-300">
+                        {etape.texte}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 7 Conseils Pratiques pour votre Inscription */}
+            <div className="border-t border-[#E3E8EF] pt-5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
+                  Conseils pratiques pour votre inscription
+                </h4>
+                <span className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                  7 recommandations officielles à suivre avant et après validation
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  {
+                    num: '1',
+                    titre: 'Lire attentivement les instructions',
+                    detail: 'Prenez le temps de lire toutes les consignes avant de commencer pour éviter toute erreur.',
+                  },
+                  {
+                    num: '2',
+                    titre: 'Utiliser une adresse e-mail valide',
+                    detail: 'Renseignez une boîte consultée régulièrement pour recevoir confirmations et résultats.',
+                  },
+                  {
+                    num: '3',
+                    titre: 'Préparer les documents nécessaires',
+                    detail: 'Rassemblez actes, diplômes, photos et reçu bancaire à l’avance sans retard.',
+                  },
+                  {
+                    num: '4',
+                    titre: 'Respecter les délais',
+                    detail: 'Soumettez votre dossier bien avant la date limite pour éviter les blocages de dernière minute.',
+                  },
+                  {
+                    num: '5',
+                    titre: 'Vérifier les informations',
+                    detail: 'Relisez attentivement chaque champ saisi afin d’assurer leur exactitude complète.',
+                  },
+                  {
+                    num: '6',
+                    titre: 'Imprimer et conserver la fiche',
+                    detail: 'Imprimez votre fiche de préinscription avec votre numéro de dossier immédiatement après l’envoi.',
+                  },
+                  {
+                    num: '7',
+                    titre: 'Rester attentif aux communications',
+                    detail: 'Surveillez régulièrement votre boîte mail (et les spams) pour convocations et résultats.',
+                  },
+                ].map((c) => (
+                  <div
+                    key={c.num}
+                    className="rounded-xl border border-[#E3E8EF] bg-white p-3 text-[11px] dark:border-slate-800 dark:bg-[#0F172A]/60"
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-[#14307A] dark:text-blue-400">
+                      <span className="font-mono-tabular">{c.num}.</span>
+                      <span className="text-[#0F172A] dark:text-white">{c.titre}</span>
+                    </div>
+                    <p className="mt-1 leading-relaxed text-[#475569] dark:text-slate-300">
+                      {c.detail}
+                    </p>
+                  </div>
+                ))}
+                <div className="flex flex-col justify-between rounded-xl border border-[#CBD5E1] bg-[#EEF4FF] p-3 text-[11px] dark:border-blue-900/60 dark:bg-blue-950/30">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-bold text-[#14307A] dark:text-blue-300">
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Prêt à démarrer ?</span>
+                    </div>
+                    <p className="mt-1 text-[#334155] dark:text-slate-300">
+                      Créez votre compte candidat, confirmez votre e-mail et imprimez votre fiche dès la soumission.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen('register'))}
+                    className="mt-2.5 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#14307A] px-3 py-1.5 font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+                  >
+                    <BellRing className="h-3.5 w-3.5" />
+                    <span>{isAuthenticated ? 'Mon espace admission' : 'Créer mon compte'}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

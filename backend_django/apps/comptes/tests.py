@@ -145,3 +145,75 @@ class UserInvitationAPITests(APITestCase):
         self.client.force_authenticate(user=None)
         verify_rev = self.client.get(f'/api/auth/invitations/verify/?token={new_token}')
         self.assertEqual(verify_rev.status_code, status.HTTP_410_GONE)
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class CandidateSelfRegistrationAPITests(APITestCase):
+    def _extract_verify_token(self, email_body: str) -> str:
+        for token in email_body.split():
+            if 'verify_email=' in token:
+                return parse_qs(urlparse(token).query)['verify_email'][0]
+        raise AssertionError('Lien de vérification introuvable dans le courriel')
+
+    def test_candidate_must_verify_email_before_login(self):
+        resp = self.client.post(
+            '/api/auth/register/',
+            {
+                'prenom': 'Marie',
+                'nom': 'Joseph',
+                'email': 'marie.joseph@example.com',
+                'telephone': '+509 3711-2233',
+                'entity_id': 'IERAH',
+                'password': 'MonMotDePasse2026!',
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('marie.joseph@example.com', mail.outbox[0].to)
+
+        user = User.objects.get(email='marie.joseph@example.com')
+        self.assertEqual(user.role, 'ETUDIANT')
+        self.assertFalse(user.email_verifie)
+        self.assertFalse(user.actif)
+
+        # Connexion refusée tant que le courriel n'est pas confirmé
+        login_blocked = self.client.post(
+            '/api/auth/login/',
+            {'identifier': 'marie.joseph@example.com', 'password': 'MonMotDePasse2026!'},
+            format='json',
+        )
+        self.assertEqual(login_blocked.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(login_blocked.data.get('needs_email_verification'))
+
+        # Confirmation via le lien reçu par e-mail
+        raw_token = self._extract_verify_token(mail.outbox[0].body)
+        verify_resp = self.client.post(
+            '/api/auth/verify-email/',
+            {'token': raw_token},
+            format='json',
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        self.assertIn('access', verify_resp.data)
+        self.assertTrue(verify_resp.data.get('verified'))
+
+        user.refresh_from_db()
+        self.assertTrue(user.email_verifie)
+        self.assertTrue(user.actif)
+
+        # Le jeton de confirmation est à usage unique
+        reuse_resp = self.client.post(
+            '/api/auth/verify-email/',
+            {'token': raw_token},
+            format='json',
+        )
+        self.assertEqual(reuse_resp.status_code, status.HTTP_410_GONE)
+
+        # Connexion normale désormais autorisée
+        login_ok = self.client.post(
+            '/api/auth/login/',
+            {'identifier': 'marie.joseph@example.com', 'password': 'MonMotDePasse2026!'},
+            format='json',
+        )
+        self.assertEqual(login_ok.status_code, status.HTTP_200_OK)
+        self.assertIn('access', login_ok.data)

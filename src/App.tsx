@@ -146,9 +146,9 @@ const ModuleRouter: React.FC = () => {
 };
 
 const RootRouter: React.FC = () => {
-  const { isAuthenticated, publicView, activeInviteToken } = useGP7();
+  const { isAuthenticated, publicView, activeInviteToken, activeEmailVerifyToken } = useGP7();
 
-  if (activeInviteToken) {
+  if (activeInviteToken || activeEmailVerifyToken) {
     return <LoginScreen />;
   }
 

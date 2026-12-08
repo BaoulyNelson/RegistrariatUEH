@@ -8,6 +8,7 @@ import {
   Moon,
   QrCode,
   Sun,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
@@ -182,11 +183,11 @@ export const LandingNavbar: React.FC = () => {
             ) : (
               <button
                 type="button"
-                onClick={openLoginScreen}
-                className="hidden items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0F2561] sm:inline-flex xl:px-3.5 dark:bg-blue-600 dark:hover:bg-blue-500"
+                onClick={() => openLoginScreen('login')}
+                className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#14307A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0F2561] sm:inline-flex xl:px-3.5 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                <span>Se connecter</span>
+                <span>Se connecter ou Créer un compte</span>
               </button>
             )}
 
@@ -267,17 +268,30 @@ export const LandingNavbar: React.FC = () => {
                 <ArrowRight className="h-4 w-4" />
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  openLoginScreen();
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#14307A] px-4 py-3 text-sm font-semibold text-white dark:bg-blue-600"
-              >
-                <LogIn className="h-4 w-4" />
-                <span>Se connecter</span>
-              </button>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openLoginScreen('login');
+                  }}
+                  className="flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#14307A] px-4 py-3 text-sm font-semibold text-white dark:bg-blue-600"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>Se connecter</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openLoginScreen('register');
+                  }}
+                  className="flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#14307A] bg-white px-4 py-3 text-sm font-semibold text-[#14307A] dark:border-blue-400 dark:bg-slate-900 dark:text-blue-300"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span>Créer un compte candidat</span>
+                </button>
+              </div>
             )}
             <button
               type="button"

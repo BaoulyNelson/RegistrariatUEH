@@ -23,6 +23,7 @@ class UserAccountManager(UserManager):
         extra_fields['entity_id'] = 'DREG'
         extra_fields['role_editorial'] = 'EDITEUR'
         extra_fields['actif'] = True
+        extra_fields['email_verifie'] = True
         extra_fields.setdefault('double_facteur_active', True)
         return super().create_superuser(username, email=email, password=password, **extra_fields)
 
@@ -51,6 +52,7 @@ class UserAccount(AbstractUser):
     linked_student_id = models.CharField(max_length=40, blank=True, null=True)
     linked_professor_id = models.CharField(max_length=40, blank=True, null=True)
     actif = models.BooleanField(default=True)
+    email_verifie = models.BooleanField(default=True)
     double_facteur_active = models.BooleanField(default=False)
     dernier_acces = models.DateTimeField(blank=True, null=True)
     photo_data_url = models.TextField(blank=True, null=True)
@@ -80,6 +82,7 @@ class UserAccount(AbstractUser):
             self.entity_id = 'DREG'
             self.role_editorial = 'EDITEUR'
             self.actif = True
+            self.email_verifie = True
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -91,6 +94,10 @@ from django.utils import timezone
 
 def _default_invitation_id():
     return f'INV-{uuid.uuid4().hex[:10].upper()}'
+
+
+def _default_verification_id():
+    return f'VER-{uuid.uuid4().hex[:10].upper()}'
 
 
 class RolePermissionMatrix(models.Model):
@@ -163,3 +170,34 @@ class UserInvitation(models.Model):
 
     def __str__(self):
         return f'{self.email} ({self.role} · {self.effective_status})'
+
+
+class EmailVerificationToken(models.Model):
+    id = models.CharField(max_length=40, primary_key=True, default=_default_verification_id)
+    user = models.ForeignKey(
+        UserAccount,
+        on_delete=models.CASCADE,
+        related_name='email_verification_tokens',
+    )
+    email = models.EmailField(db_index=True)
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)
+    revoked = models.BooleanField(default=False)
+    email_sent = models.BooleanField(default=False)
+    email_error = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'gp7_email_verification_tokens'
+        ordering = ['-created_at']
+        verbose_name = 'Jeton de vérification e-mail'
+        verbose_name_plural = 'Jetons de vérification e-mail'
+
+    @property
+    def is_expired(self) -> bool:
+        return self.expires_at <= timezone.now()
+
+    def __str__(self):
+        state = 'VERIFIE' if self.verified_at else ('REVOQUE' if self.revoked else 'EN_ATTENTE')
+        return f'{self.email} ({state})'

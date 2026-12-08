@@ -93,6 +93,7 @@ import {
   acceptInvitationViaApi,
   ApiAuthUser,
   ApiInvitePayload,
+  ApiRequestError,
   ApiUserInvitation,
   bulkInviteUsersViaApi,
   clearAuthTokens,
@@ -103,8 +104,11 @@ import {
   inviteUserViaApi,
   IS_BACKEND_API_MODE,
   loginViaApi,
+  registerCandidateViaApi,
   resendInvitationViaApi,
+  resendVerificationViaApi,
   revokeInvitationViaApi,
+  verifyEmailViaApi,
   verifyInvitationTokenViaApi,
   verifyTwoFactorViaApi,
 } from './apiClient';
@@ -176,6 +180,7 @@ function mapApiUserToAccount(u: ApiAuthUser): UserAccount {
     linkedStudentId: u.linked_student_id || undefined,
     linkedProfessorId: u.linked_professor_id || undefined,
     actif: u.actif,
+    emailVerifie: u.email_verifie ?? true,
     doubleFacteurActive: u.double_facteur_active,
     doitChangerMotDePasse: u.doit_changer_mot_de_passe,
     roleEditorial: (u.role_editorial as EditorialRole) || 'LECTEUR',
@@ -223,6 +228,23 @@ function extractInviteTokenFromLocation(): string | null {
   return null;
 }
 
+function extractEmailVerifyTokenFromLocation(): string | null {
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const q = searchParams.get('verify_email');
+    if (q && q.trim().length >= 12) return q.trim();
+    if (window.location.hash && window.location.hash.includes('verify_email=')) {
+      const hashQuery = window.location.hash.replace(/^#/, '');
+      const hp = new URLSearchParams(hashQuery);
+      const h = hp.get('verify_email');
+      if (h && h.trim().length >= 12) return h.trim();
+    }
+  } catch {
+    // Ignorer
+  }
+  return null;
+}
+
 function generateSecureInviteToken(): string {
   const bytes = new Uint8Array(24);
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
@@ -260,7 +282,8 @@ interface GP7ContextValue {
   isAuthenticated: boolean;
   publicView: PublicView;
   openPublicLanding: () => void;
-  openLoginScreen: () => void;
+  loginInitialMode: 'login' | 'register';
+  openLoginScreen: (mode?: 'login' | 'register') => void;
   enterWorkspace: () => void;
   authenticateCredentials: (params: {
     identifier: string;
@@ -270,6 +293,8 @@ interface GP7ContextValue {
     ok: boolean;
     requires2FA?: boolean;
     requiresPasswordChange?: boolean;
+    needsEmailVerification?: boolean;
+    unverifiedEmail?: string;
     user?: UserAccount;
     message?: string;
   }>;
@@ -327,6 +352,37 @@ interface GP7ContextValue {
     requires2FA?: boolean;
     user?: UserAccount;
     message?: string;
+  }>;
+  activeEmailVerifyToken: string | null;
+  openEmailVerification: (token: string) => void;
+  clearEmailVerifyToken: () => void;
+  registerCandidateAccount: (params: {
+    prenom: string;
+    nom: string;
+    email: string;
+    telephone?: string;
+    entityId?: EntityCode;
+    password: string;
+  }) => Promise<{
+    ok: boolean;
+    email?: string;
+    emailSent?: boolean;
+    previewVerificationLink?: string;
+    previewToken?: string;
+    message: string;
+  }>;
+  verifyCandidateEmailToken: (
+    token: string
+  ) => Promise<{
+    ok: boolean;
+    user?: UserAccount;
+    message: string;
+  }>;
+  resendCandidateVerification: (email: string) => Promise<{
+    ok: boolean;
+    previewVerificationLink?: string;
+    previewToken?: string;
+    message: string;
   }>;
   signOut: () => void;
   signInAsUser: (userId: string) => void;
@@ -455,7 +511,12 @@ interface GP7ContextValue {
     recuPaiementNom?: string;
     recuPaiementDataUrl?: string;
     draftId?: string;
-  }) => Promise<{ ok: boolean; application?: AdmissionApplication; message: string }>;
+  }) => Promise<{
+    ok: boolean;
+    application?: AdmissionApplication;
+    confirmationEmailSent?: boolean;
+    message: string;
+  }>;
   deleteAdmissionApplication: (
     applicationId: string
   ) => Promise<{ ok: boolean; message: string }>;
@@ -868,11 +929,16 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const [activeInviteToken, setActiveInviteToken] = useState<string | null>(() =>
     extractInviteTokenFromLocation()
   );
+  const [activeEmailVerifyToken, setActiveEmailVerifyToken] = useState<string | null>(() =>
+    extractEmailVerifyTokenFromLocation()
+  );
+  const [loginInitialMode, setLoginInitialMode] = useState<'login' | 'register'>('login');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
     const onPopState = () => {
       setActiveInviteToken(extractInviteTokenFromLocation());
+      setActiveEmailVerifyToken(extractEmailVerifyTokenFromLocation());
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -1061,7 +1127,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const finalizeSessionForUser = (user: UserAccount, remember: boolean) => {
+  const finalizeSessionForUser = (
+    user: UserAccount,
+    remember: boolean,
+    initialModule: ModuleId = 'dashboard'
+  ) => {
     setActiveUserId(user.id);
     setActiveRole(user.role);
     if (user.entityId !== 'DREG') {
@@ -1069,7 +1139,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     } else {
       setActiveScope('DREG');
     }
-    setActiveModuleState('dashboard');
+    setActiveModuleState(initialModule);
     setIsAuthenticated(true);
     setIsSignedOut(false);
     setIsLocked(false);
@@ -1107,7 +1177,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openLoginScreen = () => {
+  const openLoginScreen = (mode: 'login' | 'register' = 'login') => {
+    setLoginInitialMode(mode);
     setPublicView('login');
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -1121,6 +1192,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       }
       setPublicView('app');
     } else {
+      setLoginInitialMode('login');
       setPublicView('login');
     }
   };
@@ -1168,6 +1240,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         void hydrateInvitationsFromApi();
         return { ok: true, requires2FA: false, user: mappedUser };
       } catch (err) {
+        if (err instanceof ApiRequestError && err.payload?.needs_email_verification) {
+          return {
+            ok: false,
+            needsEmailVerification: true,
+            unverifiedEmail:
+              typeof err.payload.email === 'string' ? err.payload.email : identifier.trim(),
+            message: err.message,
+          };
+        }
         return {
           ok: false,
           message: err instanceof Error ? err.message : 'Échec de connexion au serveur Django.',
@@ -1202,15 +1283,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return {
         ok: false,
         message:
-          'Aucun compte GP7 Web actif ne correspond à cet identifiant. Vérifiez votre saisie ou utilisez un accès de démonstration.',
-      };
-    }
-
-    if (!matchedUser.actif) {
-      return {
-        ok: false,
-        message:
-          'Ce compte est actuellement désactivé. Contactez la Direction du Bureau du Registraire.',
+          'Aucun compte GP7 Web actif ne correspond à cet identifiant. Vérifiez votre saisie ou créez un compte candidat.',
       };
     }
 
@@ -1224,6 +1297,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: matchedUser.motDePassePerso
           ? 'Mot de passe incorrect. Veuillez saisir votre mot de passe personnalisé.'
           : 'Mot de passe incorrect. Pour la démonstration, utilisez « GP7@2025 » ou le code PIN « 2025 ».',
+      };
+    }
+
+    if (matchedUser.emailVerifie === false) {
+      return {
+        ok: false,
+        needsEmailVerification: true,
+        unverifiedEmail: matchedUser.email,
+        message:
+          "Votre adresse e-mail n'a pas encore été vérifiée. Cliquez sur le lien reçu par courriel avant de vous connecter.",
+      };
+    }
+
+    if (!matchedUser.actif) {
+      return {
+        ok: false,
+        message:
+          'Ce compte est actuellement désactivé. Contactez la Direction du Bureau du Registraire.',
       };
     }
 
@@ -3401,20 +3492,42 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     if (IS_BACKEND_API_MODE) {
       try {
-        const app = await submitAdmissionApplicationApi(input);
+        const { confirmationEmailSent, ...app } = await submitAdmissionApplicationApi(input);
         setDb((prev) => ({
           ...prev,
           admissionApplications: [app, ...prev.admissionApplications],
           admissionDrafts: input.draftId
             ? prev.admissionDrafts.filter((d) => d.id !== input.draftId)
             : prev.admissionDrafts,
+          notifications: [
+            {
+              id: `NTF-ADM-${Date.now()}`,
+              titre: `Candidature enregistrée (#${app.numeroDossier})`,
+              message: confirmationEmailSent
+                ? `Courriel de confirmation envoyé avec votre numéro de dossier #${app.numeroDossier}. Imprimez et conservez votre fiche de préinscription.`
+                : `Dossier #${app.numeroDossier} enregistré. Imprimez et conservez votre fiche de préinscription.`,
+              date: nowStamp().slice(0, 10),
+              lue: false,
+              entityId: input.entityId,
+              moduleCible: 'admissions',
+              type: 'SUCCES',
+            },
+            ...prev.notifications,
+          ],
         }));
         pushToast({
           titre: `Dossier #${app.numeroDossier} soumis`,
-          message: `${entityCfg.sigle} · ${input.optionNom} (${input.horaire})`,
+          message: confirmationEmailSent
+            ? `Confirmation envoyée par e-mail · ${entityCfg.sigle}`
+            : `${entityCfg.sigle} · ${input.optionNom} (${input.horaire})`,
           type: 'SUCCES',
         });
-        return { ok: true, application: app, message: 'Candidature soumise avec succès.' };
+        return {
+          ok: true,
+          application: app,
+          confirmationEmailSent: Boolean(confirmationEmailSent),
+          message: 'Candidature soumise avec succès.',
+        };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
@@ -3490,14 +3603,32 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         ? prev.admissionDrafts.filter((d) => d.id !== input.draftId)
         : prev.admissionDrafts,
       admissionAuditLogs: [auditEntry, ...prev.admissionAuditLogs],
+      notifications: [
+        {
+          id: `NTF-ADM-${Date.now()}`,
+          titre: `Confirmation envoyée — Dossier #${numeroDossier}`,
+          message: `Un courriel récapitulatif pour ${entityCfg.sigle} (${input.optionNom}) a été émis à ${cand?.email || currentUser.email}. Conservez le numéro #${numeroDossier}.`,
+          date: nowStamp().slice(0, 10),
+          lue: false,
+          entityId: input.entityId,
+          moduleCible: 'admissions',
+          type: 'SUCCES',
+        },
+        ...prev.notifications,
+      ],
     }));
 
     pushToast({
       titre: `Dossier #${numeroDossier} soumis`,
-      message: `${entityCfg.sigle} · ${input.optionNom} (${input.horaire})`,
+      message: `E-mail de confirmation émis pour ${cand?.email || currentUser.email} · ${entityCfg.sigle}`,
       type: 'SUCCES',
     });
-    return { ok: true, application: app, message: 'Candidature soumise avec succès.' };
+    return {
+      ok: true,
+      application: app,
+      confirmationEmailSent: true,
+      message: 'Candidature soumise avec succès.',
+    };
   };
 
   const validateOrRejectAdmission: GP7ContextValue['validateOrRejectAdmission'] = async (
@@ -4542,6 +4673,363 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // Ignorer
     }
+  };
+
+  const openEmailVerification = (token: string) => {
+    const clean = token.trim();
+    if (!clean) return;
+    setActiveEmailVerifyToken(clean);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('verify_email', clean);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignorer
+    }
+    setIsAuthenticated(false);
+    setPublicView('login');
+  };
+
+  const clearEmailVerifyToken = () => {
+    setActiveEmailVerifyToken(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('verify_email');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignorer
+    }
+  };
+
+  const registerCandidateAccount: GP7ContextValue['registerCandidateAccount'] = async ({
+    prenom,
+    nom,
+    email,
+    telephone,
+    entityId,
+    password,
+  }) => {
+    const cleanPrenom = prenom.trim();
+    const cleanNom = nom.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPass = password.trim();
+    const targetEntity: EntityCode =
+      entityId && db.entityConfigs[entityId] ? entityId : 'FAMV';
+
+    if (!isValidPersonName(cleanPrenom, false) || !isValidPersonName(cleanNom, false)) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir un prénom et un nom valides (lettres uniquement).',
+      };
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return {
+        ok: false,
+        message: 'Veuillez fournir une adresse courriel valide.',
+      };
+    }
+    if (telephone && telephone.trim() && !isValidPhone(telephone)) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir un numéro de téléphone valide (ex. +509 3710-0000).',
+      };
+    }
+    if (cleanPass.length < 8 || !/[A-Za-z]/.test(cleanPass) || !/\d/.test(cleanPass)) {
+      return {
+        ok: false,
+        message:
+          'Le mot de passe sécurisé doit contenir au moins 8 caractères, dont une lettre et un chiffre.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await registerCandidateViaApi({
+          prenom: cleanPrenom,
+          nom: cleanNom,
+          email: cleanEmail,
+          telephone: telephone?.trim(),
+          entityId: targetEntity,
+          password: cleanPass,
+        });
+        pushToast({
+          titre: 'Compte créé — Vérification requise',
+          message: `Un lien de confirmation vient d’être envoyé à ${res.email}.`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          email: res.email,
+          emailSent: res.email_sent,
+          previewVerificationLink: res.verification_link,
+          message: res.detail,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error ? err.message : 'Erreur lors de la création du compte.',
+        };
+      }
+    }
+
+    const existing = db.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (existing) {
+      if (existing.emailVerifie !== false) {
+        return {
+          ok: false,
+          message:
+            'Un compte vérifié utilise déjà cette adresse e-mail. Connectez-vous avec vos identifiants.',
+        };
+      }
+      if (existing.role !== 'ETUDIANT') {
+        return {
+          ok: false,
+          message: 'Cette adresse courriel est réservée à un compte institutionnel.',
+        };
+      }
+    }
+
+    const rawToken = generateSecureInviteToken();
+    const expiresAt = new Date(Date.now() + 48 * 3600_000).toISOString();
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const previewVerificationLink = `${origin}/?verify_email=${rawToken}`;
+    const fullName = `${cleanPrenom} ${cleanNom}`;
+
+    const candidateUser: UserAccount = existing
+      ? {
+          ...existing,
+          nomComplet: fullName,
+          telephone: telephone?.trim() || existing.telephone,
+          entityId: targetEntity,
+          role: 'ETUDIANT',
+          actif: false,
+          emailVerifie: false,
+          emailVerificationToken: rawToken,
+          emailVerificationExpiresAt: expiresAt,
+          motDePassePerso: cleanPass,
+          doitChangerMotDePasse: false,
+        }
+      : {
+          id: `USR-CAND-${Date.now().toString().slice(-6)}`,
+          nomComplet: fullName,
+          email: cleanEmail,
+          role: 'ETUDIANT',
+          entityId: targetEntity,
+          telephone: telephone?.trim() || '',
+          titrePoste: 'Candidat au concours d’admission UEH',
+          departement: `Candidature ${targetEntity}`,
+          actif: false,
+          emailVerifie: false,
+          emailVerificationToken: rawToken,
+          emailVerificationExpiresAt: expiresAt,
+          doubleFacteurActive: false,
+          doitChangerMotDePasse: false,
+          roleEditorial: 'LECTEUR',
+          motDePassePerso: cleanPass,
+          dernierAcces: 'En attente vérification e-mail',
+        };
+
+    setDb((prev) => ({
+      ...prev,
+      users: existing
+        ? prev.users.map((u) => (u.id === candidateUser.id ? candidateUser : u))
+        : [candidateUser, ...prev.users],
+      auditLogs: [
+        {
+          id: `AUD-REG-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: fullName,
+          role: 'ETUDIANT',
+          entityId: targetEntity,
+          module: 'users',
+          action: 'Création compte candidat (attente vérification e-mail)',
+          cible: cleanEmail,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: 'Lien de confirmation envoyé',
+      message: `Vérifiez ${cleanEmail} avant de vous connecter.`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      email: cleanEmail,
+      emailSent: true,
+      previewVerificationLink,
+      previewToken: rawToken,
+      message: `Votre compte a été enregistré. Un lien de confirmation automatique vient d’être envoyé à ${cleanEmail}.`,
+    };
+  };
+
+  const resendCandidateVerification: GP7ContextValue['resendCandidateVerification'] = async (
+    email
+  ) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return { ok: false, message: 'Veuillez saisir une adresse courriel valide.' };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await resendVerificationViaApi(cleanEmail);
+        pushToast({
+          titre: 'Lien renvoyé',
+          message: res.detail,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          previewVerificationLink: res.verification_link,
+          message: res.detail,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Erreur lors du renvoi.',
+        };
+      }
+    }
+
+    const user = db.users.find(
+      (u) => u.email.toLowerCase() === cleanEmail && u.emailVerifie === false
+    );
+    if (!user) {
+      return {
+        ok: true,
+        message:
+          'Si un compte candidat en attente correspond à cette adresse, un nouveau lien vient d’être envoyé.',
+      };
+    }
+
+    const rawToken = generateSecureInviteToken();
+    const expiresAt = new Date(Date.now() + 48 * 3600_000).toISOString();
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const previewVerificationLink = `${origin}/?verify_email=${rawToken}`;
+
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === user.id
+          ? {
+              ...u,
+              emailVerificationToken: rawToken,
+              emailVerificationExpiresAt: expiresAt,
+            }
+          : u
+      ),
+    }));
+
+    pushToast({
+      titre: 'Nouveau lien envoyé',
+      message: `Un nouveau lien de confirmation a été transmis à ${cleanEmail}.`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      previewVerificationLink,
+      previewToken: rawToken,
+      message: `Un nouveau lien de confirmation vient d’être envoyé à ${cleanEmail}.`,
+    };
+  };
+
+  const verifyCandidateEmailToken: GP7ContextValue['verifyCandidateEmailToken'] = async (
+    token
+  ) => {
+    const clean = token.trim();
+    if (clean.length < 12) {
+      return { ok: false, message: 'Lien de vérification invalide ou incomplet.' };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await verifyEmailViaApi(clean);
+        if (!res.user) {
+          return { ok: false, message: 'Réponse serveur invalide.' };
+        }
+        const mapped = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
+        }));
+        clearEmailVerifyToken();
+        finalizeSessionForUser(mapped, true, 'admissions');
+        void hydrateAdmissionsFromApi();
+        return {
+          ok: true,
+          user: mapped,
+          message: 'Adresse e-mail confirmée ! Votre espace candidat est maintenant actif.',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Ce lien de confirmation est invalide ou a expiré.',
+        };
+      }
+    }
+
+    const target = db.users.find((u) => u.emailVerificationToken === clean);
+    if (!target) {
+      return {
+        ok: false,
+        message: 'Lien de confirmation introuvable, expiré ou déjà utilisé.',
+      };
+    }
+    if (
+      target.emailVerificationExpiresAt &&
+      new Date(target.emailVerificationExpiresAt).getTime() <= Date.now()
+    ) {
+      return {
+        ok: false,
+        message: 'Ce lien de confirmation a expiré. Demandez un nouvel envoi.',
+      };
+    }
+
+    const verifiedUser: UserAccount = {
+      ...target,
+      actif: true,
+      emailVerifie: true,
+      emailVerificationToken: undefined,
+      emailVerificationExpiresAt: undefined,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === verifiedUser.id ? verifiedUser : u)),
+      auditLogs: [
+        {
+          id: `AUD-VER-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: verifiedUser.nomComplet,
+          role: verifiedUser.role,
+          entityId: verifiedUser.entityId,
+          module: 'users',
+          action: 'Confirmation adresse e-mail candidat',
+          cible: verifiedUser.email,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    clearEmailVerifyToken();
+    finalizeSessionForUser(verifiedUser, true, 'admissions');
+    return {
+      ok: true,
+      user: verifiedUser,
+      message: 'Adresse e-mail confirmée avec succès ! Redirection vers votre dossier d’admission.',
+    };
   };
 
   const validateLocalInviteAuthority = (
@@ -6512,6 +7000,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         isAuthenticated,
         publicView,
         openPublicLanding,
+        loginInitialMode,
         openLoginScreen,
         enterWorkspace,
         authenticateCredentials,
@@ -6524,6 +7013,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         clearInviteToken,
         verifyInviteToken,
         acceptInviteToken,
+        activeEmailVerifyToken,
+        openEmailVerification,
+        clearEmailVerifyToken,
+        registerCandidateAccount,
+        verifyCandidateEmailToken,
+        resendCandidateVerification,
         signOut,
         signInAsUser,
         updateCurrentUserProfile,

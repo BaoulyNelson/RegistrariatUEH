@@ -16,6 +16,7 @@ from apps.cours.models import Program
 from apps.entites.models import EntityConfig
 from apps.etudiants.models import AdmissionImportRecord, Student
 from apps.portail.models import AuditLog
+from .emails import send_admission_confirmation_email
 from .models import (
     AdmissionApplication,
     AdmissionAuditLog,
@@ -202,10 +203,10 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             action='Dépôt dossier de candidature',
             details=f'{numero} — {app_obj.option_concours}',
         )
-        return Response(
-            AdmissionApplicationSerializer(app_obj, context={'request': request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        confirmation_sent, _ = send_admission_confirmation_email(app_obj)
+        resp_data = AdmissionApplicationSerializer(app_obj, context={'request': request}).data
+        resp_data['confirmation_email_sent'] = confirmation_sent
+        return Response(resp_data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def validate_or_reject(self, request, pk=None):

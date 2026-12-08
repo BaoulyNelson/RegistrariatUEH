@@ -5,11 +5,16 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Building2,
   CheckCircle2,
   CreditCard,
   FileCheck2,
   GraduationCap,
+  MailCheck,
+  Printer,
+  Send,
   ShieldAlert,
+  Upload,
   Users,
 } from 'lucide-react';
 import {
@@ -31,6 +36,10 @@ import {
   normalizeNifDigits,
   resolveStudentForUser,
 } from '../services/validationHelper';
+import {
+  ADMISSION_MAX_CANDIDATURES,
+  evaluateAdmissionProfileCompleteness,
+} from '../data/admissionRefData';
 import { FR } from '../i18n/fr';
 import {
   EmptyState,
@@ -183,62 +192,227 @@ export const DashboardModule: React.FC = () => {
     const myPublishedResults = myAdmApps.filter((a) => a.resultat?.publie).length;
 
     if (!me) {
+      const completeness = myAdmProfile
+        ? evaluateAdmissionProfileCompleteness(myAdmProfile)
+        : { percent: 0, isComplete: false, missingFields: [], missingDocuments: [] };
+      const docsCount = myAdmProfile?.documents.length || 0;
+      const hasDrafts = myAdmProfile
+        ? db.admissionDrafts.some((d) => d.candidatId === myAdmProfile.id)
+        : false;
+      const emailConfirmed = currentUser.emailVerifie !== false;
+      const candidateSteps = [
+        {
+          num: '1',
+          titre: 'Compte créé & vérifié',
+          statut: emailConfirmed ? 'Confirmé' : 'À confirmer',
+          done: emailConfirmed,
+          detail: currentUser.email,
+          Icon: MailCheck,
+        },
+        {
+          num: '2',
+          titre: 'Profil candidat',
+          statut: `${completeness.percent}%`,
+          done: completeness.percent >= 80,
+          detail: completeness.isComplete
+            ? 'Profil complet'
+            : `${completeness.missingFields.length + completeness.missingDocuments.length} élément(s) restant(s)`,
+          Icon: CheckCircle2,
+        },
+        {
+          num: '3',
+          titre: 'Documents téléversés',
+          statut: `${docsCount} pièce${docsCount > 1 ? 's' : ''}`,
+          done: docsCount >= 3,
+          detail: 'Naissance, photo, Bacc II, NIF/NINU',
+          Icon: Upload,
+        },
+        {
+          num: '4',
+          titre: 'Entité & programme',
+          statut: myAdmApps.length > 0 ? 'Sélectionné' : hasDrafts ? 'Brouillon' : 'À choisir',
+          done: myAdmApps.length > 0 || hasDrafts,
+          detail: myAdmApps[0]
+            ? `${myAdmApps[0].entityId} — ${myAdmApps[0].optionNom}`
+            : 'Entités & vacations AM/PM',
+          Icon: Building2,
+        },
+        {
+          num: '5',
+          titre: 'Candidatures soumises',
+          statut: `${myAdmApps.length} / ${ADMISSION_MAX_CANDIDATURES}`,
+          done: myAdmApps.length > 0,
+          detail:
+            myAdmApps.length > 0
+              ? `Dernier # ${myAdmApps[0].numeroDossier}`
+              : 'E-mail de confirmation envoyé au dépôt',
+          Icon: Send,
+        },
+        {
+          num: '6',
+          titre: 'Suivi & résultats',
+          statut:
+            myPublishedResults > 0
+              ? `${myPublishedResults} publié(s)`
+              : myAdmApps.some((a) => a.statut === 'VALIDE')
+                ? 'Validé'
+                : 'En attente',
+          done: myPublishedResults > 0,
+          detail:
+            myPublishedResults > 0
+              ? 'Consultez vos notes et décisions'
+              : 'Salle & délibération concours',
+          Icon: Award,
+        },
+      ];
+
       return (
         <div className="space-y-6">
           <PageHeader
-            title={dashboardMeta.titre}
-            description={dashboardMeta.description}
+            title={`Espace Candidat UEH — ${currentUser.nomComplet}`}
+            description="Suivez les 6 étapes de votre candidature au concours d’admission et consultez les conseils pratiques."
             actions={
               <button
                 type="button"
                 onClick={() => setActiveModule('admissions')}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
               >
-                Concours &amp; Admissions UEH
+                <span>
+                  {myAdmApps.length > 0 ? 'Gérer mes candidatures' : 'Compléter mon profil & postuler'}
+                </span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             }
           />
-          {myAdmApps.length > 0 ? (
+
+          {/* Parcours candidat en 6 étapes */}
+          <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Avancement de votre parcours d&apos;admission (6 étapes)
+                </h2>
+                <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  Complétez votre profil, déposez vos pièces justificatives et conservez votre numéro de dossier.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModule('admissions')}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
+              >
+                <span>Ouvrir Concours &amp; Admissions</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {candidateSteps.map((st) => {
+                const Icon = st.Icon;
+                return (
+                  <button
+                    key={st.num}
+                    type="button"
+                    onClick={() => setActiveModule('admissions')}
+                    className="flex flex-col justify-between rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-left transition-colors hover:border-[#14307A] dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-blue-400"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular text-xs font-bold text-[#14307A] dark:text-blue-400">
+                        Étape {st.num}
+                      </span>
+                      <span
+                        className={`text-[11px] font-bold ${
+                          st.done
+                            ? 'text-[#0E9F6E] dark:text-emerald-400'
+                            : 'text-[#B45309] dark:text-amber-300'
+                        }`}
+                      >
+                        {st.statut}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <Icon className="h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-300" />
+                      <span className="font-display text-xs font-bold text-[#0F172A] dark:text-white">
+                        {st.titre}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                      {st.detail}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {myAdmApps.length > 0 && (
             <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
                 <div>
-                  <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
-                    Espace Candidat — Concours d&apos;admission UEH
+                  <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                    Mes dossiers de candidature ({myAdmApps.length} / {ADMISSION_MAX_CANDIDATURES})
                   </h2>
-                  <p className="mt-1 text-xs text-[#64748B] dark:text-slate-400">
-                    Vous avez {myAdmApps.length} dossier(s) de candidature actif(s)
-                    {myPublishedResults > 0
-                      ? ` et ${myPublishedResults} résultat(s) publié(s).`
-                      : ' dans le portail unifié GP7 Web.'}
+                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                    Consultez vos reçus, votre salle d&apos;examen et vos résultats publiés.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveModule('admissions')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0E9F6E] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
                 >
-                  Consulter mes candidatures &amp; résultats
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Imprimer fiche &amp; suivre résultats</span>
                 </button>
               </div>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {myAdmApps.map((app) => (
+                  <div
+                    key={app.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
+                        #{app.numeroDossier} · {app.entityId}
+                      </div>
+                      <div className="truncate font-semibold text-[#0F172A] dark:text-white">
+                        {app.optionNom} ({app.horaire})
+                      </div>
+                      <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                        {app.salleNom || 'Salle en attente'}
+                      </div>
+                    </div>
+                    <StatusBadge status={app.statut} />
+                  </div>
+                ))}
+              </div>
             </div>
-          ) : (
-            <EmptyState
-              title="Aucun dossier étudiant associé"
-              description="Ce compte n’est pas encore immatriculé dans une faculté. Vous pouvez déposer une candidature au concours d’admission ou contacter le Bureau du Registraire."
-              action={
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('admissions')}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
-                >
-                  Ouvrir Concours &amp; Admissions
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              }
-            />
           )}
+
+          {/* 7 Conseils pratiques pour votre inscription */}
+          <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
+            <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+              Conseils pratiques pour votre inscription
+            </h2>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                '1. Lire attentivement toutes les instructions avant de commencer.',
+                '2. Utiliser une adresse e-mail valide et active régulièrement consultée.',
+                '3. Préparer à l’avance tous les documents requis (PDF/JPG/PNG ≤ 1,5 Mo).',
+                '4. Respecter les délais et soumettre bien avant la date limite.',
+                '5. Vérifier attentivement toutes les informations saisies avant l’envoi.',
+                '6. Imprimer et conserver votre fiche de préinscription avec le n° de dossier.',
+                '7. Surveiller régulièrement votre boîte mail (et les spams) pour les résultats.',
+              ].map((tip) => (
+                <div
+                  key={tip}
+                  className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-[11px] leading-relaxed text-[#334155] dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300"
+                >
+                  {tip}
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       );
     }

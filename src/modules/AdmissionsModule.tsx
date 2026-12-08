@@ -14,6 +14,7 @@ import {
   FileText,
   History,
   Lock,
+  MailCheck,
   Plus,
   Printer,
   Save,
@@ -125,7 +126,30 @@ export const AdmissionsModule: React.FC = () => {
     activeRole === 'DOYEN' ||
     activeRole === 'SECRETARIAT';
 
-  const [tab, setTab] = useState<AdmissionTab>('dossiers');
+  // Profil étudiant courant si ETUDIANT
+  const studentLinkedProfile = useMemo(() => {
+    if (!isStudentRole) return null;
+    return (
+      db.admissionProfiles.find((p) => p.userId === currentUser.id) ||
+      db.admissionProfiles.find(
+        (p) => p.email.toLowerCase() === currentUser.email.toLowerCase()
+      ) ||
+      null
+    );
+  }, [db.admissionProfiles, isStudentRole, currentUser]);
+
+  const [tab, setTab] = useState<AdmissionTab>(() => {
+    if (!isStudentRole) return 'dossiers';
+    const prof =
+      db.admissionProfiles.find((p) => p.userId === currentUser.id) ||
+      db.admissionProfiles.find(
+        (p) => p.email.toLowerCase() === currentUser.email.toLowerCase()
+      );
+    const hasApps = prof
+      ? db.admissionApplications.some((a) => a.candidatId === prof.id)
+      : false;
+    return hasApps ? 'dossiers' : 'nouvelle';
+  });
   const [profileStep, setProfileStep] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'TOUS' | AdmissionApplicationStatus>('TOUS');
@@ -137,6 +161,10 @@ export const AdmissionsModule: React.FC = () => {
 
   // Modales & sélection courante
   const [inspectAppId, setInspectAppId] = useState<string | null>(null);
+  const [submissionConfirmationApp, setSubmissionConfirmationApp] = useState<{
+    app: AdmissionApplication;
+    confirmationEmailSent?: boolean;
+  } | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
     fileName: string;
@@ -156,18 +184,6 @@ export const AdmissionsModule: React.FC = () => {
   const [resultScores, setResultScores] = useState<AdmissionExamSubjectScore[]>([]);
   const [resultPublished, setResultPublished] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState('');
-
-  // Profil étudiant courant si ETUDIANT
-  const studentLinkedProfile = useMemo(() => {
-    if (!isStudentRole) return null;
-    return (
-      db.admissionProfiles.find((p) => p.userId === currentUser.id) ||
-      db.admissionProfiles.find(
-        (p) => p.email.toLowerCase() === currentUser.email.toLowerCase()
-      ) ||
-      null
-    );
-  }, [db.admissionProfiles, isStudentRole, currentUser]);
 
   // Années académiques disponibles
   const availableAcademicYears = useMemo(() => {
@@ -543,6 +559,12 @@ export const AdmissionsModule: React.FC = () => {
     if (!res.ok) {
       pushToast({ titre: 'Soumission refusée', message: res.message, type: 'ERREUR' });
       return;
+    }
+    if (res.application) {
+      setSubmissionConfirmationApp({
+        app: res.application,
+        confirmationEmailSent: res.confirmationEmailSent,
+      });
     }
     setAppForm((prev) => ({
       ...prev,
@@ -1032,6 +1054,95 @@ export const AdmissionsModule: React.FC = () => {
       {/* ONGLET 2 : PROFIL CANDIDAT, PIÈCES, BROUILLON & SOUMISSION (MAX 3)  */}
       {/* =================================================================== */}
       {tab === 'nouvelle' && !isReadOnly && (
+        <div className="space-y-5">
+          {/* Explorateur rapide des entités & programmes disponibles */}
+          <div className="rounded-xl border border-[#E3E8EF] bg-white p-4 dark:border-slate-800 dark:bg-[#11192C]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Entités &amp; programmes disponibles pour votre candidature
+                </h2>
+                <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  Sélectionnez une entité et cliquez sur le programme souhaité pour pré-remplir votre inscription au concours.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('guide')}
+                className="text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
+              >
+                Consulter les 7 conseils pratiques
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {Object.values(db.entityConfigs).map((cfg) => {
+                const isOpen = cfg.inscriptionAdmissionOuverte !== false;
+                const opts = getAdmissionOptionsForEntity(
+                  cfg.id,
+                  db.programs,
+                  cfg.optionsAdmission
+                );
+                const shifts = cfg.horairesAdmission || ['AM', 'PM'];
+                const isSelected = appForm.entityId === cfg.id;
+                const lockedByScope = activeScope !== 'DREG' && !isStudentRole;
+                return (
+                  <div
+                    key={cfg.id}
+                    className={`flex flex-col justify-between rounded-xl border p-3 text-xs ${
+                      isSelected
+                        ? 'border-[#14307A] bg-[#EEF4FF] dark:border-blue-400 dark:bg-blue-950/30'
+                        : 'border-[#E3E8EF] bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-900/50'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-bold text-[#0F172A] dark:text-white">
+                          {cfg.sigle}
+                        </span>
+                        <span
+                          className={`text-[11px] font-bold ${
+                            isOpen
+                              ? 'text-[#0E9F6E] dark:text-emerald-400'
+                              : 'text-[#C8102E] dark:text-rose-400'
+                          }`}
+                        >
+                          {isOpen ? 'Ouverte' : 'Fermée'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 line-clamp-1 text-[11px] text-[#475569] dark:text-slate-300">
+                        {cfg.nomComplet}
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-1">
+                      {opts.slice(0, 3).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          disabled={!isOpen || lockedByScope}
+                          onClick={() =>
+                            setAppForm((prev) => ({
+                              ...prev,
+                              entityId: cfg.id,
+                              optionNom: opt,
+                              horaire: shifts[0] || 'AM',
+                            }))
+                          }
+                          className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-50 ${
+                            isSelected && appForm.optionNom === opt
+                              ? 'border-[#14307A] bg-[#14307A] text-white dark:border-blue-500 dark:bg-blue-600'
+                              : 'border-[#CBD5E1] bg-white text-[#334155] hover:border-[#14307A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           {/* Colonne gauche : Dossier Candidat (7 cols) */}
           <div className="space-y-5 xl:col-span-7">
@@ -2196,6 +2307,7 @@ export const AdmissionsModule: React.FC = () => {
             )}
           </div>
         </div>
+        </div>
       )}
 
       {/* =================================================================== */}
@@ -2354,108 +2466,245 @@ export const AdmissionsModule: React.FC = () => {
       {/* ONGLET GUIDE : PIÈCES REQUISES & PROCÉDURE OFFICIELLE               */}
       {/* =================================================================== */}
       {tab === 'guide' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-4 rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
-            <div className="border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
-              <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                Pièces obligatoires pour le concours d&apos;admission UEH
-              </h2>
-              <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                Préparez des numérisations lisibles (300 DPI, PDF/JPG/PNG, max 1,5 Mo par document) avant le dépôt physique des originaux.
-              </p>
-            </div>
-            <ul className="space-y-3 text-xs">
-              {[
-                {
-                  titre: "Pièce d'identité nationale (NIF et/ou NINU)",
-                  detail:
-                    "Carte d'identification nationale (CIN/NINU) ou Matricule fiscal (NIF à 10 chiffres). Pour les candidats mineurs (< 18 ans), la pièce d'identité du parent ou tuteur légal est requise.",
-                },
-                {
-                  titre: 'Extrait ou Acte de naissance original',
-                  detail:
-                    'Document délivré par les Archives Nationales d’Haïti ou officier d’état civil, lisible et sans rature.',
-                },
-                {
-                  titre: "Deux (2) photos d'identité récentes (35×45 mm)",
-                  detail:
-                    'Prises de face sur fond blanc uniforme, sans couvre-chef ni lunettes fumées.',
-                },
-                {
-                  titre: 'Diplôme ou Attestation officielle du Bacc II (MENFP)',
-                  detail:
-                    'Certificat de fin d’études secondaires (Rhéto/Philo ou NS4) accompagné, le cas échéant, des relevés universitaires antérieurs.',
-                },
-                {
-                  titre: 'Bordereau de paiement bancaire (SEQ & TILL)',
-                  detail:
-                    'Reçu original de la Sogebank ou BNC attestant le règlement des frais d’inscription avec numéros SEQ et TILL exacts.',
-                },
-              ].map((item) => (
-                <li
-                  key={item.titre}
-                  className="flex items-start gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50"
-                >
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0E9F6E]" />
-                  <div>
-                    <div className="font-bold text-[#0F172A] dark:text-white">
-                      {item.titre}
+        <div className="space-y-6">
+          {/* 6 étapes + 7 conseils pratiques */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="space-y-4 rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-6 dark:border-slate-800 dark:bg-[#11192C]">
+              <div className="border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
+                <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Les 6 étapes pour candidater à l&apos;UEH
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                  Parcours complet depuis la confirmation de votre courriel jusqu&apos;à la publication des résultats.
+                </p>
+              </div>
+              <ol className="space-y-2.5 text-xs">
+                {[
+                  {
+                    num: '1',
+                    titre: 'Créez votre compte et confirmez votre e-mail',
+                    detail:
+                      'Utilisez une adresse e-mail valide et un mot de passe sécurisé, puis cliquez sur le lien de vérification envoyé automatiquement.',
+                  },
+                  {
+                    num: '2',
+                    titre: 'Complétez votre profil',
+                    detail:
+                      'Renseignez vos informations personnelles, votre département/commune et votre scolarité secondaire et universitaire.',
+                  },
+                  {
+                    num: '3',
+                    titre: 'Téléchargez vos documents',
+                    detail:
+                      'Importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU (PDF, JPG ou PNG, max 1,5 Mo).',
+                  },
+                  {
+                    num: '4',
+                    titre: 'Choisissez votre entité et programme',
+                    detail:
+                      'Consultez les entités ouvertes, sélectionnez la filière souhaitée et votre vacation (AM/PM) avec les références SEQ/TILL.',
+                  },
+                  {
+                    num: '5',
+                    titre: 'Soumettez votre candidature',
+                    detail:
+                      'Vérifiez toutes vos saisies puis envoyez votre dossier. Un e-mail avec votre numéro de dossier officiel vous est transmis.',
+                  },
+                  {
+                    num: '6',
+                    titre: 'Suivez votre candidature',
+                    detail:
+                      'Connectez-vous régulièrement pour vérifier la validation, connaître votre salle d’examen et consulter vos résultats.',
+                  },
+                ].map((st) => (
+                  <li
+                    key={st.num}
+                    className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <div className="font-bold text-[#14307A] dark:text-blue-300">
+                      {st.num}. {st.titre}
                     </div>
-                    <p className="mt-0.5 leading-relaxed text-[#475569] dark:text-slate-300">
-                      {item.detail}
+                    <p className="mt-1 leading-relaxed text-[#475569] dark:text-slate-300">
+                      {st.detail}
                     </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
+            <div className="space-y-4 rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-6 dark:border-slate-800 dark:bg-[#11192C]">
+              <div className="border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
+                <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Conseils pratiques pour votre inscription (1 à 7)
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                  Bonnes pratiques pour éviter les erreurs de saisie et sécuriser votre dossier.
+                </p>
+              </div>
+              <ol className="space-y-2.5 text-xs">
+                {[
+                  {
+                    num: '1',
+                    titre: 'Lire attentivement les instructions',
+                    detail:
+                      'Prenez le temps de lire toutes les consignes avant de commencer votre inscription afin d’éviter toute erreur ultérieure.',
+                  },
+                  {
+                    num: '2',
+                    titre: 'Utiliser une adresse e-mail valide',
+                    detail:
+                      'Utilisez une adresse active consultée régulièrement pour recevoir confirmations, mises à jour et résultats.',
+                  },
+                  {
+                    num: '3',
+                    titre: 'Préparer les documents nécessaires',
+                    detail:
+                      'Rassemblez à l’avance tous les justificatifs requis afin d’éviter tout retard dans la soumission.',
+                  },
+                  {
+                    num: '4',
+                    titre: 'Respecter les délais',
+                    detail:
+                      'Notez la date limite d’inscription et soumettez bien avant l’échéance pour éviter les oublis de dernière minute.',
+                  },
+                  {
+                    num: '5',
+                    titre: 'Vérifier les informations',
+                    detail:
+                      'Relisez toutes les informations saisies avant la soumission finale pour garantir leur exactitude complète.',
+                  },
+                  {
+                    num: '6',
+                    titre: 'Imprimer et conserver la fiche',
+                    detail:
+                      'Après votre soumission, imprimez et conservez votre fiche de préinscription mentionnant votre numéro de dossier.',
+                  },
+                  {
+                    num: '7',
+                    titre: 'Rester attentif aux communications',
+                    detail:
+                      'Surveillez régulièrement votre boîte de réception et votre dossier de courriers indésirables (spams).',
+                  },
+                ].map((c) => (
+                  <li
+                    key={c.num}
+                    className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <div className="font-bold text-[#0F172A] dark:text-white">
+                      {c.num}. {c.titre}
+                    </div>
+                    <p className="mt-1 leading-relaxed text-[#475569] dark:text-slate-300">
+                      {c.detail}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
 
-          <div className="space-y-4 lg:col-span-5">
-            <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
-              <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                Circuit de validation en 2 étapes
-              </h3>
-              <ol className="mt-3 space-y-3 text-xs">
-                <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
-                  <div className="font-bold text-[#14307A] dark:text-blue-300">
-                    Étape 1 — Soumission numérique dans GP7 Web
-                  </div>
-                  <p className="mt-1 text-[#475569] dark:text-slate-300">
-                    Complétez les 4 volets du profil candidat, téléversez vos pièces justificatives et enregistrez votre choix d’entité/option (max {ADMISSION_MAX_CANDIDATURES} candidatures) avec SEQ/TILL.
-                  </p>
-                </li>
-                <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
-                  <div className="font-bold text-[#0E9F6E]">
-                    Étape 2 — Contrôle physique &amp; affectation de salle
-                  </div>
-                  <p className="mt-1 text-[#475569] dark:text-slate-300">
-                    Présentez les originaux au Secrétariat de l’entité avec votre reçu imprimé. Après validation administrative, votre salle d’examen AM/PM est attribuée et vos résultats seront publiés ici même.
-                  </p>
-                </li>
-              </ol>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="space-y-4 rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
+              <div className="border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
+                <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Pièces obligatoires pour le concours d&apos;admission UEH
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                  Préparez des numérisations lisibles (300 DPI, PDF/JPG/PNG, max 1,5 Mo par document) avant le dépôt physique des originaux.
+                </p>
+              </div>
+              <ul className="space-y-3 text-xs">
+                {[
+                  {
+                    titre: "Pièce d'identité nationale (NIF et/ou NINU)",
+                    detail:
+                      "Carte d'identification nationale (CIN/NINU) ou Matricule fiscal (NIF à 10 chiffres). Pour les candidats mineurs (< 18 ans), la pièce d'identité du parent ou tuteur légal est requise.",
+                  },
+                  {
+                    titre: 'Extrait ou Acte de naissance original',
+                    detail:
+                      'Document délivré par les Archives Nationales d’Haïti ou officier d’état civil, lisible et sans rature.',
+                  },
+                  {
+                    titre: "Deux (2) photos d'identité récentes (35×45 mm)",
+                    detail:
+                      'Prises de face sur fond blanc uniforme, sans couvre-chef ni lunettes fumées.',
+                  },
+                  {
+                    titre: 'Diplôme ou Attestation officielle du Bacc II (MENFP)',
+                    detail:
+                      'Certificat de fin d’études secondaires (Rhéto/Philo ou NS4) accompagné, le cas échéant, des relevés universitaires antérieurs.',
+                  },
+                  {
+                    titre: 'Bordereau de paiement bancaire (SEQ & TILL)',
+                    detail:
+                      'Reçu original de la Sogebank ou BNC attestant le règlement des frais d’inscription avec numéros SEQ et TILL exacts.',
+                  },
+                ].map((item) => (
+                  <li
+                    key={item.titre}
+                    className="flex items-start gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0E9F6E]" />
+                    <div>
+                      <div className="font-bold text-[#0F172A] dark:text-white">
+                        {item.titre}
+                      </div>
+                      <p className="mt-0.5 leading-relaxed text-[#475569] dark:text-slate-300">
+                        {item.detail}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
 
-              <div className="mt-5 flex flex-wrap gap-2">
-                {!isReadOnly && (
+            <div className="space-y-4 lg:col-span-5">
+              <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
+                <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  Circuit de validation en 2 étapes
+                </h3>
+                <ol className="mt-3 space-y-3 text-xs">
+                  <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="font-bold text-[#14307A] dark:text-blue-300">
+                      Étape 1 — Soumission numérique dans GP7 Web
+                    </div>
+                    <p className="mt-1 text-[#475569] dark:text-slate-300">
+                      Complétez les 4 volets du profil candidat, téléversez vos pièces justificatives et enregistrez votre choix d’entité/option (max {ADMISSION_MAX_CANDIDATURES} candidatures) avec SEQ/TILL.
+                    </p>
+                  </li>
+                  <li className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="font-bold text-[#0E9F6E]">
+                      Étape 2 — Contrôle physique &amp; affectation de salle
+                    </div>
+                    <p className="mt-1 text-[#475569] dark:text-slate-300">
+                      Présentez les originaux au Secrétariat de l’entité avec votre fiche imprimée. Après validation administrative, votre salle d’examen AM/PM est attribuée et vos résultats seront publiés ici même.
+                    </p>
+                  </li>
+                </ol>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('nouvelle');
+                        setProfileStep(0);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Compléter mon profil &amp; pièces
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setTab('nouvelle');
-                      setProfileStep(0);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+                    onClick={() => setTab('dossiers')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
-                    <FilePlus2 className="h-3.5 w-3.5" />
-                    Compléter mon profil &amp; pièces
+                    <FileText className="h-3.5 w-3.5" />
+                    Consulter mes dossiers
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTab('dossiers')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Consulter mes dossiers
-                </button>
+                </div>
               </div>
             </div>
           </div>
@@ -3595,6 +3844,74 @@ export const AdmissionsModule: React.FC = () => {
                 </p>
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+
+      {/* =================================================================== */}
+      {/* MODALE : CONFIRMATION POST-SOUMISSION AVEC NUMÉRO DE DOSSIER        */}
+      {/* =================================================================== */}
+      <Modal
+        open={Boolean(submissionConfirmationApp)}
+        onClose={() => setSubmissionConfirmationApp(null)}
+        title="Candidature enregistrée avec succès"
+        subtitle="Conservez votre numéro de dossier et imprimez votre fiche de préinscription"
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setSubmissionConfirmationApp(null)}
+              className="rounded-lg border border-[#E3E8EF] px-3.5 py-2 text-xs font-semibold text-[#475569] dark:border-slate-700 dark:text-slate-300"
+            >
+              Fermer
+            </button>
+            {submissionConfirmationApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = submissionConfirmationApp.app;
+                  setSubmissionConfirmationApp(null);
+                  setReceiptApp({ app: target, mode: 'RECU' });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Imprimer et conserver ma fiche
+              </button>
+            )}
+          </>
+        }
+      >
+        {submissionConfirmationApp && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center dark:border-emerald-900/60 dark:bg-emerald-950/40">
+              <div className="text-[11px] font-semibold text-emerald-800 uppercase dark:text-emerald-300">
+                Numéro de dossier à conserver
+              </div>
+              <div className="font-mono-tabular mt-1 text-2xl font-extrabold text-[#14307A] dark:text-white">
+                #{submissionConfirmationApp.app.numeroDossier}
+              </div>
+              <div className="mt-1 text-[11px] font-medium text-[#334155] dark:text-slate-300">
+                {submissionConfirmationApp.app.entityId} — {submissionConfirmationApp.app.optionNom} ({submissionConfirmationApp.app.horaire})
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-[#334155] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+              <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0E9F6E]" />
+              <div className="space-y-1">
+                <div className="font-bold text-[#0F172A] dark:text-white">
+                  {submissionConfirmationApp.confirmationEmailSent
+                    ? 'Courriel de confirmation envoyé automatiquement'
+                    : 'Confirmation enregistrée dans votre espace'}
+                </div>
+                <p className="leading-relaxed">
+                  Un message récapitulant votre numéro de dossier{' '}
+                  <strong>#{submissionConfirmationApp.app.numeroDossier}</strong> vous est destiné.
+                  Pensez à imprimer votre fiche maintenant et à surveiller votre boîte e-mail (y compris les spams) pour la convocation et les résultats.
+                </p>
+              </div>
+            </div>
           </div>
         )}
       </Modal>

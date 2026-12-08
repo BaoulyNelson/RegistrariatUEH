@@ -15,6 +15,7 @@ import {
   Sparkles,
   Sun,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
 import { FR } from '../../i18n/fr';
@@ -32,7 +33,7 @@ const DEMO_ROLES_ORDER: Array<{
   { role: 'DOYEN', badge: 'Décanat', scopeHint: 'FAMV · Damien' },
   { role: 'SECRETARIAT', badge: 'Registrariat', scopeHint: 'Scolarité FAMV' },
   { role: 'PROFESSEUR', badge: 'Enseignant', scopeHint: 'Notes & cours' },
-  { role: 'ETUDIANT', badge: 'Étudiant', scopeHint: 'Dossier & notes' },
+  { role: 'ETUDIANT', badge: 'Étudiant / Candidat', scopeHint: 'Dossier & admission' },
   { role: 'AUDITEUR', badge: 'Audit interne', scopeHint: 'Lecture seule' },
 ];
 
@@ -47,14 +48,33 @@ export const LoginScreen: React.FC = () => {
     completeTwoFactorLogin,
     authenticateWithGoogle,
     quickDemoLogin,
+    loginInitialMode,
     activeInviteToken,
     clearInviteToken,
     verifyInviteToken,
     acceptInviteToken,
+    activeEmailVerifyToken,
+    openEmailVerification,
+    clearEmailVerifyToken,
+    registerCandidateAccount,
+    verifyCandidateEmailToken,
+    resendCandidateVerification,
   } = useGP7();
 
-  const [mode, setMode] = useState<'login' | '2fa' | 'forgot' | 'first_login_reset' | 'invite_activate'>(
-    () => (activeInviteToken ? 'invite_activate' : 'login')
+  const [mode, setMode] = useState<
+    | 'login'
+    | 'register'
+    | 'email_verify'
+    | '2fa'
+    | 'forgot'
+    | 'first_login_reset'
+    | 'invite_activate'
+  >(() =>
+    activeEmailVerifyToken
+      ? 'email_verify'
+      : activeInviteToken
+        ? 'invite_activate'
+        : loginInitialMode || 'login'
   );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -62,6 +82,38 @@ export const LoginScreen: React.FC = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [resendInfoMsg, setResendInfoMsg] = useState('');
+  const [resendPreviewToken, setResendPreviewToken] = useState('');
+
+  // État inscription candidat
+  const [regPrenom, setRegPrenom] = useState('');
+  const [regNom, setRegNom] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regEntity, setRegEntity] = useState<EntityCode>(
+    () =>
+      Object.values(db.entityConfigs).find(
+        (e) => e.inscriptionAdmissionOuverte !== false
+      )?.id || 'FAMV'
+  );
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regError, setRegError] = useState('');
+  const [regResult, setRegResult] = useState<{
+    email: string;
+    emailSent?: boolean;
+    previewToken?: string;
+    message: string;
+  } | null>(null);
+
+  // État vérification courriel par lien
+  const [emailVerifyStatus, setEmailVerifyStatus] = useState<'checking' | 'error' | 'done'>(
+    'checking'
+  );
+  const [emailVerifyMessage, setEmailVerifyMessage] = useState('');
+  const [emailVerifyResendInput, setEmailVerifyResendInput] = useState('');
 
   // État activation par lien d'invitation email
   const [inviteChecking, setInviteChecking] = useState(false);
@@ -110,6 +162,38 @@ export const LoginScreen: React.FC = () => {
     };
   }, [activeInviteToken]);
 
+  useEffect(() => {
+    if (activeEmailVerifyToken || activeInviteToken) return;
+    setMode(loginInitialMode || 'login');
+  }, [loginInitialMode, activeEmailVerifyToken, activeInviteToken]);
+
+  useEffect(() => {
+    if (!activeEmailVerifyToken) return;
+    let cancelled = false;
+    setMode('email_verify');
+    setEmailVerifyStatus('checking');
+    setEmailVerifyMessage('');
+    setResendInfoMsg('');
+    setResendPreviewToken('');
+
+    void verifyCandidateEmailToken(activeEmailVerifyToken).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setEmailVerifyStatus('done');
+        setEmailVerifyMessage(res.message || 'Adresse e-mail confirmée.');
+      } else {
+        setEmailVerifyStatus('error');
+        setEmailVerifyMessage(
+          res.message || 'Ce lien de confirmation est invalide ou a expiré.'
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEmailVerifyToken]);
+
   // État changement de mot de passe obligatoire à la 1re connexion
   const [pendingResetUser, setPendingResetUser] = useState<UserAccount | null>(null);
   const [newPassword, setNewPassword] = useState('');
@@ -141,6 +225,9 @@ export const LoginScreen: React.FC = () => {
   const handleSubmitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setUnverifiedEmail('');
+    setResendInfoMsg('');
+    setResendPreviewToken('');
     if (!identifier.trim() || !password.trim()) {
       setErrorMsg(
         'Veuillez renseigner votre identifiant (code étudiant, NIF, CIN ou courriel) et votre mot de passe.'
@@ -158,6 +245,9 @@ export const LoginScreen: React.FC = () => {
 
       if (!res.ok) {
         setErrorMsg(res.message || 'Identifiants invalides.');
+        if (res.needsEmailVerification && res.unverifiedEmail) {
+          setUnverifiedEmail(res.unverifiedEmail);
+        }
         return;
       }
 
@@ -175,6 +265,71 @@ export const LoginScreen: React.FC = () => {
         setOtpCode('');
         setOtpError('');
         setMode('2fa');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmitRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+    setResendInfoMsg('');
+    if (!regPrenom.trim() || !regNom.trim()) {
+      setRegError('Veuillez indiquer votre prénom et votre nom.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
+      setRegError('Veuillez fournir une adresse e-mail valide.');
+      return;
+    }
+    if (regPassword.length < 8) {
+      setRegError('Votre mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (!/[A-Za-z]/.test(regPassword) || !/\d/.test(regPassword)) {
+      setRegError('Votre mot de passe doit contenir au moins une lettre et un chiffre.');
+      return;
+    }
+    if (regPassword !== regConfirmPassword) {
+      setRegError('Les deux saisies du mot de passe ne correspondent pas.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await registerCandidateAccount({
+        prenom: regPrenom,
+        nom: regNom,
+        email: regEmail,
+        telephone: regPhone,
+        entityId: regEntity,
+        password: regPassword,
+      });
+      if (!res.ok) {
+        setRegError(res.message);
+        return;
+      }
+      setRegResult({
+        email: res.email || regEmail.trim().toLowerCase(),
+        emailSent: res.emailSent,
+        previewToken: res.previewToken,
+        message: res.message,
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendVerification = async (targetEmail: string) => {
+    setResendInfoMsg('');
+    setResendPreviewToken('');
+    setIsLoading(true);
+    try {
+      const res = await resendCandidateVerification(targetEmail);
+      setResendInfoMsg(res.message);
+      if (res.previewToken) {
+        setResendPreviewToken(res.previewToken);
       }
     } finally {
       setIsLoading(false);
@@ -354,7 +509,7 @@ export const LoginScreen: React.FC = () => {
           </div>
 
           <div className="mt-12">
-            <div className="inline-flex items-center gap-2 border-l-2 border-[#C9971C] pl-3 text-xs font-semibold tracking-wide text-[#F3D37A] uppercase">
+            <div className="text-xs font-semibold tracking-wide text-[#F3D37A] uppercase">
               {db.platformConfig.nomInstitution}
             </div>
             <blockquote className="font-serif-official mt-5 text-2xl leading-snug font-medium text-white xl:text-[26px]">
@@ -422,6 +577,7 @@ export const LoginScreen: React.FC = () => {
               type="button"
               onClick={() => {
                 clearInviteToken();
+                clearEmailVerifyToken();
                 openPublicLanding();
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#14307A] hover:text-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-200 dark:hover:border-blue-400"
@@ -454,14 +610,51 @@ export const LoginScreen: React.FC = () => {
 
           {/* Carte formulaire */}
           <div className="mt-6 rounded-2xl border border-[#E3E8EF] bg-white p-6 shadow-sm sm:p-8 dark:border-slate-800 dark:bg-[#11192C]">
+            {(mode === 'login' || mode === 'register') && (
+              <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-1 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setRegError('');
+                  }}
+                  className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                    mode === 'login'
+                      ? 'bg-[#14307A] text-white shadow-xs dark:bg-blue-600'
+                      : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>Se connecter</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setErrorMsg('');
+                    setUnverifiedEmail('');
+                    setRegResult(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                    mode === 'register'
+                      ? 'bg-[#14307A] text-white shadow-xs dark:bg-blue-600'
+                      : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Créer un compte</span>
+                </button>
+              </div>
+            )}
+
             {mode === 'login' && (
               <>
                 <div>
                   <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    Connexion à GP7 Web
+                    Se connecter ou Créer un compte
                   </h1>
                   <p className="mt-1 text-sm text-[#475569] dark:text-slate-400">
-                    Accédez à votre espace universitaire UEH avec vos identifiants institutionnels.
+                    Accédez à votre espace universitaire UEH ou à votre dossier de candidature.
                   </p>
                 </div>
 
@@ -469,9 +662,38 @@ export const LoginScreen: React.FC = () => {
                   {errorMsg && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[#C8102E]/30 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                      className="space-y-2 rounded-xl border border-[#C8102E]/30 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
                     >
-                      {errorMsg}
+                      <div>{errorMsg}</div>
+                      {unverifiedEmail && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() => handleResendVerification(unverifiedEmail)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] disabled:opacity-60"
+                          >
+                            <MailCheck className="h-3.5 w-3.5" />
+                            <span>Renvoyer le lien de confirmation</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {resendInfoMsg && (
+                    <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                      <div>{resendInfoMsg}</div>
+                      {resendPreviewToken && (
+                        <button
+                          type="button"
+                          onClick={() => openEmailVerification(resendPreviewToken)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Confirmer mon adresse e-mail maintenant</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -645,6 +867,365 @@ export const LoginScreen: React.FC = () => {
                   </div>
                 </div>
               </>
+            )}
+
+            {mode === 'register' && (
+              <div className="space-y-4">
+                <div>
+                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
+                    Créer un compte candidat UEH
+                  </h1>
+                  <p className="mt-1 text-xs leading-relaxed text-[#475569] dark:text-slate-400">
+                    Utilisez une adresse e-mail valide et active. Un lien de confirmation automatique vous sera envoyé pour valider votre compte avant la soumission de votre candidature.
+                  </p>
+                </div>
+
+                {regResult ? (
+                  <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-100">
+                    <div className="flex items-start gap-2.5">
+                      <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#0E9F6E]" />
+                      <div className="space-y-1.5">
+                        <div className="font-display text-sm font-bold">
+                          Vérifiez votre boîte e-mail
+                        </div>
+                        <p className="leading-relaxed">
+                          {regResult.message}
+                        </p>
+                        <p className="text-[11px] opacity-85">
+                          Adresse enregistrée : <strong>{regResult.email}</strong>. Pensez à vérifier votre dossier « Courrier indésirable / Spams ».
+                        </p>
+                      </div>
+                    </div>
+
+                    {resendInfoMsg && (
+                      <div className="rounded-lg border border-emerald-300 bg-white/80 px-3 py-2 text-[11px] font-medium text-emerald-900 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200">
+                        {resendInfoMsg}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {(regResult.previewToken || resendPreviewToken) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openEmailVerification(
+                              resendPreviewToken || regResult.previewToken || ''
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#0E9F6E] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>Confirmer mon adresse e-mail maintenant</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => handleResendVerification(regResult.email)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#14307A] hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
+                      >
+                        <MailCheck className="h-3.5 w-3.5" />
+                        <span>Renvoyer le lien</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegResult(null);
+                          setIdentifier(regResult.email);
+                          setMode('login');
+                        }}
+                        className="rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        Aller à la connexion
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitRegister} className="space-y-3.5" noValidate>
+                    {regError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-[#C8102E]/30 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                      >
+                        {regError}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="reg-prenom"
+                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                        >
+                          Prénom *
+                        </label>
+                        <input
+                          id="reg-prenom"
+                          type="text"
+                          required
+                          value={regPrenom}
+                          onChange={(e) => {
+                            setRegPrenom(e.target.value);
+                            if (regError) setRegError('');
+                          }}
+                          placeholder="Ex. Widline"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="reg-nom"
+                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                        >
+                          Nom *
+                        </label>
+                        <input
+                          id="reg-nom"
+                          type="text"
+                          required
+                          value={regNom}
+                          onChange={(e) => {
+                            setRegNom(e.target.value);
+                            if (regError) setRegError('');
+                          }}
+                          placeholder="Ex. Jean-Baptiste"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reg-email"
+                        className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                      >
+                        Adresse e-mail valide *
+                      </label>
+                      <input
+                        id="reg-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={regEmail}
+                        onChange={(e) => {
+                          setRegEmail(e.target.value);
+                          if (regError) setRegError('');
+                        }}
+                        placeholder="prenom.nom@exemple.com"
+                        className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="reg-phone"
+                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                        >
+                          Téléphone
+                        </label>
+                        <input
+                          id="reg-phone"
+                          type="tel"
+                          value={regPhone}
+                          onChange={(e) => setRegPhone(e.target.value)}
+                          placeholder="+509 3XXX-XXXX"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="reg-entity"
+                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                        >
+                          Entité UEH visée *
+                        </label>
+                        <select
+                          id="reg-entity"
+                          value={regEntity}
+                          onChange={(e) => setRegEntity(e.target.value as EntityCode)}
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          {Object.values(db.entityConfigs).map((cfg) => (
+                            <option key={cfg.id} value={cfg.id}>
+                              {cfg.sigle} — {cfg.nomComplet}
+                              {cfg.inscriptionAdmissionOuverte === false ? ' (Fermée)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reg-password"
+                        className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                      >
+                        Mot de passe sécurisé *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="reg-password"
+                          type={showRegPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="new-password"
+                          value={regPassword}
+                          onChange={(e) => {
+                            setRegPassword(e.target.value);
+                            if (regError) setRegError('');
+                          }}
+                          placeholder="Au moins 8 caractères (lettres + chiffres)"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegPassword((s) => !s)}
+                          aria-label={showRegPassword ? 'Masquer' : 'Afficher'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                        >
+                          {showRegPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reg-confirm-password"
+                        className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                      >
+                        Confirmer le mot de passe *
+                      </label>
+                      <input
+                        id="reg-confirm-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={regConfirmPassword}
+                        onChange={(e) => {
+                          setRegConfirmPassword(e.target.value);
+                          if (regError) setRegError('');
+                        }}
+                        placeholder="Ressaisissez votre mot de passe"
+                        className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#14307A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0F2561] disabled:opacity-70 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      {isLoading ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Création du compte…</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="h-4 w-4" />
+                          <span>Créer mon compte et envoyer le lien</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {mode === 'email_verify' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E8EEFB] text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
+                    <MailCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
+                      Confirmation de votre adresse e-mail
+                    </h1>
+                    <p className="text-xs text-[#475569] dark:text-slate-400">
+                      Validation sécurisée de votre compte candidat UEH.
+                    </p>
+                  </div>
+                </div>
+
+                {emailVerifyStatus === 'checking' && (
+                  <div className="flex items-center gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#14307A] dark:text-blue-400" />
+                    <span>Vérification de votre lien de confirmation en cours…</span>
+                  </div>
+                )}
+
+                {emailVerifyStatus === 'error' && (
+                  <div className="space-y-4">
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl border border-[#C8102E]/30 bg-red-50 p-3.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{emailVerifyMessage}</span>
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 text-xs dark:border-slate-700 dark:bg-slate-900/60">
+                      <div className="font-semibold text-[#0F172A] dark:text-white">
+                        Recevoir un nouveau lien de confirmation
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="email"
+                          value={emailVerifyResendInput}
+                          onChange={(e) => setEmailVerifyResendInput(e.target.value)}
+                          placeholder="Votre adresse e-mail"
+                          className="min-w-[180px] flex-1 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={isLoading || !emailVerifyResendInput.trim()}
+                          onClick={() => handleResendVerification(emailVerifyResendInput)}
+                          className="rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-50"
+                        >
+                          Renvoyer
+                        </button>
+                      </div>
+                      {resendInfoMsg && (
+                        <p className="text-[11px] text-[#0E9F6E] dark:text-emerald-300">
+                          {resendInfoMsg}
+                        </p>
+                      )}
+                      {resendPreviewToken && (
+                        <button
+                          type="button"
+                          onClick={() => openEmailVerification(resendPreviewToken)}
+                          className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#0E9F6E] px-3 py-1.5 text-[11px] font-semibold text-white"
+                        >
+                          Confirmer maintenant
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearEmailVerifyToken();
+                        setMode('login');
+                      }}
+                      className="rounded-xl border border-[#E3E8EF] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      Retour à la connexion
+                    </button>
+                  </div>
+                )}
+
+                {emailVerifyStatus === 'done' && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                    <div className="font-bold">Adresse e-mail confirmée</div>
+                    <p className="mt-1">{emailVerifyMessage}</p>
+                  </div>
+                )}
+              </div>
             )}
 
             {mode === 'invite_activate' && (

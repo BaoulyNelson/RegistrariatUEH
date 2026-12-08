@@ -343,6 +343,7 @@ export function evaluateAdmissionProfileCompleteness(
   const missingDocuments: string[] = [];
   if (!uploadedTypes.has('NAISSANCE')) missingDocuments.push('Acte de naissance');
   if (!uploadedTypes.has('PHOTO')) missingDocuments.push("Photo d'identité");
+  if (!uploadedTypes.has('DIPLOME')) missingDocuments.push('Diplôme / Attestation Bacc II');
   if (
     (profile.nif?.trim() && !uploadedTypes.has('NIF')) &&
     (profile.ninu?.trim() && !uploadedTypes.has('NINU'))
@@ -354,7 +355,7 @@ export function evaluateAdmissionProfileCompleteness(
     missingDocuments.push('Carte NINU');
   }
 
-  const totalChecks = 15;
+  const totalChecks = 16;
   const missingCount = missingFields.length + missingDocuments.length;
   const percent = Math.max(0, Math.min(100, Math.round(((totalChecks - missingCount) / totalChecks) * 100)));
 

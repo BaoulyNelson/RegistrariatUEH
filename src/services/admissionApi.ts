@@ -437,24 +437,30 @@ export async function submitAdmissionApplicationApi(input: {
   dateDepot: string;
   recuPaiementNom?: string;
   recuPaiementDataUrl?: string;
-}): Promise<AdmissionApplication> {
-  const created = await apiRequest<DrfApplication>('/api/admissions/applications/', {
-    method: 'POST',
-    body: JSON.stringify({
-      candidate_profile: input.candidatId,
-      entity: input.entityId,
-      option_concours: input.optionNom,
-      annee_academique: input.anneeAcademique,
-      horaire_souhaite: input.horaire,
-      banque: 'Sogebank',
-      seq: input.seq.replace(/\D/g, ''),
-      till: input.till.replace(/\D/g, ''),
-      date_paiement: input.dateDepot,
-      recu_paiement_nom: input.recuPaiementNom || '',
-      recu_paiement_data_url: input.recuPaiementDataUrl || null,
-    }),
-  });
-  return mapDrfApplication(created);
+}): Promise<AdmissionApplication & { confirmationEmailSent?: boolean }> {
+  const created = await apiRequest<DrfApplication & { confirmation_email_sent?: boolean }>(
+    '/api/admissions/applications/',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        candidate_profile: input.candidatId,
+        entity: input.entityId,
+        option_concours: input.optionNom,
+        annee_academique: input.anneeAcademique,
+        horaire_souhaite: input.horaire,
+        banque: 'Sogebank',
+        seq: input.seq.replace(/\D/g, ''),
+        till: input.till.replace(/\D/g, ''),
+        date_paiement: input.dateDepot,
+        recu_paiement_nom: input.recuPaiementNom || '',
+        recu_paiement_data_url: input.recuPaiementDataUrl || null,
+      }),
+    }
+  );
+  return {
+    ...mapDrfApplication(created),
+    confirmationEmailSent: created.confirmation_email_sent,
+  };
 }
 
 export async function deleteAdmissionApplicationApi(applicationId: string): Promise<void> {

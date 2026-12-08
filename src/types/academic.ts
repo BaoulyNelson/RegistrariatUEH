@@ -444,6 +444,9 @@ export interface UserAccount {
   linkedStudentId?: string;
   linkedProfessorId?: string;
   actif: boolean;
+  emailVerifie?: boolean;
+  emailVerificationToken?: string;
+  emailVerificationExpiresAt?: string;
   doubleFacteurActive: boolean;
   dernierAcces: string;
   photoDataUrl?: string;
