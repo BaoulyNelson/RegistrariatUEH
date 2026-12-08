@@ -174,9 +174,12 @@ function mapApiUserToAccount(u: ApiAuthUser): UserAccount {
   return {
     id: u.id,
     nomComplet: u.nom_complet,
+    prenom: u.first_name || undefined,
+    nom: u.last_name || undefined,
     email: u.email,
     role: u.role as UserRole,
-    entityId: (u.entity_id || 'DREG') as ScopeEntity,
+    entityId: (u.entity_id || (u.role === 'CANDIDAT' ? 'AUCUNE' : 'DREG')) as ScopeEntity,
+    admittedEntities: Array.isArray(u.admitted_entities) ? u.admitted_entities : [],
     linkedStudentId: u.linked_student_id || undefined,
     linkedProfessorId: u.linked_professor_id || undefined,
     actif: u.actif,
@@ -360,9 +363,8 @@ interface GP7ContextValue {
     prenom: string;
     nom: string;
     email: string;
-    telephone?: string;
-    entityId?: EntityCode;
     password: string;
+    acceptTerms: boolean;
   }) => Promise<{
     ok: boolean;
     email?: string;
@@ -724,7 +726,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         if (parsed.rolePermissions) {
           (Object.keys(parsed.rolePermissions) as UserRole[]).forEach((r) => {
             const list = parsed.rolePermissions[r] || [];
-            if (!list.includes('profile')) {
+            if (r !== 'CANDIDAT' && !list.includes('profile')) {
               parsed.rolePermissions[r] = [...list, 'profile'];
             }
             if (isFirstExpansionMigration) {
@@ -741,6 +743,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               );
             }
           });
+          if (!parsed.rolePermissions.CANDIDAT) {
+            parsed.rolePermissions.CANDIDAT = [...DEFAULT_ROLE_PERMISSIONS.CANDIDAT];
+          }
           if (
             parsed.rolePermissions.DOYEN &&
             !parsed.rolePermissions.DOYEN.includes('constants')
@@ -759,7 +764,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               'platform_config',
             ];
           }
-          (['REGISTRAIRE_CENTRAL', 'DOYEN', 'SECRETARIAT', 'PROFESSEUR', 'ETUDIANT', 'AUDITEUR'] as UserRole[]).forEach(
+          (['REGISTRAIRE_CENTRAL', 'DOYEN', 'SECRETARIAT', 'PROFESSEUR', 'ETUDIANT', 'CANDIDAT', 'AUDITEUR'] as UserRole[]).forEach(
             (r) => {
               if (parsed.rolePermissions[r]?.includes('platform_config')) {
                 parsed.rolePermissions[r] = parsed.rolePermissions[r].filter(
@@ -768,6 +773,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               }
             }
           );
+        }
+        if (!parsed.users?.some((u) => u.role === 'CANDIDAT')) {
+          const candDemo = createSeedData().users.find((u) => u.role === 'CANDIDAT');
+          if (candDemo) parsed.users = [...(parsed.users || []), candDemo];
         }
         if (isFirstExpansionMigration) {
           const fallbackSeed = createSeedData();
@@ -1086,13 +1095,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       db.users.find((u) => u.role === role);
     if (matchedUser) {
       setActiveUserId(matchedUser.id);
-      if (matchedUser.entityId !== 'DREG') {
+      if (role === 'CANDIDAT') {
+        setActiveScope(matchedUser.entityId || 'AUCUNE');
+      } else if (matchedUser.entityId !== 'DREG') {
         setActiveScope(matchedUser.entityId);
+      } else {
+        setActiveScope('DREG');
       }
+    } else if (role === 'CANDIDAT') {
+      setActiveScope('AUCUNE');
     }
-    const allowed = db.rolePermissions[role] || ['dashboard'];
+    const allowed =
+      db.rolePermissions[role] ||
+      (role === 'CANDIDAT' ? ['candidat_intro'] : ['dashboard']);
     if (!allowed.includes(activeModule)) {
-      setActiveModule('dashboard');
+      setActiveModule(role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard');
     }
     pushToast({
       titre: `Profil actif : ${matchedUser?.nomComplet || role}`,
@@ -1132,14 +1149,20 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     remember: boolean,
     initialModule: ModuleId = 'dashboard'
   ) => {
+    const resolvedModule: ModuleId =
+      user.role === 'CANDIDAT' && initialModule === 'dashboard'
+        ? 'candidat_intro'
+        : initialModule;
     setActiveUserId(user.id);
     setActiveRole(user.role);
-    if (user.entityId !== 'DREG') {
+    if (user.role === 'CANDIDAT') {
+      setActiveScope(user.entityId || 'AUCUNE');
+    } else if (user.entityId !== 'DREG') {
       setActiveScope(user.entityId);
     } else {
       setActiveScope('DREG');
     }
-    setActiveModuleState(initialModule);
+    setActiveModuleState(resolvedModule);
     setIsAuthenticated(true);
     setIsSignedOut(false);
     setIsLocked(false);
@@ -3337,7 +3360,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (!profile.nom.trim() || !profile.prenom.trim()) {
       return { ok: false, message: 'Le nom et le prénom du candidat sont requis.' };
     }
-    if (profile.telephone.trim() && !isValidPhone(profile.telephone)) {
+    if (!profile.telephone.trim()) {
+      return {
+        ok: false,
+        message: 'Le numéro de téléphone est obligatoire dans votre profil candidat.',
+      };
+    }
+    if (!isValidPhone(profile.telephone)) {
       return { ok: false, message: 'Numéro de téléphone haïtien invalide.' };
     }
     if (profile.nif?.trim() && !isValidHaitiNif(profile.nif)) {
@@ -4138,24 +4167,106 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       details: `Moyenne ${moyenne.toFixed(2)}/100 · ${admis ? 'ADMIS' : 'AJOURNÉ'} · ${publie ? 'Publié' : 'Brouillon'}.`,
     };
 
-    setDb((prev) => ({
-      ...prev,
-      admissionApplications: prev.admissionApplications.map((a) =>
-        a.id === applicationId
-          ? {
-              ...a,
-              resultat: {
-                moyenne,
-                admis,
-                publie,
-                datePublication: publie ? nowStamp() : undefined,
-                epreuves,
-              },
-            }
-          : a
-      ),
-      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
-    }));
+    const shouldPromote = Boolean(publie && admis);
+    const candProfile = db.admissionProfiles.find((p) => p.id === app.candidatId);
+    const matchedCandUser = shouldPromote
+      ? db.users.find(
+          (u) =>
+            (u.role === 'CANDIDAT' || u.role === 'ETUDIANT') &&
+            ((candProfile?.userId && u.id === candProfile.userId) ||
+              (candProfile?.email &&
+                u.email.toLowerCase() === candProfile.email.toLowerCase()))
+        )
+      : undefined;
+
+    setDb((prev) => {
+      let nextUsers = prev.users;
+      let nextAuditLogs = prev.auditLogs;
+      let nextNotifications = prev.notifications;
+
+      if (shouldPromote && matchedCandUser) {
+        const nextAdmitted = Array.from(
+          new Set([...(matchedCandUser.admittedEntities || []), app.entityId])
+        );
+        const wasCandidate = matchedCandUser.role === 'CANDIDAT';
+        const nextEntityId =
+          !matchedCandUser.entityId || matchedCandUser.entityId === 'AUCUNE'
+            ? app.entityId
+            : matchedCandUser.entityId;
+
+        nextUsers = prev.users.map((u) =>
+          u.id === matchedCandUser.id
+            ? {
+                ...u,
+                role: 'ETUDIANT',
+                entityId: nextEntityId,
+                admittedEntities: nextAdmitted,
+                titrePoste: wasCandidate ? 'Étudiant admis' : u.titrePoste,
+                departement: wasCandidate ? app.optionNom || app.entityId : u.departement,
+              }
+            : u
+        );
+
+        if (wasCandidate) {
+          nextAuditLogs = [
+            {
+              id: `AUD-PROMO-${Date.now()}`,
+              horodatage: nowStamp(),
+              utilisateur: currentUser.nomComplet,
+              role: currentUser.role,
+              entityId: app.entityId,
+              module: 'admissions',
+              action: 'Promotion automatique Candidat -> Étudiant après réussite concours',
+              cible: `${matchedCandUser.nomComplet} (#${app.numeroDossier})`,
+              niveau: 'SENSIBLE',
+            },
+            ...prev.auditLogs,
+          ];
+          nextNotifications = [
+            {
+              id: `NTF-PROMO-${Date.now()}`,
+              titre: `Admission confirmée — ${app.entityId}`,
+              message: `Félicitations ! Suite à votre réussite au concours (${moyenne.toFixed(2)}/100), votre compte est maintenant rattaché à ${app.entityId} avec accès étudiant.`,
+              date: nowStamp().slice(0, 10),
+              lue: false,
+              entityId: app.entityId,
+              moduleCible: 'dashboard',
+              type: 'SUCCES',
+            },
+            ...prev.notifications,
+          ];
+        }
+      }
+
+      return {
+        ...prev,
+        users: nextUsers,
+        auditLogs: nextAuditLogs,
+        notifications: nextNotifications,
+        admissionApplications: prev.admissionApplications.map((a) =>
+          a.id === applicationId
+            ? {
+                ...a,
+                resultat: {
+                  moyenne,
+                  admis,
+                  publie,
+                  datePublication: publie ? nowStamp() : undefined,
+                  epreuves,
+                },
+              }
+            : a
+        ),
+        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      };
+    });
+
+    if (shouldPromote && matchedCandUser && matchedCandUser.id === activeUserId) {
+      setActiveRole('ETUDIANT');
+      if (!matchedCandUser.entityId || matchedCandUser.entityId === 'AUCUNE') {
+        setActiveScope(app.entityId);
+      }
+    }
 
     pushToast({
       titre: publie ? 'Résultat de concours publié' : 'Notes concours enregistrées',
@@ -4705,16 +4816,14 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     prenom,
     nom,
     email,
-    telephone,
-    entityId,
     password,
+    acceptTerms,
   }) => {
     const cleanPrenom = prenom.trim();
     const cleanNom = nom.trim();
     const cleanEmail = email.trim().toLowerCase();
     const cleanPass = password.trim();
-    const targetEntity: EntityCode =
-      entityId && db.entityConfigs[entityId] ? entityId : 'FAMV';
+    const targetEntity: ScopeEntity = 'AUCUNE';
 
     if (!isValidPersonName(cleanPrenom, false) || !isValidPersonName(cleanNom, false)) {
       return {
@@ -4725,20 +4834,26 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (!isValidEmail(cleanEmail)) {
       return {
         ok: false,
-        message: 'Veuillez fournir une adresse courriel valide.',
+        message: 'Format requis: exemple@domaine.com',
       };
     }
-    if (telephone && telephone.trim() && !isValidPhone(telephone)) {
-      return {
-        ok: false,
-        message: 'Veuillez saisir un numéro de téléphone valide (ex. +509 3710-0000).',
-      };
-    }
-    if (cleanPass.length < 8 || !/[A-Za-z]/.test(cleanPass) || !/\d/.test(cleanPass)) {
+    if (
+      cleanPass.length < 8 ||
+      !/[A-Z]/.test(cleanPass) ||
+      !/[a-z]/.test(cleanPass) ||
+      !/\d/.test(cleanPass) ||
+      !/[^A-Za-z0-9\s]/.test(cleanPass)
+    ) {
       return {
         ok: false,
         message:
-          'Le mot de passe sécurisé doit contenir au moins 8 caractères, dont une lettre et un chiffre.',
+          'Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.',
+      };
+    }
+    if (!acceptTerms) {
+      return {
+        ok: false,
+        message: 'Vous devez accepter les termes et conditions pour créer votre compte.',
       };
     }
 
@@ -4748,9 +4863,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           prenom: cleanPrenom,
           nom: cleanNom,
           email: cleanEmail,
-          telephone: telephone?.trim(),
-          entityId: targetEntity,
           password: cleanPass,
+          acceptTerms,
         });
         pushToast({
           titre: 'Compte créé — Vérification requise',
@@ -4782,7 +4896,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
             'Un compte vérifié utilise déjà cette adresse e-mail. Connectez-vous avec vos identifiants.',
         };
       }
-      if (existing.role !== 'ETUDIANT') {
+      if (existing.role !== 'CANDIDAT' && existing.role !== 'ETUDIANT') {
         return {
           ok: false,
           message: 'Cette adresse courriel est réservée à un compte institutionnel.',
@@ -4801,9 +4915,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       ? {
           ...existing,
           nomComplet: fullName,
-          telephone: telephone?.trim() || existing.telephone,
+          prenom: cleanPrenom,
+          nom: cleanNom,
+          telephone: '',
           entityId: targetEntity,
-          role: 'ETUDIANT',
+          admittedEntities: [],
+          role: 'CANDIDAT',
           actif: false,
           emailVerifie: false,
           emailVerificationToken: rawToken,
@@ -4814,12 +4931,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       : {
           id: `USR-CAND-${Date.now().toString().slice(-6)}`,
           nomComplet: fullName,
+          prenom: cleanPrenom,
+          nom: cleanNom,
           email: cleanEmail,
-          role: 'ETUDIANT',
+          role: 'CANDIDAT',
           entityId: targetEntity,
-          telephone: telephone?.trim() || '',
+          admittedEntities: [],
+          telephone: '',
           titrePoste: 'Candidat au concours d’admission UEH',
-          departement: `Candidature ${targetEntity}`,
+          departement: 'Aucune entité rattachée',
           actif: false,
           emailVerifie: false,
           emailVerificationToken: rawToken,
@@ -4841,7 +4961,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           id: `AUD-REG-${Date.now()}`,
           horodatage: nowStamp(),
           utilisateur: fullName,
-          role: 'ETUDIANT',
+          role: 'CANDIDAT',
           entityId: targetEntity,
           module: 'users',
           action: 'Création compte candidat (attente vérification e-mail)',
@@ -4961,7 +5081,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
         }));
         clearEmailVerifyToken();
-        finalizeSessionForUser(mapped, true, 'admissions');
+        finalizeSessionForUser(
+          mapped,
+          true,
+          mapped.role === 'CANDIDAT' ? 'candidat_intro' : 'admissions'
+        );
         void hydrateAdmissionsFromApi();
         return {
           ok: true,
@@ -5024,11 +5148,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }));
 
     clearEmailVerifyToken();
-    finalizeSessionForUser(verifiedUser, true, 'admissions');
+    finalizeSessionForUser(
+      verifiedUser,
+      true,
+      verifiedUser.role === 'CANDIDAT' ? 'candidat_intro' : 'admissions'
+    );
     return {
       ok: true,
       user: verifiedUser,
-      message: 'Adresse e-mail confirmée avec succès ! Redirection vers votre dossier d’admission.',
+      message: 'Adresse e-mail confirmée avec succès ! Redirection vers votre espace candidat.',
     };
   };
 

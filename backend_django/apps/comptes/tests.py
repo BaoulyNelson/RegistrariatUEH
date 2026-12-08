@@ -156,15 +156,41 @@ class CandidateSelfRegistrationAPITests(APITestCase):
         raise AssertionError('Lien de vérification introuvable dans le courriel')
 
     def test_candidate_must_verify_email_before_login(self):
+        # Refus si conditions non acceptées ou mot de passe faible
+        bad_terms = self.client.post(
+            '/api/auth/register/',
+            {
+                'prenom': 'Marie',
+                'nom': 'Joseph',
+                'email': 'marie.joseph@example.com',
+                'password': 'MonMotDePasse2026!',
+                'accept_terms': False,
+            },
+            format='json',
+        )
+        self.assertEqual(bad_terms.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_pass = self.client.post(
+            '/api/auth/register/',
+            {
+                'prenom': 'Marie',
+                'nom': 'Joseph',
+                'email': 'marie.joseph@example.com',
+                'password': 'motdepasse123',
+                'accept_terms': True,
+            },
+            format='json',
+        )
+        self.assertEqual(bad_pass.status_code, status.HTTP_400_BAD_REQUEST)
+
         resp = self.client.post(
             '/api/auth/register/',
             {
                 'prenom': 'Marie',
                 'nom': 'Joseph',
                 'email': 'marie.joseph@example.com',
-                'telephone': '+509 3711-2233',
-                'entity_id': 'IERAH',
                 'password': 'MonMotDePasse2026!',
+                'accept_terms': True,
             },
             format='json',
         )
@@ -173,7 +199,11 @@ class CandidateSelfRegistrationAPITests(APITestCase):
         self.assertIn('marie.joseph@example.com', mail.outbox[0].to)
 
         user = User.objects.get(email='marie.joseph@example.com')
-        self.assertEqual(user.role, 'ETUDIANT')
+        self.assertEqual(user.role, 'CANDIDAT')
+        self.assertEqual(user.entity_id, 'AUCUNE')
+        self.assertEqual(user.first_name, 'Marie')
+        self.assertEqual(user.last_name, 'Joseph')
+        self.assertEqual(user.admitted_entities, [])
         self.assertFalse(user.email_verifie)
         self.assertFalse(user.actif)
 

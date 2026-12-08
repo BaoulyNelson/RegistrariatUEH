@@ -61,8 +61,8 @@ class BookLoanViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def borrow(self, request):
-        if request.user.role == 'AUDITEUR':
-            return Response({'detail': 'Auditeur en lecture seule.'}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role in ('AUDITEUR', 'CANDIDAT'):
+            return Response({'detail': 'Action non autorisée pour ce profil.'}, status=status.HTTP_403_FORBIDDEN)
         resource_id = request.data.get('resource')
         student_id = request.user.linked_student_id if request.user.role == 'ETUDIANT' else request.data.get('student')
 
@@ -113,7 +113,7 @@ class AcademicArticleViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = scope_queryset_by_entity(super().get_queryset(), user)
-        if user.role in ('ETUDIANT', 'AUDITEUR') or getattr(user, 'role_editorial', 'LECTEUR') == 'LECTEUR':
+        if user.role in ('CANDIDAT', 'ETUDIANT', 'AUDITEUR') or getattr(user, 'role_editorial', 'LECTEUR') == 'LECTEUR':
             return qs.filter(Q(statut='PUBLIE') | Q(auteur_id=user.id))
         return qs
 

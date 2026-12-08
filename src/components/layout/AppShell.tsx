@@ -17,13 +17,18 @@ import {
   Clock,
   Cog,
   CreditCard,
+  Eye,
+  EyeOff,
   FileBadge2,
   FileCheck2,
+  FilePlus2,
   FileSpreadsheet,
   FolderSync,
   Globe,
   GraduationCap,
   HelpCircle,
+  Home,
+  Info,
   KeyRound,
   LayoutDashboard,
   Library,
@@ -124,6 +129,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
   const [confirmDeleteAccountModal, setConfirmDeleteAccountModal] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [unlockPin, setUnlockPin] = useState('');
+  const [showUnlockPin, setShowUnlockPin] = useState(false);
   const [unlockError, setUnlockError] = useState('');
   const [createEntityOpen, setCreateEntityOpen] = useState(false);
 
@@ -144,6 +150,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
   const unreadNotifs = scopedNotifications.filter((n) => !n.lue).length;
   const pendingAdmissions = useMemo(() => {
     if (
+      activeRole === 'CANDIDAT' ||
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
       activeRole === 'AUDITEUR'
@@ -159,6 +166,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
 
   const pendingAdmissionDossiers = useMemo(() => {
     if (
+      activeRole === 'CANDIDAT' ||
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
       activeRole === 'AUDITEUR'
@@ -181,7 +189,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
       );
       return ownStudent && !ownStudent.fraisAcquittes ? 1 : 0;
     }
-    if (activeRole === 'PROFESSEUR' || activeRole === 'AUDITEUR') {
+    if (
+      activeRole === 'CANDIDAT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
       return 0;
     }
     return db.students.filter(
@@ -409,30 +421,69 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
     ]
   );
 
-  // Filtrage selon les permissions du rôle actif
-  const visibleGroups = useMemo(
-    () =>
-      navGroups
-        .map((g) => ({
-          ...g,
-          items: g.items.filter((it) => canAccessModule(it.id)),
-        }))
-        .filter((g) => g.items.length > 0),
-    [navGroups, canAccessModule]
-  );
+  // Filtrage selon les permissions du rôle actif (parcours dédié pour CANDIDAT)
+  const visibleGroups = useMemo(() => {
+    if (activeRole === 'CANDIDAT') {
+      const candidateGroup: NavGroup = {
+        key: 'PILOTAGE',
+        label: getGroupLabel('PILOTAGE'),
+        items: [
+          {
+            id: 'candidat_intro',
+            label: getModuleMeta('candidat_intro').navLabel,
+            icon: <Info className="h-4 w-4 shrink-0" />,
+          },
+          {
+            id: 'candidat_profil',
+            label: getModuleMeta('candidat_profil').navLabel,
+            icon: <User className="h-4 w-4 shrink-0" />,
+          },
+          {
+            id: 'candidat_inscriptions',
+            label: getModuleMeta('candidat_inscriptions').navLabel,
+            icon: <FilePlus2 className="h-4 w-4 shrink-0" />,
+          },
+          {
+            id: 'candidat_resultats',
+            label: getModuleMeta('candidat_resultats').navLabel,
+            icon: <Award className="h-4 w-4 shrink-0" />,
+          },
+        ],
+      };
+      return [
+        {
+          ...candidateGroup,
+          items: candidateGroup.items.filter((it) => canAccessModule(it.id)),
+        },
+      ].filter((g) => g.items.length > 0);
+    }
+
+    return navGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((it) => canAccessModule(it.id)),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [activeRole, navGroups, canAccessModule, getGroupLabel, getModuleMeta]);
 
   const scopeLabel =
-    activeScope === 'DREG' || !db.entityConfigs[activeScope]
+    activeScope === 'AUCUNE' || activeRole === 'CANDIDAT'
       ? {
-          sigle: 'DReg Centrale',
-          nom: 'Direction du Bureau du Registraire (UEH)',
-          regime: 'TRANSVERSAL',
+          sigle: 'Non rattaché',
+          nom: 'Aucune entité rattachée pour le moment',
+          regime: 'CANDIDAT',
         }
-      : {
-          sigle: db.entityConfigs[activeScope].sigle,
-          nom: db.entityConfigs[activeScope].nomComplet,
-          regime: db.entityConfigs[activeScope].systeme,
-        };
+      : activeScope === 'DREG' || !db.entityConfigs[activeScope]
+        ? {
+            sigle: 'DReg Centrale',
+            nom: 'Direction du Bureau du Registraire (UEH)',
+            regime: 'TRANSVERSAL',
+          }
+        : {
+            sigle: db.entityConfigs[activeScope].sigle,
+            nom: db.entityConfigs[activeScope].nomComplet,
+            regime: db.entityConfigs[activeScope].systeme,
+          };
 
   // Recherche globale intelligente Ctrl+K (Code, NIF, CIN, Nom, Acte, Module contextualisé)
   const commandResults = useMemo(() => {
@@ -448,6 +499,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
           m.description.toLowerCase().includes(q)
       )
       .slice(0, 6);
+
+    if (activeRole === 'CANDIDAT') {
+      return { matchedModules, matchedStudents: [] };
+    }
 
     const visibleStudentPool = db.students.filter((s) =>
       canUserViewStudent({
@@ -554,9 +609,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               <div className="relative flex-1 min-w-0">
                 <select
                   id="entity-switcher"
-                  value={activeScope}
+                  value={activeRole === 'CANDIDAT' ? 'AUCUNE' : activeScope}
                   disabled={
-                    activeRole === 'ETUDIANT' ||
+                    activeRole === 'CANDIDAT' ||
+                    (activeRole === 'ETUDIANT' &&
+                      (currentUser.admittedEntities?.length ?? 0) <= 1) ||
                     activeRole === 'PROFESSEUR' ||
                     activeRole === 'SECRETARIAT' ||
                     activeRole === 'DOYEN'
@@ -564,14 +621,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
                   onChange={(e) => setActiveScope(e.target.value as ScopeEntity)}
                   className="w-full appearance-none rounded-md border border-[#E3E8EF] bg-white py-1.5 pl-2.5 pr-7 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none disabled:opacity-75 dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
                 >
-                  {Object.values(db.entityConfigs).map((cfg) => (
-                    <option key={cfg.id} value={cfg.id}>
-                      {cfg.sigle} — {cfg.nomComplet}
-                    </option>
-                  ))}
-                  <option value="DREG">
-                    Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
-                  </option>
+                  {activeRole === 'CANDIDAT' || activeScope === 'AUCUNE' ? (
+                    <option value="AUCUNE">Aucune entité rattachée</option>
+                  ) : activeRole === 'ETUDIANT' &&
+                    (currentUser.admittedEntities?.length ?? 0) > 1 ? (
+                    currentUser.admittedEntities!.map((eid) => {
+                      const cfg = db.entityConfigs[eid];
+                      return (
+                        <option key={eid} value={eid}>
+                          {cfg ? `${cfg.sigle} — ${cfg.nomComplet}` : eid}
+                        </option>
+                      );
+                    })
+                  ) : (
+                    <>
+                      {Object.values(db.entityConfigs).map((cfg) => (
+                        <option key={cfg.id} value={cfg.id}>
+                          {cfg.sigle} — {cfg.nomComplet}
+                        </option>
+                      ))}
+                      <option value="DREG">
+                        Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
+                      </option>
+                    </>
+                  )}
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               </div>
@@ -645,6 +718,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             </ul>
           </div>
         ))}
+
+        {activeRole === 'CANDIDAT' && (
+          <div className="border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={openPublicLanding}
+              title={sidebarCollapsed ? "Aller à l'accueil" : undefined}
+              className="flex w-full items-center gap-2.5 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-2.5 py-2 text-left text-[13px] font-medium text-[#14307A] transition-colors hover:bg-[#E8EEFB] dark:border-slate-800 dark:bg-slate-900/60 dark:text-blue-300 dark:hover:bg-blue-950/50"
+            >
+              <Home className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && (
+                <span className="truncate">Aller à l’accueil</span>
+              )}
+            </button>
+          </div>
+        )}
       </nav>
     </div>
   );
@@ -986,7 +1075,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
                         type="button"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          setActiveModule('profile');
+                          setActiveModule(
+                            activeRole === 'CANDIDAT' ? 'candidat_profil' : 'profile'
+                          );
                         }}
                         className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left font-medium text-[#0F172A] hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
                       >
@@ -1089,9 +1180,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             <span>{FR.roles[activeRole]}</span>
             <span>·</span>
             <span>
-              {activeScope === 'DREG'
-                ? 'Vue transversale des 4 entités pilotes'
-                : db.entityConfigs[activeScope as EntityCode].reglementResume}
+              {activeScope === 'AUCUNE' || activeRole === 'CANDIDAT'
+                ? 'Espace candidat UEH — non rattaché à une entité'
+                : activeScope === 'DREG'
+                  ? 'Vue transversale des 4 entités pilotes'
+                  : db.entityConfigs[activeScope as EntityCode]?.reglementResume ||
+                    'Régime académique UEH'}
             </span>
           </div>
           <button
@@ -1202,40 +1296,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             />
           </div>
 
-          <div>
-            <div className="mb-1.5 text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-              {activeRole === 'ETUDIANT'
-                ? 'Mon dossier associé'
-                : activeRole === 'PROFESSEUR'
-                  ? 'Étudiants inscrits à mes cours'
-                  : 'Dossiers étudiants correspondants'}
-            </div>
-            <div className="space-y-1">
-              {commandResults.matchedStudents.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedStudentIdForDrawer(s.id);
-                    setIsCommandOpen(false);
-                  }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-xs hover:border-[#E3E8EF] hover:bg-slate-50 dark:hover:border-slate-800 dark:hover:bg-slate-800/50"
-                >
-                  <div className="min-w-0 truncate">
-                    <span className="font-semibold text-[#0F172A] dark:text-white">
-                      {s.prenom} {s.nom}
+          {activeRole !== 'CANDIDAT' && (
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                {activeRole === 'ETUDIANT'
+                  ? 'Mon dossier associé'
+                  : activeRole === 'PROFESSEUR'
+                    ? 'Étudiants inscrits à mes cours'
+                    : 'Dossiers étudiants correspondants'}
+              </div>
+              <div className="space-y-1">
+                {commandResults.matchedStudents.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStudentIdForDrawer(s.id);
+                      setIsCommandOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent px-3 py-2 text-left text-xs hover:border-[#E3E8EF] hover:bg-slate-50 dark:hover:border-slate-800 dark:hover:bg-slate-800/50"
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="font-semibold text-[#0F172A] dark:text-white">
+                        {s.prenom} {s.nom}
+                      </span>
+                      <span className="ml-2 text-[#64748B] dark:text-slate-400">
+                        {s.entityId} · {s.niveauActuel}
+                      </span>
+                    </div>
+                    <span className="font-mono-tabular shrink-0 text-[#14307A] dark:text-blue-400">
+                      {s.codeEtudiant}
                     </span>
-                    <span className="ml-2 text-[#64748B] dark:text-slate-400">
-                      {s.entityId} · {s.niveauActuel}
-                    </span>
-                  </div>
-                  <span className="font-mono-tabular shrink-0 text-[#14307A] dark:text-blue-400">
-                    {s.codeEtudiant}
-                  </span>
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <div className="mb-1.5 text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
@@ -1306,6 +1402,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
         onClose={() => {
           setIsLocked(false);
           setUnlockPin('');
+          setShowUnlockPin(false);
           setUnlockError('');
         }}
         title="Session verrouillée — Sécurité GP7 Web"
@@ -1319,6 +1416,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             if (unlockPin.trim() === expectedPin) {
               setIsLocked(false);
               setUnlockPin('');
+              setShowUnlockPin(false);
               setUnlockError('');
             } else {
               setUnlockError(
@@ -1342,18 +1440,32 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             >
               Code de déverrouillage (PIN / 2FA)
             </label>
-            <input
-              id="session-unlock-pin"
-              type="password"
-              autoFocus
-              value={unlockPin}
-              onChange={(e) => {
-                setUnlockPin(e.target.value);
-                if (unlockError) setUnlockError('');
-              }}
-              placeholder="2025"
-              className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
+            <div className="relative">
+              <input
+                id="session-unlock-pin"
+                type={showUnlockPin ? 'text' : 'password'}
+                autoFocus
+                value={unlockPin}
+                onChange={(e) => {
+                  setUnlockPin(e.target.value);
+                  if (unlockError) setUnlockError('');
+                }}
+                placeholder="2025"
+                className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setShowUnlockPin((prev) => !prev)}
+                aria-label={showUnlockPin ? 'Masquer le code PIN' : 'Afficher le code PIN'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                {showUnlockPin ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
             {unlockError && (
               <p className="mt-1 text-xs text-[#C8102E] dark:text-rose-400">{unlockError}</p>
             )}
@@ -1364,6 +1476,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               onClick={() => {
                 setIsLocked(false);
                 setUnlockPin('');
+                setShowUnlockPin(false);
                 setUnlockError('');
               }}
               className="w-full rounded-lg border border-[#E3E8EF] bg-white py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 sm:w-1/3 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"

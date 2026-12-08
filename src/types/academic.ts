@@ -11,6 +11,7 @@ export type UserRole =
   | 'SECRETARIAT'
   | 'PROFESSEUR'
   | 'ETUDIANT'
+  | 'CANDIDAT'
   | 'AUDITEUR';
 
 export type ModuleId =
@@ -45,7 +46,11 @@ export type ModuleId =
   | 'communication'
   | 'imports_exports'
   | 'settings_help'
-  | 'profile';
+  | 'profile'
+  | 'candidat_intro'
+  | 'candidat_profil'
+  | 'candidat_inscriptions'
+  | 'candidat_resultats';
 
 export type EditorialRole = 'LECTEUR' | 'AUTEUR' | 'EDITEUR';
 
@@ -438,9 +443,12 @@ export interface AdmissionImportRecord {
 export interface UserAccount {
   id: string;
   nomComplet: string;
+  prenom?: string;
+  nom?: string;
   email: string;
   role: UserRole;
   entityId: ScopeEntity;
+  admittedEntities?: EntityCode[];
   linkedStudentId?: string;
   linkedProfessorId?: string;
   actif: boolean;

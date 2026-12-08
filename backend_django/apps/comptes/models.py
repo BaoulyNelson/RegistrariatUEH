@@ -35,6 +35,7 @@ class UserAccount(AbstractUser):
         ('DOYEN', 'Doyen / Directeur'),
         ('SECRETARIAT', 'Secrétariat académique'),
         ('PROFESSEUR', 'Professeur'),
+        ('CANDIDAT', 'Candidat à l’admission'),
         ('ETUDIANT', 'Étudiant'),
         ('AUDITEUR', 'Auditeur interne'),
     )
@@ -49,6 +50,7 @@ class UserAccount(AbstractUser):
     nom_complet = models.CharField(max_length=180)
     role = models.CharField(max_length=24, choices=ROLE_CHOICES, default='ETUDIANT')
     entity_id = models.CharField(max_length=16, default='FAMV')
+    admitted_entities = models.JSONField(default=list, blank=True)
     linked_student_id = models.CharField(max_length=40, blank=True, null=True)
     linked_professor_id = models.CharField(max_length=40, blank=True, null=True)
     actif = models.BooleanField(default=True)

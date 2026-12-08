@@ -53,11 +53,13 @@ import { ArticlesModule } from './modules/ArticlesModule';
 import { EmptyState } from './components/ui/CommonUI';
 import { LandingPage } from './components/public/LandingPage';
 import { LoginScreen } from './components/public/LoginScreen';
+import { CandidatePortalModule } from './modules/CandidatePortalModule';
 
 const ModuleRouter: React.FC = () => {
-  const { activeModule, canAccessModule, setActiveModule } = useGP7();
+  const { activeModule, activeRole, canAccessModule, setActiveModule } = useGP7();
 
   if (!canAccessModule(activeModule)) {
+    const fallbackModule = activeRole === 'CANDIDAT' ? 'candidat_intro' : 'dashboard';
     return (
       <EmptyState
         title="Accès restreint à votre profil"
@@ -65,10 +67,12 @@ const ModuleRouter: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setActiveModule('dashboard')}
+            onClick={() => setActiveModule(fallbackModule)}
             className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white"
           >
-            Retour au tableau de bord
+            {activeRole === 'CANDIDAT'
+              ? 'Retour à l’accueil candidat'
+              : 'Retour au tableau de bord'}
           </button>
         }
       />
@@ -140,8 +144,17 @@ const ModuleRouter: React.FC = () => {
       return <ProfileModule />;
     case 'settings_help':
       return <SettingsHelpModule />;
+    case 'candidat_intro':
+    case 'candidat_profil':
+    case 'candidat_inscriptions':
+    case 'candidat_resultats':
+      return <CandidatePortalModule activeSection={activeModule} />;
     default:
-      return <DashboardModule />;
+      return activeRole === 'CANDIDAT' ? (
+        <CandidatePortalModule activeSection="candidat_intro" />
+      ) : (
+        <DashboardModule />
+      );
   }
 };
 

@@ -33,7 +33,8 @@ const DEMO_ROLES_ORDER: Array<{
   { role: 'DOYEN', badge: 'Décanat', scopeHint: 'FAMV · Damien' },
   { role: 'SECRETARIAT', badge: 'Registrariat', scopeHint: 'Scolarité FAMV' },
   { role: 'PROFESSEUR', badge: 'Enseignant', scopeHint: 'Notes & cours' },
-  { role: 'ETUDIANT', badge: 'Étudiant / Candidat', scopeHint: 'Dossier & admission' },
+  { role: 'ETUDIANT', badge: 'Étudiant', scopeHint: 'Scolarité & notes' },
+  { role: 'CANDIDAT', badge: 'Candidat admission', scopeHint: 'Non rattaché · 4 rubriques' },
   { role: 'AUDITEUR', badge: 'Audit interne', scopeHint: 'Lecture seule' },
 ];
 
@@ -86,20 +87,16 @@ export const LoginScreen: React.FC = () => {
   const [resendInfoMsg, setResendInfoMsg] = useState('');
   const [resendPreviewToken, setResendPreviewToken] = useState('');
 
-  // État inscription candidat
+  // État inscription candidat (uniquement Prénom, Nom, Email, Mot de passe, Confirmer, Termes)
   const [regPrenom, setRegPrenom] = useState('');
   const [regNom, setRegNom] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regPhone, setRegPhone] = useState('');
-  const [regEntity, setRegEntity] = useState<EntityCode>(
-    () =>
-      Object.values(db.entityConfigs).find(
-        (e) => e.inscriptionAdmissionOuverte !== false
-      )?.id || 'FAMV'
-  );
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regAcceptTerms, setRegAcceptTerms] = useState(false);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
   const [regError, setRegError] = useState('');
   const [regResult, setRegResult] = useState<{
     email: string;
@@ -131,6 +128,7 @@ export const LoginScreen: React.FC = () => {
   const [invitePassword, setInvitePassword] = useState('');
   const [inviteConfirmPassword, setInviteConfirmPassword] = useState('');
   const [showInvitePassword, setShowInvitePassword] = useState(false);
+  const [showInviteConfirmPassword, setShowInviteConfirmPassword] = useState(false);
   const [inviteSubmitError, setInviteSubmitError] = useState('');
 
   useEffect(() => {
@@ -198,6 +196,8 @@ export const LoginScreen: React.FC = () => {
   const [pendingResetUser, setPendingResetUser] = useState<UserAccount | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showFirstNewPassword, setShowFirstNewPassword] = useState(false);
+  const [showFirstConfirmPassword, setShowFirstConfirmPassword] = useState(false);
   const [resetError, setResetError] = useState('');
 
   // État 2FA simulée
@@ -271,6 +271,63 @@ export const LoginScreen: React.FC = () => {
     }
   };
 
+  const passwordCriteria = [
+    {
+      id: 'length',
+      label: 'Au moins 8 caractères',
+      met: regPassword.length >= 8,
+    },
+    {
+      id: 'upper',
+      label: 'Une lettre majuscule (A–Z)',
+      met: /[A-Z]/.test(regPassword),
+    },
+    {
+      id: 'lower',
+      label: 'Une lettre minuscule (a–z)',
+      met: /[a-z]/.test(regPassword),
+    },
+    {
+      id: 'digit',
+      label: 'Un chiffre (0–9)',
+      met: /\d/.test(regPassword),
+    },
+    {
+      id: 'special',
+      label: 'Un caractère spécial (!@#$…)',
+      met: /[^A-Za-z0-9\s]/.test(regPassword),
+    },
+  ];
+  const passwordMetCount = passwordCriteria.filter((c) => c.met).length;
+  const passwordStrength =
+    regPassword.length === 0
+      ? {
+          label: 'Non saisi',
+          widthPercent: 0,
+          barClass: 'bg-slate-200 dark:bg-slate-800',
+          textClass: 'text-[#64748B] dark:text-slate-400',
+        }
+      : passwordMetCount <= 2
+        ? {
+            label: 'Faible',
+            widthPercent: 33,
+            barClass: 'bg-[#C8102E]',
+            textClass: 'text-[#C8102E] dark:text-rose-400',
+          }
+        : passwordMetCount < 5
+          ? {
+              label: 'Moyen',
+              widthPercent: 66,
+              barClass: 'bg-[#D97706]',
+              textClass: 'text-[#B45309] dark:text-amber-300',
+            }
+          : {
+              label: 'Fort',
+              widthPercent: 100,
+              barClass: 'bg-[#0E9F6E]',
+              textClass: 'text-[#0E9F6E] dark:text-emerald-400',
+            };
+
   const handleSubmitRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError('');
@@ -280,19 +337,21 @@ export const LoginScreen: React.FC = () => {
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
-      setRegError('Veuillez fournir une adresse e-mail valide.');
+      setRegError('Format requis: exemple@domaine.com');
       return;
     }
-    if (regPassword.length < 8) {
-      setRegError('Votre mot de passe doit contenir au moins 8 caractères.');
-      return;
-    }
-    if (!/[A-Za-z]/.test(regPassword) || !/\d/.test(regPassword)) {
-      setRegError('Votre mot de passe doit contenir au moins une lettre et un chiffre.');
+    if (passwordMetCount < 5) {
+      setRegError(
+        'Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.'
+      );
       return;
     }
     if (regPassword !== regConfirmPassword) {
       setRegError('Les deux saisies du mot de passe ne correspondent pas.');
+      return;
+    }
+    if (!regAcceptTerms) {
+      setRegError('Veuillez cocher « J’accepte les termes et conditions » pour continuer.');
       return;
     }
 
@@ -302,9 +361,8 @@ export const LoginScreen: React.FC = () => {
         prenom: regPrenom,
         nom: regNom,
         email: regEmail,
-        telephone: regPhone,
-        entityId: regEntity,
         password: regPassword,
+        acceptTerms: regAcceptTerms,
       });
       if (!res.ok) {
         setRegError(res.message);
@@ -999,7 +1057,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="reg-email"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Adresse e-mail valide *
+                        Email *
                       </label>
                       <input
                         id="reg-email"
@@ -1011,49 +1069,12 @@ export const LoginScreen: React.FC = () => {
                           setRegEmail(e.target.value);
                           if (regError) setRegError('');
                         }}
-                        placeholder="prenom.nom@exemple.com"
+                        placeholder="exemple@domaine.com"
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label
-                          htmlFor="reg-phone"
-                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
-                        >
-                          Téléphone
-                        </label>
-                        <input
-                          id="reg-phone"
-                          type="tel"
-                          value={regPhone}
-                          onChange={(e) => setRegPhone(e.target.value)}
-                          placeholder="+509 3XXX-XXXX"
-                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="reg-entity"
-                          className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
-                        >
-                          Entité UEH visée *
-                        </label>
-                        <select
-                          id="reg-entity"
-                          value={regEntity}
-                          onChange={(e) => setRegEntity(e.target.value as EntityCode)}
-                          className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        >
-                          {Object.values(db.entityConfigs).map((cfg) => (
-                            <option key={cfg.id} value={cfg.id}>
-                              {cfg.sigle} — {cfg.nomComplet}
-                              {cfg.inscriptionAdmissionOuverte === false ? ' (Fermée)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">
+                        Format requis: exemple@domaine.com
+                      </p>
                     </div>
 
                     <div>
@@ -1061,7 +1082,7 @@ export const LoginScreen: React.FC = () => {
                         htmlFor="reg-password"
                         className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                       >
-                        Mot de passe sécurisé *
+                        Mot de passe *
                       </label>
                       <div className="relative">
                         <input
@@ -1074,7 +1095,7 @@ export const LoginScreen: React.FC = () => {
                             setRegPassword(e.target.value);
                             if (regError) setRegError('');
                           }}
-                          placeholder="Au moins 8 caractères (lettres + chiffres)"
+                          placeholder="Saisissez votre mot de passe"
                           className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                         <button
@@ -1090,6 +1111,50 @@ export const LoginScreen: React.FC = () => {
                           )}
                         </button>
                       </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#64748B] dark:text-slate-400">
+                        Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.
+                      </p>
+
+                      {/* Jauge visuelle (Password Strength Meter) */}
+                      <div className="mt-2.5 space-y-1.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span className="text-[#475569] dark:text-slate-300">
+                            Robustesse du mot de passe
+                          </span>
+                          <span className={passwordStrength.textClass}>
+                            {passwordStrength.label}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                          <div
+                            className={`h-full transition-all duration-200 ${passwordStrength.barClass}`}
+                            style={{ width: `${passwordStrength.widthPercent}%` }}
+                          />
+                        </div>
+
+                        {/* Liste de critères en temps réel */}
+                        <ul className="mt-2 grid grid-cols-1 gap-1 pt-1 sm:grid-cols-2">
+                          {passwordCriteria.map((crit) => (
+                            <li
+                              key={crit.id}
+                              className={`flex items-center gap-1.5 text-[11px] transition-colors ${
+                                crit.met
+                                  ? 'font-semibold text-[#0E9F6E] dark:text-emerald-400'
+                                  : 'text-[#64748B] dark:text-slate-400'
+                              }`}
+                            >
+                              <CheckCircle2
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  crit.met
+                                    ? 'text-[#0E9F6E] dark:text-emerald-400'
+                                    : 'text-[#CBD5E1] dark:text-slate-600'
+                                }`}
+                              />
+                              <span>{crit.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     </div>
 
                     <div>
@@ -1099,19 +1164,63 @@ export const LoginScreen: React.FC = () => {
                       >
                         Confirmer le mot de passe *
                       </label>
-                      <input
-                        id="reg-confirm-password"
-                        type={showRegPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="new-password"
-                        value={regConfirmPassword}
-                        onChange={(e) => {
-                          setRegConfirmPassword(e.target.value);
-                          if (regError) setRegError('');
-                        }}
-                        placeholder="Ressaisissez votre mot de passe"
-                        className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      />
+                      <div className="relative">
+                        <input
+                          id="reg-confirm-password"
+                          type={showRegConfirmPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="new-password"
+                          value={regConfirmPassword}
+                          onChange={(e) => {
+                            setRegConfirmPassword(e.target.value);
+                            if (regError) setRegError('');
+                          }}
+                          placeholder="Ressaisissez votre mot de passe"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegConfirmPassword((s) => !s)}
+                          aria-label={showRegConfirmPassword ? 'Masquer' : 'Afficher'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                        >
+                          {showRegConfirmPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                      {regConfirmPassword.length > 0 && regConfirmPassword !== regPassword && (
+                        <p className="mt-1 text-[11px] font-medium text-[#C8102E] dark:text-rose-400">
+                          Les mots de passe ne correspondent pas encore.
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs text-[#334155] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={regAcceptTerms}
+                          onChange={(e) => {
+                            setRegAcceptTerms(e.target.checked);
+                            if (regError) setRegError('');
+                          }}
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1] text-[#14307A] focus:ring-[#14307A]"
+                        />
+                        <span>
+                          J&apos;accepte les{' '}
+                          <button
+                            type="button"
+                            onClick={() => setTermsModalOpen(true)}
+                            className="font-semibold text-[#14307A] underline hover:opacity-80 dark:text-blue-400"
+                          >
+                            termes et conditions
+                          </button>{' '}
+                          du portail d&apos;admission de l&apos;UEH. *
+                        </span>
+                      </label>
                     </div>
 
                     <button
@@ -1358,18 +1467,32 @@ export const LoginScreen: React.FC = () => {
                       >
                         Confirmer le mot de passe *
                       </label>
-                      <input
-                        id="invite-confirm-password"
-                        type={showInvitePassword ? 'text' : 'password'}
-                        required
-                        value={inviteConfirmPassword}
-                        onChange={(e) => {
-                          setInviteConfirmPassword(e.target.value);
-                          if (inviteSubmitError) setInviteSubmitError('');
-                        }}
-                        placeholder="Ressaisissez votre mot de passe"
-                        className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      />
+                      <div className="relative">
+                        <input
+                          id="invite-confirm-password"
+                          type={showInviteConfirmPassword ? 'text' : 'password'}
+                          required
+                          value={inviteConfirmPassword}
+                          onChange={(e) => {
+                            setInviteConfirmPassword(e.target.value);
+                            if (inviteSubmitError) setInviteSubmitError('');
+                          }}
+                          placeholder="Ressaisissez votre mot de passe"
+                          className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowInviteConfirmPassword((s) => !s)}
+                          aria-label={showInviteConfirmPassword ? 'Masquer' : 'Afficher'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                        >
+                          {showInviteConfirmPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="flex gap-2">
@@ -1439,15 +1562,29 @@ export const LoginScreen: React.FC = () => {
                   >
                     Nouveau mot de passe personnel
                   </label>
-                  <input
-                    id="first-new-pass"
-                    type="password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Ex. MonMotDePasse2025"
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                  <div className="relative">
+                    <input
+                      id="first-new-pass"
+                      type={showFirstNewPassword ? 'text' : 'password'}
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Ex. MonMotDePasse2025"
+                      className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFirstNewPassword((s) => !s)}
+                      aria-label={showFirstNewPassword ? 'Masquer' : 'Afficher'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                    >
+                      {showFirstNewPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -1457,15 +1594,29 @@ export const LoginScreen: React.FC = () => {
                   >
                     Confirmer le nouveau mot de passe
                   </label>
-                  <input
-                    id="first-confirm-pass"
-                    type="password"
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Saisissez à nouveau le mot de passe"
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                  <div className="relative">
+                    <input
+                      id="first-confirm-pass"
+                      type={showFirstConfirmPassword ? 'text' : 'password'}
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Saisissez à nouveau le mot de passe"
+                      className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFirstConfirmPassword((s) => !s)}
+                      aria-label={showFirstConfirmPassword ? 'Masquer' : 'Afficher'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                    >
+                      {showFirstConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex gap-2">
@@ -1934,6 +2085,63 @@ export const LoginScreen: React.FC = () => {
               </div>
             </form>
           )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={termsModalOpen}
+        onClose={() => setTermsModalOpen(false)}
+        title="Termes et conditions — Portail d'admission UEH"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4 text-xs leading-relaxed text-[#334155] dark:text-slate-300">
+          <div className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3.5 dark:border-slate-700 dark:bg-slate-900/70">
+            <p className="font-semibold text-[#0F172A] dark:text-white">
+              Engagement du candidat — Direction du Bureau du Registraire (UEH)
+            </p>
+            <p className="mt-1">
+              La création de votre compte constitue la première étape officielle de votre parcours d&apos;admission à l&apos;Université d&apos;État d&apos;Haïti.
+            </p>
+          </div>
+
+          <ul className="space-y-2 pl-4 list-disc">
+            <li>
+              <strong>Exactitude des informations :</strong> vous vous engagez à fournir des renseignements exacts et conformes à vos pièces officielles d&apos;état civil et scolaires.
+            </li>
+            <li>
+              <strong>Adresse e-mail personnelle :</strong> votre adresse e-mail doit être valide et vérifiée par lien de confirmation afin de recevoir vos notifications et résultats.
+            </li>
+            <li>
+              <strong>Profil et téléphone obligatoires :</strong> après connexion, votre numéro de téléphone et vos informations complètes doivent être renseignés dans votre profil candidat.
+            </li>
+            <li>
+              <strong>Choix des entités :</strong> vous pouvez formuler au maximum 3 candidatures vers les entités et programmes ouverts durant la campagne en cours.
+            </li>
+            <li>
+              <strong>Authenticité des pièces :</strong> les originaux des documents téléversés devront être présentés au secrétariat de l&apos;entité en cas d&apos;admission ou de contrôle.
+            </li>
+          </ul>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setTermsModalOpen(false)}
+              className="whitespace-nowrap shrink-0 rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              Fermer
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRegAcceptTerms(true);
+                if (regError) setRegError('');
+                setTermsModalOpen(false);
+              }}
+              className="whitespace-nowrap shrink-0 rounded-xl bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              J&apos;accepte et fermer
+            </button>
+          </div>
         </div>
       </Modal>
     </div>

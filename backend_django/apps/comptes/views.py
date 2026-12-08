@@ -67,9 +67,15 @@ def _default_editorial_role(role: str) -> str:
 
 
 def _validate_strong_password(password: str, user: UserAccount | None = None) -> None:
-    if len(password) < 8 or not re.search(r'[A-Za-z]', password) or not re.search(r'\d', password):
+    if (
+        len(password) < 8
+        or not re.search(r'[A-Z]', password)
+        or not re.search(r'[a-z]', password)
+        or not re.search(r'\d', password)
+        or not re.search(r'[^A-Za-z0-9\s]', password)
+    ):
         raise ValidationError(
-            'Le mot de passe doit contenir au moins 8 caractères, dont au moins une lettre et un chiffre.'
+            'Le mot de passe doit contenir au moins 8 caractères, une lettre majuscule, une lettre minuscule, un chiffre et un caractère spécial.'
         )
     try:
         validate_password(password, user=user)
@@ -675,7 +681,7 @@ def _issue_email_verification_token(user: UserAccount) -> tuple[EmailVerificatio
 
 
 class RegisterCandidateView(APIView):
-    """Inscription publique sécurisée pour candidats à l'admission UEH (rôle forcé ETUDIANT, e-mail à vérifier)."""
+    """Inscription publique sécurisée pour candidats à l'admission UEH (rôle forcé CANDIDAT, sans entité rattachée, e-mail à vérifier)."""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -687,13 +693,7 @@ class RegisterCandidateView(APIView):
         prenom = data['prenom'].strip()
         nom = data['nom'].strip()
         nom_complet = f'{prenom} {nom}'.strip()
-        telephone = (data.get('telephone') or '').strip()
-        raw_entity = (data.get('entity_id') or 'FAMV').strip().upper()
-        if raw_entity == 'DREG' or not EntityConfig.objects.filter(id=raw_entity).exists():
-            first_open = EntityConfig.objects.filter(inscription_admission_ouverte=True).first()
-            target_entity = first_open.id if first_open else 'FAMV'
-        else:
-            target_entity = raw_entity
+        target_entity = 'AUCUNE'
 
         password = data['password']
         _validate_strong_password(password)
@@ -707,7 +707,7 @@ class RegisterCandidateView(APIView):
                     },
                     status=status.HTTP_409_CONFLICT,
                 )
-            if existing.role != 'ETUDIANT':
+            if existing.role not in ('CANDIDAT', 'ETUDIANT'):
                 return Response(
                     {
                         'detail': 'Cette adresse e-mail est réservée à un compte institutionnel.',
@@ -718,10 +718,13 @@ class RegisterCandidateView(APIView):
         with transaction.atomic():
             if existing:
                 user = existing
+                user.first_name = prenom
+                user.last_name = nom
                 user.nom_complet = nom_complet
-                user.telephone = telephone
+                user.telephone = ''
                 user.entity_id = target_entity
-                user.role = 'ETUDIANT'
+                user.admitted_entities = []
+                user.role = 'CANDIDAT'
                 user.actif = False
                 user.email_verifie = False
                 user.doit_changer_mot_de_passe = False
@@ -731,10 +734,13 @@ class RegisterCandidateView(APIView):
                 user = UserAccount(
                     username=email,
                     email=email,
+                    first_name=prenom,
+                    last_name=nom,
                     nom_complet=nom_complet,
-                    telephone=telephone,
+                    telephone='',
                     entity_id=target_entity,
-                    role='ETUDIANT',
+                    admitted_entities=[],
+                    role='CANDIDAT',
                     role_editorial='LECTEUR',
                     actif=False,
                     email_verifie=False,
@@ -748,7 +754,7 @@ class RegisterCandidateView(APIView):
 
         AuditLog.objects.create(
             utilisateur=user.nom_complet,
-            role='ETUDIANT',
+            role='CANDIDAT',
             entity_id=target_entity,
             module='users',
             action='Création compte candidat (attente confirmation e-mail)',
@@ -851,7 +857,7 @@ class ResendVerificationView(APIView):
         user = UserAccount.objects.filter(
             email__iexact=email,
             email_verifie=False,
-            role='ETUDIANT',
+            role__in=['CANDIDAT', 'ETUDIANT'],
         ).first()
 
         debug_link = None
@@ -861,7 +867,7 @@ class ResendVerificationView(APIView):
             debug_link = verification_link
             AuditLog.objects.create(
                 utilisateur=user.nom_complet,
-                role='ETUDIANT',
+                role=user.role,
                 entity_id=user.entity_id,
                 module='users',
                 action='Renvoi du lien de confirmation e-mail candidat',

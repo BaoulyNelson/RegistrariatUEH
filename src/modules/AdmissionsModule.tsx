@@ -472,10 +472,10 @@ export const AdmissionsModule: React.FC = () => {
   const handleFileAttachDoc = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 1_500_000) {
+    if (file.size > 2 * 1024 * 1024) {
       pushToast({
         titre: 'Fichier trop volumineux',
-        message: 'La pièce jointe ne doit pas dépasser 1,5 Mo.',
+        message: 'La pièce jointe ne doit pas dépasser 2 MB.',
         type: 'ALERTE',
       });
       return;
@@ -1271,9 +1271,10 @@ export const AdmissionsModule: React.FC = () => {
                           </div>
                           <div>
                             <label className="mb-1 block font-semibold text-[#334155] dark:text-slate-300">
-                              Téléphone *
+                              Téléphone * (obligatoire dans le profil)
                             </label>
                             <input
+                              required
                               value={profileForm.telephone}
                               onChange={(e) =>
                                 setProfileForm((p) => ({ ...p, telephone: e.target.value }))
@@ -1415,10 +1416,10 @@ export const AdmissionsModule: React.FC = () => {
                                       setNewDocType(dt);
                                       const file = e.target.files?.[0];
                                       if (!file) return;
-                                      if (file.size > 1_500_000) {
+                                      if (file.size > 2 * 1024 * 1024) {
                                         pushToast({
                                           titre: 'Fichier trop volumineux',
-                                          message: 'La pièce jointe ne doit pas dépasser 1,5 Mo.',
+                                          message: 'La pièce jointe ne doit pas dépasser 2 MB.',
                                           type: 'ALERTE',
                                         });
                                         return;
@@ -1714,10 +1715,10 @@ export const AdmissionsModule: React.FC = () => {
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
                                 if (!file) return;
-                                if (file.size > 1_500_000) {
+                                if (file.size > 2 * 1024 * 1024) {
                                   pushToast({
                                     titre: 'Fichier trop volumineux',
-                                    message: 'La pièce jointe ne doit pas dépasser 1,5 Mo.',
+                                    message: 'La pièce jointe ne doit pas dépasser 2 MB.',
                                     type: 'ALERTE',
                                   });
                                   return;
@@ -1983,7 +1984,7 @@ export const AdmissionsModule: React.FC = () => {
               <div className="flex items-center justify-between border-b border-[#E3E8EF] pb-3.5 dark:border-slate-800">
                 <div>
                   <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    2. Inscription au concours (Max {ADMISSION_MAX_CANDIDATURES})
+                    2. Choix d&apos;entité et programme ({ADMISSION_MAX_CANDIDATURES} choix maximum)
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
                     Candidatures actives pour ce candidat :{' '}
@@ -2169,7 +2170,7 @@ export const AdmissionsModule: React.FC = () => {
                         className="min-w-0 flex-1 rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
                       <label
-                        title="Joindre le scan du reçu (PDF/JPG/PNG ≤ 1,5 Mo)"
+                        title="Joindre le scan du reçu (PDF/JPG/PNG ≤ 2 MB)"
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-2.5 py-2 text-xs font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300"
                       >
                         <Upload className="h-3.5 w-3.5" />
@@ -2181,10 +2182,10 @@ export const AdmissionsModule: React.FC = () => {
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
-                            if (file.size > 1_500_000) {
+                            if (file.size > 2 * 1024 * 1024) {
                               pushToast({
                                 titre: 'Fichier trop volumineux',
-                                message: 'Le reçu de paiement ne doit pas dépasser 1,5 Mo.',
+                                message: 'Le reçu de paiement ne doit pas dépasser 2 MB.',
                                 type: 'ALERTE',
                               });
                               return;
@@ -2496,7 +2497,7 @@ export const AdmissionsModule: React.FC = () => {
                     num: '3',
                     titre: 'Téléchargez vos documents',
                     detail:
-                      'Importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU (PDF, JPG ou PNG, max 1,5 Mo).',
+                      'Importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU (PDF, JPG ou PNG, max 2 MB).',
                   },
                   {
                     num: '4',
@@ -2609,7 +2610,7 @@ export const AdmissionsModule: React.FC = () => {
                   Pièces obligatoires pour le concours d&apos;admission UEH
                 </h2>
                 <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                  Préparez des numérisations lisibles (300 DPI, PDF/JPG/PNG, max 1,5 Mo par document) avant le dépôt physique des originaux.
+                  Préparez des numérisations lisibles (300 DPI, PDF/JPG/PNG, max 2 MB par document) avant le dépôt physique des originaux.
                 </p>
               </div>
               <ul className="space-y-3 text-xs">

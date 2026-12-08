@@ -4,6 +4,8 @@ import {
   Activity,
   Camera,
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   LogOut,
@@ -49,6 +51,7 @@ export const ProfileModule: React.FC = () => {
   const [departement, setDepartement] = useState(currentUser.departement || '');
   const [bio, setBio] = useState(currentUser.bio || '');
   const [pinCode, setPinCode] = useState(currentUser.pinCode || '2025');
+  const [showPinCode, setShowPinCode] = useState(false);
   const [doubleFacteur, setDoubleFacteur] = useState(
     currentUser.doubleFacteurActive
   );
@@ -416,17 +419,27 @@ export const ProfileModule: React.FC = () => {
               <label className="block text-xs font-medium text-[#475569] dark:text-slate-300">
                 Code PIN de déverrouillage rapide (4 à 8 chiffres)
               </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="\d{4,8}"
-                maxLength={8}
-                value={pinCode}
-                onChange={(e) =>
-                  setPinCode(e.target.value.replace(/\D/g, '').slice(0, 8))
-                }
-                className="font-mono-tabular mt-1 w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-sm text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
+              <div className="relative mt-1">
+                <input
+                  type={showPinCode ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="\d{4,8}"
+                  maxLength={8}
+                  value={pinCode}
+                  onChange={(e) =>
+                    setPinCode(e.target.value.replace(/\D/g, '').slice(0, 8))
+                  }
+                  className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white py-2 pl-3 pr-10 text-sm text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPinCode((s) => !s)}
+                  aria-label={showPinCode ? 'Masquer le code PIN' : 'Afficher le code PIN'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                >
+                  {showPinCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">
                 Code par défaut de démonstration : <span className="font-mono-tabular font-semibold">2025</span>.
               </p>

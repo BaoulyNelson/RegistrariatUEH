@@ -17,7 +17,7 @@ class AdmissionAccessPermission(BasePermission):
             return request.method in SAFE_METHODS
         if role in REGISTRARIAT_ROLES:
             return True
-        if role == 'ETUDIANT':
+        if role in ('CANDIDAT', 'ETUDIANT'):
             # Un candidat/étudiant peut consulter et gérer son propre profil/brouillons/candidatures
             action_name = getattr(view, 'action', '')
             if action_name in (
@@ -39,7 +39,7 @@ class AdmissionAccessPermission(BasePermission):
             return True
         if role == 'AUDITEUR':
             return request.method in SAFE_METHODS
-        if role == 'ETUDIANT':
+        if role in ('CANDIDAT', 'ETUDIANT'):
             user_id = getattr(user, 'id', '')
             user_email = (getattr(user, 'email', '') or '').lower()
             if hasattr(obj, 'email') and hasattr(obj, 'user_id'):

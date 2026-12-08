@@ -87,4 +87,6 @@ def scope_queryset_by_entity(queryset, user, entity_field='entity_id'):
     entity_code = getattr(user, 'entity_id', 'DREG')
     if role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR') or entity_code == 'DREG':
         return queryset
+    if not entity_code or entity_code == 'AUCUNE':
+        return queryset.none()
     return queryset.filter(**{entity_field: entity_code})

@@ -155,6 +155,22 @@ export const FR = {
       titre: 'Mon profil',
       description: 'Photo de profil, informations personnelles, sécurité du compte et gestion de session.',
     },
+    candidat_intro: {
+      titre: 'Introductions',
+      description: 'Consignes, validation en deux étapes et préparation des documents numériques d’admission.',
+    },
+    candidat_profil: {
+      titre: 'Mon Profil',
+      description: 'Renseignements personnels, coordonnées, parcours scolaire, pièces justificatives et récapitulatif.',
+    },
+    candidat_inscriptions: {
+      titre: 'Mes Inscriptions',
+      description: 'Choix des entités (max 3), soumission de candidature au concours et suivi des dossiers.',
+    },
+    candidat_resultats: {
+      titre: 'Mes Résultats',
+      description: 'Consultation des résultats publiés du concours d’admission UEH.',
+    },
   } satisfies Record<ModuleId, { titre: string; description: string }>,
   roles: {
     ADMIN: 'Superuser (Admin système)',
@@ -163,6 +179,7 @@ export const FR = {
     SECRETARIAT: 'Secrétariat / Registrariat entité',
     PROFESSEUR: 'Professeur',
     ETUDIANT: 'Étudiant',
+    CANDIDAT: 'Candidat à l’admission',
     AUDITEUR: 'Auditeur (lecture seule)',
   } satisfies Record<UserRole, string>,
   rolesEditoriaux: {

@@ -77,11 +77,18 @@ const DEFAULT_NAV_LABELS: Record<ModuleId, string> = {
   imports_exports: 'Imports & admission UEH',
   profile: 'Mon profil',
   settings_help: 'Paramètres & guide',
+  candidat_intro: 'Introductions',
+  candidat_profil: 'Mon Profil',
+  candidat_inscriptions: 'Mes Inscriptions',
+  candidat_resultats: 'Mes Résultats',
 };
 
 const ROLE_GROUP_OVERRIDES: Partial<
   Record<UserRole, Partial<Record<NavGroupKey, string>>>
 > = {
+  CANDIDAT: {
+    PILOTAGE: 'Espace candidat',
+  },
   ETUDIANT: {
     PILOTAGE: 'Mon espace',
     SCOLARITE: 'Ma scolarité',
@@ -603,25 +610,52 @@ export function getContextualVocabulary(
   const isCredit = ctx.entitySystem === 'CREDIT';
 
   const scopeBadgeLabel =
-    ctx.scope === 'DREG'
-      ? `TRANSVERSAL · ${ctx.entityCount || 4} ENTITÉS`
-      : isCohorte
-        ? 'RÉGIME COHORTE'
-        : isCredit
-          ? 'RÉGIME CRÉDIT'
-          : 'PÉRIMÈTRE ACTIF';
+    ctx.scope === 'AUCUNE'
+      ? 'NON RATTACHÉ'
+      : ctx.scope === 'DREG'
+        ? `TRANSVERSAL · ${ctx.entityCount || 4} ENTITÉS`
+        : isCohorte
+          ? 'RÉGIME COHORTE'
+          : isCredit
+            ? 'RÉGIME CRÉDIT'
+            : 'PÉRIMÈTRE ACTIF';
 
   const regimeProgressionLabel =
-    ctx.scope === 'DREG'
-      ? 'Moyenne annuelle (Cohorte) et crédits capitalisés (Crédit)'
-      : isCohorte
-        ? 'Moyenne pondérée annuelle de cohorte'
-        : 'Crédits capitalisés et cours validés';
+    ctx.scope === 'AUCUNE'
+      ? 'Admission en cours — aucune entité rattachée'
+      : ctx.scope === 'DREG'
+        ? 'Moyenne annuelle (Cohorte) et crédits capitalisés (Crédit)'
+        : isCohorte
+          ? 'Moyenne pondérée annuelle de cohorte'
+          : 'Crédits capitalisés et cours validés';
 
   const academicUnitSingular = isCredit
     ? 'Unité d’enseignement'
     : 'Cours / Matière';
   const academicUnitPlural = isCredit ? 'Unités d’enseignement' : 'Cours';
+
+  if (ctx.role === 'CANDIDAT') {
+    return {
+      globalSearchPlaceholder: 'Rechercher une rubrique candidat…',
+      scopeBadgeLabel: 'NON RATTACHÉ',
+      regimeProgressionLabel: 'Admission en cours — aucune entité rattachée',
+      academicUnitSingular,
+      academicUnitPlural,
+      studentsExportLabel: 'Exporter mon dossier',
+      paymentsExportLabel: 'Exporter mon reçu',
+      paymentsEmptyTitle: 'Aucun frais enregistré',
+      paymentsEmptyDescription: 'Vos reçus de concours apparaîtront dans Mes Inscriptions.',
+      examsEmptyTitle: 'Aucune convocation',
+      examsEmptyDescription: 'Vos salles et horaires s’afficheront après soumission.',
+      thesesEmptyTitle: 'Non applicable',
+      thesesEmptyDescription: 'Disponible après admission officielle.',
+      timetableEmptyTitle: 'Non applicable',
+      timetableEmptyDescription: 'Disponible après admission officielle.',
+      dashboardTasksTitle: 'Parcours d’admission UEH',
+      dashboardTasksSubtitle: 'Préparez votre profil et suivez vos candidatures',
+      enrollmentSubmitLabel: 'Soumettre ma candidature',
+    };
+  }
 
   if (ctx.role === 'ETUDIANT') {
     return {

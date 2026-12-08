@@ -3,6 +3,7 @@ import csv
 import uuid
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -12,6 +13,7 @@ from rest_framework.response import Response
 
 from core.permissions import REGISTRARIAT_ROLES, _effective_role, scope_queryset_by_entity
 from core.validators import validate_haiti_cin, validate_haiti_nif
+from apps.comptes.models import UserAccount
 from apps.cours.models import Program
 from apps.entites.models import EntityConfig
 from apps.etudiants.models import AdmissionImportRecord, Student
@@ -71,13 +73,13 @@ class AdmissionCandidateProfileViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = super().get_queryset()
-        if _effective_role(user) == 'ETUDIANT':
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
             return (qs.filter(email__iexact=user.email) | qs.filter(user_id=user.id)).distinct()
         return qs
 
     def perform_create(self, serializer):
         user = self.request.user
-        if _effective_role(user) == 'ETUDIANT':
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
             serializer.save(user_id=user.id, email=user.email)
         else:
             serializer.save()
@@ -116,7 +118,7 @@ class AdmissionRoomViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = super().get_queryset()
-        if _effective_role(user) == 'ETUDIANT':
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
             return qs
         return scope_queryset_by_entity(qs, user)
 
@@ -129,7 +131,7 @@ class AdmissionDraftViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = super().get_queryset()
-        if _effective_role(user) == 'ETUDIANT':
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
             return qs.filter(candidate_profile__email__iexact=user.email)
         return scope_queryset_by_entity(qs, user)
 
@@ -146,7 +148,7 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = super().get_queryset()
-        if _effective_role(user) == 'ETUDIANT':
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
             return qs.filter(candidate_profile__email__iexact=user.email)
         return scope_queryset_by_entity(qs, user)
 
@@ -157,7 +159,7 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
         entity = serializer.validated_data['entity']
         annee = serializer.validated_data.get('annee_academique', '2025-2026')
 
-        if _effective_role(request.user) == 'ETUDIANT':
+        if _effective_role(request.user) in ('CANDIDAT', 'ETUDIANT'):
             is_owner = (
                 profile.user_id == request.user.id
                 or profile.email.lower() == (request.user.email or '').lower()
@@ -338,6 +340,44 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             if publie and not result_obj.date_publication:
                 result_obj.date_publication = timezone.now()
             result_obj.save(update_fields=['publie', 'date_publication', 'saisi_par', 'seuil_admission'])
+
+            # Promotion automatique CANDIDAT -> ETUDIANT uniquement si résultat publié ET admis
+            if publie and result_obj.admis:
+                profile = app_obj.candidate_profile
+                cand_user = UserAccount.objects.filter(
+                    Q(id=profile.user_id) | Q(email__iexact=profile.email)
+                ).first()
+                if cand_user and cand_user.role in ('CANDIDAT', 'ETUDIANT'):
+                    admitted = list(cand_user.admitted_entities or [])
+                    if app_obj.entity_id not in admitted:
+                        admitted.append(app_obj.entity_id)
+                    was_candidate = cand_user.role == 'CANDIDAT'
+                    cand_user.admitted_entities = admitted
+                    if was_candidate:
+                        cand_user.role = 'ETUDIANT'
+                        cand_user.titre_poste = 'Étudiant admis'
+                        cand_user.departement = app_obj.option_concours or app_obj.entity_id
+                    if not cand_user.entity_id or cand_user.entity_id == 'AUCUNE':
+                        cand_user.entity_id = app_obj.entity_id
+                    cand_user.save(
+                        update_fields=[
+                            'role',
+                            'entity_id',
+                            'admitted_entities',
+                            'titre_poste',
+                            'departement',
+                        ]
+                    )
+                    if was_candidate:
+                        AuditLog.objects.create(
+                            utilisateur=request.user.nom_complet,
+                            role=request.user.role,
+                            entity_id=app_obj.entity_id,
+                            module='admissions',
+                            action='Promotion automatique Candidat -> Étudiant après réussite concours',
+                            cible=f'{cand_user.nom_complet} ({app_obj.numero_dossier})',
+                            niveau='SENSIBLE',
+                        )
 
             AdmissionAuditLog.objects.create(
                 application=app_obj,

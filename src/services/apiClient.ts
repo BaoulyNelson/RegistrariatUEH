@@ -129,8 +129,11 @@ export interface ApiAuthUser {
   id: string;
   email: string;
   nom_complet: string;
+  first_name?: string;
+  last_name?: string;
   role: string;
   entity_id: string;
+  admitted_entities?: string[];
   linked_student_id?: string | null;
   linked_professor_id?: string | null;
   actif: boolean;
@@ -328,9 +331,8 @@ export async function registerCandidateViaApi(params: {
   prenom: string;
   nom: string;
   email: string;
-  telephone?: string;
-  entityId?: string;
   password: string;
+  acceptTerms: boolean;
 }): Promise<{
   detail: string;
   email: string;
@@ -345,9 +347,8 @@ export async function registerCandidateViaApi(params: {
       prenom: params.prenom,
       nom: params.nom,
       email: params.email,
-      telephone: params.telephone || '',
-      entity_id: params.entityId || 'FAMV',
       password: params.password,
+      accept_terms: params.acceptTerms,
     }),
   });
 }

@@ -334,3 +334,70 @@ class AdmissionsWorkflowAPITests(APITestCase):
         self.famv.refresh_from_db()
         self.assertEqual(self.famv.options_admission, ['Génie Rural', 'Production Animale'])
 
+    def test_candidate_promotion_only_on_published_passing_result(self):
+        cand_user = User.objects.create_user(
+            username='cand_promote',
+            email='promote.cand@gmail.com',
+            password='CandPassword123!',
+            nom_complet='Lina Pierre',
+            first_name='Lina',
+            last_name='Pierre',
+            role='CANDIDAT',
+            entity_id='AUCUNE',
+            email_verifie=True,
+            actif=True,
+        )
+        profile = self._create_complete_profile(email='promote.cand@gmail.com', nif='222-333-444-5', cin='0098765432')
+        profile.user_id = cand_user.id
+        profile.save(update_fields=['user_id'])
+
+        app_obj = AdmissionApplication.objects.create(
+            numero_dossier='UEH-ADM-FAMV-PROMO1',
+            candidate_profile=profile,
+            entity=self.famv,
+            option_concours='Agronomie',
+            program=self.program_famv,
+            horaire_souhaite='AM',
+            seq='990011',
+            till='01',
+            date_paiement=date.today(),
+        )
+
+        # Le candidat peut consulter son propre dossier et profil malgré entity_id='AUCUNE'
+        self.client.force_authenticate(user=cand_user)
+        r_list = self.client.get('/api/admissions/applications/')
+        self.assertEqual(r_list.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(user=self.doyen_famv)
+        # 1. Résultat non publié => reste CANDIDAT / AUCUNE
+        self.client.post(
+            f'/api/admissions/applications/{app_obj.id}/save_result/',
+            {'publie': False, 'scores': [{'matiere_code': 'BIO', 'matiere_libelle': 'Biologie', 'coefficient': 1, 'note_sur_100': 82}]},
+            format='json',
+        )
+        cand_user.refresh_from_db()
+        self.assertEqual(cand_user.role, 'CANDIDAT')
+        self.assertEqual(cand_user.entity_id, 'AUCUNE')
+
+        # 2. Résultat publié mais ajourné => reste CANDIDAT / AUCUNE
+        self.client.post(
+            f'/api/admissions/applications/{app_obj.id}/save_result/',
+            {'publie': True, 'scores': [{'matiere_code': 'BIO', 'matiere_libelle': 'Biologie', 'coefficient': 1, 'note_sur_100': 50}]},
+            format='json',
+        )
+        cand_user.refresh_from_db()
+        self.assertEqual(cand_user.role, 'CANDIDAT')
+        self.assertEqual(cand_user.entity_id, 'AUCUNE')
+
+        # 3. Résultat publié ET admis => promu ETUDIANT et rattaché à l'entité
+        self.client.post(
+            f'/api/admissions/applications/{app_obj.id}/save_result/',
+            {'publie': True, 'scores': [{'matiere_code': 'BIO', 'matiere_libelle': 'Biologie', 'coefficient': 1, 'note_sur_100': 78}]},
+            format='json',
+        )
+        cand_user.refresh_from_db()
+        self.assertEqual(cand_user.role, 'ETUDIANT')
+        self.assertEqual(cand_user.entity_id, 'FAMV')
+        self.assertEqual(cand_user.admitted_entities, ['FAMV'])
+
+

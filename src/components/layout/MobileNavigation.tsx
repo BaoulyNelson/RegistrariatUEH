@@ -18,11 +18,14 @@ import {
   CreditCard,
   FileBadge2,
   FileCheck2,
+  FilePlus2,
   FileSpreadsheet,
   FolderSync,
   Globe,
   GraduationCap,
   HelpCircle,
+  Home,
+  Info,
   LayoutDashboard,
   LayoutGrid,
   Library,
@@ -91,6 +94,10 @@ export const MODULE_ICON_MAP: Record<ModuleId, React.ReactNode> = {
   imports_exports: <FileCheck2 className="h-[22px] w-[22px] shrink-0" />,
   profile: <User className="h-[22px] w-[22px] shrink-0" />,
   settings_help: <Settings className="h-[22px] w-[22px] shrink-0" />,
+  candidat_intro: <Info className="h-[22px] w-[22px] shrink-0" />,
+  candidat_profil: <User className="h-[22px] w-[22px] shrink-0" />,
+  candidat_inscriptions: <FilePlus2 className="h-[22px] w-[22px] shrink-0" />,
+  candidat_resultats: <Award className="h-[22px] w-[22px] shrink-0" />,
 };
 
 export interface NavGroupMeta {
@@ -213,7 +220,11 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
       );
       return ownStudent && !ownStudent.fraisAcquittes ? 1 : 0;
     }
-    if (activeRole === 'PROFESSEUR' || activeRole === 'AUDITEUR') {
+    if (
+      activeRole === 'CANDIDAT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
       return 0;
     }
     return db.students.filter(
@@ -225,6 +236,7 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
 
   const pendingAdmissions = useMemo(() => {
     if (
+      activeRole === 'CANDIDAT' ||
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
       activeRole === 'AUDITEUR'
@@ -255,29 +267,47 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
   // Tous les autres modules autorisés (strictement sans duplication avec la barre inférieure)
   const groupedOtherModules = useMemo(() => {
     const q = moduleSearch.trim().toLowerCase();
-    return NAV_GROUPS_STRUCTURE.map((group) => {
-      const items = group.moduleIds
-        .filter((modId) => {
-          if (!canAccessModule(modId)) return false;
-          // Lors d'une recherche, on cherche dans tous les modules autorisés ; sinon uniquement ceux absents de la barre inférieure
-          if (!q && primaryModuleIds.has(modId)) return false;
-          if (q) {
-            const meta = getModuleMeta(modId);
-            return (
-              meta.titre.toLowerCase().includes(q) ||
-              meta.navLabel.toLowerCase().includes(q) ||
-              meta.description.toLowerCase().includes(q)
-            );
-          }
-          return true;
-        })
-        .map((modId) => ({
-          id: modId,
-          ...getModuleMeta(modId),
-        }));
-      return { ...group, label: getGroupLabel(group.key), items };
-    }).filter((g) => g.items.length > 0);
-  }, [canAccessModule, primaryModuleIds, moduleSearch, getModuleMeta, getGroupLabel]);
+    const groups: NavGroupMeta[] =
+      activeRole === 'CANDIDAT'
+        ? [
+            {
+              key: 'PILOTAGE',
+              label: FR.groupesMenu.PILOTAGE,
+              moduleIds: [
+                'candidat_intro',
+                'candidat_profil',
+                'candidat_inscriptions',
+                'candidat_resultats',
+              ],
+            },
+          ]
+        : NAV_GROUPS_STRUCTURE;
+
+    return groups
+      .map((group) => {
+        const items = group.moduleIds
+          .filter((modId) => {
+            if (!canAccessModule(modId)) return false;
+            // Lors d'une recherche, on cherche dans tous les modules autorisés ; sinon uniquement ceux absents de la barre inférieure
+            if (!q && primaryModuleIds.has(modId)) return false;
+            if (q) {
+              const meta = getModuleMeta(modId);
+              return (
+                meta.titre.toLowerCase().includes(q) ||
+                meta.navLabel.toLowerCase().includes(q) ||
+                meta.description.toLowerCase().includes(q)
+              );
+            }
+            return true;
+          })
+          .map((modId) => ({
+            id: modId,
+            ...getModuleMeta(modId),
+          }));
+        return { ...group, label: getGroupLabel(group.key), items };
+      })
+      .filter((g) => g.items.length > 0);
+  }, [activeRole, canAccessModule, primaryModuleIds, moduleSearch, getModuleMeta, getGroupLabel]);
 
   const visibleRecentModules = useMemo(
     () =>
@@ -353,12 +383,14 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
   };
 
   const scopeMeta =
-    activeScope === 'DREG' || !db.entityConfigs[activeScope]
-      ? { sigle: 'DReg Centrale', regime: 'TRANSVERSAL' }
-      : {
-          sigle: db.entityConfigs[activeScope].sigle,
-          regime: db.entityConfigs[activeScope].systeme,
-        };
+    activeScope === 'AUCUNE' || activeRole === 'CANDIDAT'
+      ? { sigle: 'Non rattaché', regime: 'CANDIDAT' }
+      : activeScope === 'DREG' || !db.entityConfigs[activeScope]
+        ? { sigle: 'DReg Centrale', regime: 'TRANSVERSAL' }
+        : {
+            sigle: db.entityConfigs[activeScope].sigle,
+            regime: db.entityConfigs[activeScope].systeme,
+          };
 
   const hideBottomBar = !drawerOpen && (keyboardOpen || barHiddenByScroll);
 
@@ -501,7 +533,9 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               type="button"
               onClick={() => {
                 setDrawerOpen(false);
-                setActiveModule('profile');
+                setActiveModule(
+                  activeRole === 'CANDIDAT' ? 'candidat_profil' : 'profile'
+                );
               }}
               className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
@@ -541,8 +575,17 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
               }}
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
             >
-              <Globe className="h-3.5 w-3.5" />
-              <span>Voir l’accueil public GP7 Web</span>
+              {activeRole === 'CANDIDAT' ? (
+                <>
+                  <Home className="h-3.5 w-3.5" />
+                  <span>Aller à l’accueil</span>
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Voir l’accueil public GP7 Web</span>
+                </>
+              )}
             </button>
           </div>
 
@@ -561,9 +604,11 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                   <div className="relative flex-1 min-w-0">
                     <select
                       id="mobile-entity-select"
-                      value={activeScope}
+                      value={activeRole === 'CANDIDAT' ? 'AUCUNE' : activeScope}
                       disabled={
-                        activeRole === 'ETUDIANT' ||
+                        activeRole === 'CANDIDAT' ||
+                        (activeRole === 'ETUDIANT' &&
+                          (currentUser.admittedEntities?.length ?? 0) <= 1) ||
                         activeRole === 'PROFESSEUR' ||
                         activeRole === 'SECRETARIAT' ||
                         activeRole === 'DOYEN'
@@ -571,14 +616,30 @@ export const MobileNavigation: React.FC<MobileNavigationProps> = ({
                       onChange={(e) => setActiveScope(e.target.value as ScopeEntity)}
                       className="w-full appearance-none rounded-lg border border-[#E3E8EF] bg-white py-2 pl-3 pr-8 text-xs font-semibold text-[#0F172A] disabled:opacity-70 dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
                     >
-                      {Object.values(db.entityConfigs).map((cfg) => (
-                        <option key={cfg.id} value={cfg.id}>
-                          {cfg.sigle} — {cfg.nomComplet}
-                        </option>
-                      ))}
-                      <option value="DREG">
-                        Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
-                      </option>
+                      {activeRole === 'CANDIDAT' || activeScope === 'AUCUNE' ? (
+                        <option value="AUCUNE">Aucune entité rattachée</option>
+                      ) : activeRole === 'ETUDIANT' &&
+                        (currentUser.admittedEntities?.length ?? 0) > 1 ? (
+                        currentUser.admittedEntities!.map((eid) => {
+                          const cfg = db.entityConfigs[eid];
+                          return (
+                            <option key={eid} value={eid}>
+                              {cfg ? `${cfg.sigle} — ${cfg.nomComplet}` : eid}
+                            </option>
+                          );
+                        })
+                      ) : (
+                        <>
+                          {Object.values(db.entityConfigs).map((cfg) => (
+                            <option key={cfg.id} value={cfg.id}>
+                              {cfg.sigle} — {cfg.nomComplet}
+                            </option>
+                          ))}
+                          <option value="DREG">
+                            Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
+                          </option>
+                        </>
+                      )}
                     </select>
                     <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   </div>

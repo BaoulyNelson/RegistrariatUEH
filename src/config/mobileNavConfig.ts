@@ -49,6 +49,12 @@ export const MOBILE_BOTTOM_NAV_BY_ROLE: Record<UserRole, MobileNavSlotConfig[]> 
     { moduleId: 'enrollment', label: 'Inscription' },
     { moduleId: 'students', label: 'Mon dossier' },
   ],
+  CANDIDAT: [
+    { moduleId: 'candidat_intro', label: 'Intro' },
+    { moduleId: 'candidat_profil', label: 'Mon Profil' },
+    { moduleId: 'candidat_inscriptions', label: 'Inscriptions' },
+    { moduleId: 'candidat_resultats', label: 'Résultats' },
+  ],
   AUDITEUR: [
     { moduleId: 'dashboard', label: 'Accueil' },
     { moduleId: 'audit', label: 'Audit' },

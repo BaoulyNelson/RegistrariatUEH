@@ -1161,7 +1161,7 @@ export const LandingInteractiveSections: React.FC = () => {
                       <span>
                         {isAuthenticated
                           ? `Postuler à ${previewCfg.sigle}`
-                          : `Créer mon compte pour ${previewCfg.sigle}`}
+                          : 'Créer un compte candidat'}
                       </span>
                     </button>
                   </div>
@@ -1194,7 +1194,7 @@ export const LandingInteractiveSections: React.FC = () => {
                     num: '3',
                     titre: 'Téléchargez vos documents',
                     texte:
-                      'Préparez et importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU aux formats PDF, JPG ou PNG (≤ 1,5 Mo).',
+                      'Préparez et importez acte de naissance, photo d’identité, diplôme Bacc II et NIF/NINU aux formats PDF, JPG ou PNG (≤ 2 MB).',
                     Icon: Upload,
                   },
                   {

@@ -10,9 +10,12 @@ class UserAccountSerializer(serializers.ModelSerializer):
             'id',
             'username',
             'email',
+            'first_name',
+            'last_name',
             'nom_complet',
             'role',
             'entity_id',
+            'admitted_entities',
             'linked_student_id',
             'linked_professor_id',
             'actif',
@@ -27,7 +30,7 @@ class UserAccountSerializer(serializers.ModelSerializer):
             'doit_changer_mot_de_passe',
             'role_editorial',
         ]
-        read_only_fields = ['id', 'email_verifie', 'dernier_acces']
+        read_only_fields = ['id', 'email_verifie', 'dernier_acces', 'admitted_entities']
 
 
 class LoginSerializer(serializers.Serializer):
@@ -123,9 +126,15 @@ class CandidateRegisterSerializer(serializers.Serializer):
     prenom = serializers.CharField(min_length=2, max_length=80)
     nom = serializers.CharField(min_length=2, max_length=80)
     email = serializers.EmailField()
-    telephone = serializers.CharField(required=False, allow_blank=True, max_length=40, default='')
-    entity_id = serializers.CharField(required=False, allow_blank=True, max_length=16, default='FAMV')
     password = serializers.CharField(min_length=8, max_length=128, write_only=True)
+    accept_terms = serializers.BooleanField()
+
+    def validate_accept_terms(self, value: bool) -> bool:
+        if not value:
+            raise serializers.ValidationError(
+                'Vous devez accepter les termes et conditions pour créer votre compte.'
+            )
+        return value
 
 
 class VerifyEmailSerializer(serializers.Serializer):

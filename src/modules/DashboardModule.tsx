@@ -398,7 +398,7 @@ export const DashboardModule: React.FC = () => {
               {[
                 '1. Lire attentivement toutes les instructions avant de commencer.',
                 '2. Utiliser une adresse e-mail valide et active régulièrement consultée.',
-                '3. Préparer à l’avance tous les documents requis (PDF/JPG/PNG ≤ 1,5 Mo).',
+                '3. Préparer à l’avance tous les documents requis (PDF/JPG/PNG ≤ 2 MB).',
                 '4. Respecter les délais et soumettre bien avant la date limite.',
                 '5. Vérifier attentivement toutes les informations saisies avant l’envoi.',
                 '6. Imprimer et conserver votre fiche de préinscription avec le n° de dossier.',
