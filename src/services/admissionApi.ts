@@ -1,0 +1,608 @@
+// Connecteur API REST réel pour le module Concours & Admissions UEH (/api/admissions/*)
+import {
+  AdmissionApplication,
+  AdmissionApplicationStatus,
+  AdmissionAuditEntry,
+  AdmissionCandidateProfile,
+  AdmissionDocument,
+  AdmissionDraft,
+  AdmissionExamSubjectScore,
+  AdmissionHigherTrack,
+  AdmissionPriorSchool,
+  AdmissionRoom,
+  AdmissionShift,
+  EntityCode,
+} from '../types/academic';
+import { apiRequest } from './apiClient';
+
+interface PaginatedResponse<T> {
+  count: number;
+  results: T[];
+}
+
+function unwrapList<T>(data: T[] | PaginatedResponse<T>): T[] {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.results)) return data.results;
+  return [];
+}
+
+interface DrfProfile {
+  id: string;
+  user_id?: string;
+  nom: string;
+  prenom: string;
+  sexe: 'M' | 'F';
+  date_naissance: string;
+  lieu_naissance: string;
+  nationalite: string;
+  etat_matrimonial: string;
+  nif: string;
+  ninu: string;
+  cin: string;
+  telephone: string;
+  email: string;
+  departement: string;
+  commune: string;
+  adresse: string;
+  parent_nom_complet?: string;
+  prior_schools?: Array<{
+    id: string;
+    nom_ecole: string;
+    departement: string;
+    commune: string;
+    niveau: string;
+    annee_debut: number;
+    annee_fin: number;
+    type_diplome?: string;
+    annee_obtention?: number | null;
+  }>;
+  higher_tracks?: Array<{
+    id: string;
+    institution: string;
+    faculte_ou_domaine: string;
+    niveau: string;
+    annee_debut: number;
+    annee_fin?: number | null;
+    termine?: boolean;
+    diplome_obtenu?: string;
+  }>;
+  documents?: Array<{
+    id: string;
+    type: AdmissionDocument['typeDocument'];
+    titre: string;
+    fichier_nom: string;
+    fichier_data_url?: string | null;
+    date_ajout: string;
+  }>;
+}
+
+interface DrfApplication {
+  id: string;
+  numero_dossier: string;
+  candidate_profile: string;
+  entity: string;
+  option_concours: string;
+  annee_academique: string;
+  horaire_souhaite: AdmissionShift;
+  room?: string | null;
+  room_nom?: string;
+  banque: string;
+  seq: string;
+  till: string;
+  date_paiement: string;
+  recu_paiement_nom?: string;
+  recu_paiement_data_url?: string | null;
+  statut: AdmissionApplicationStatus | 'IMMATRICULE';
+  motif_rejet?: string;
+  date_soumission: string;
+  linked_student_id?: string;
+  result?: {
+    moyenne_generale: number;
+    admis: boolean;
+    publie: boolean;
+    date_publication?: string | null;
+    scores: Array<{
+      id?: string;
+      matiere_libelle: string;
+      coefficient: number;
+      note_sur_100: number;
+    }>;
+  } | null;
+}
+
+interface DrfRoom {
+  id: string;
+  entity: string;
+  nom: string;
+  horaire: AdmissionShift;
+  capacite: number;
+}
+
+interface DrfDraft {
+  id: string;
+  candidate_profile: string;
+  entity: string;
+  option_concours: string;
+  horaire_souhaite: AdmissionShift;
+  seq: string;
+  till: string;
+  date_paiement?: string | null;
+  updated_at: string;
+}
+
+interface DrfAudit {
+  id: string;
+  entity_id: string;
+  acteur: string;
+  action: string;
+  details: string;
+  horodatage: string;
+}
+
+interface DrfEntityConfigSummary {
+  id: string;
+  inscription_admission_ouverte?: boolean;
+  horaires_admission?: Array<'AM' | 'PM'>;
+  options_admission?: string[];
+}
+
+export function mapDrfProfile(raw: DrfProfile): AdmissionCandidateProfile {
+  const firstSchool = raw.prior_schools?.[0];
+  return {
+    id: raw.id,
+    userId: raw.user_id || undefined,
+    nom: raw.nom,
+    prenom: raw.prenom,
+    email: raw.email,
+    sexe: raw.sexe === 'F' ? 'FEMININ' : 'MASCULIN',
+    nationalite: raw.nationalite || 'Haïtienne',
+    telephone: raw.telephone || '',
+    dateNaissance: raw.date_naissance,
+    lieuNaissance: raw.lieu_naissance,
+    nomParentResponsable: raw.parent_nom_complet || '',
+    nif: raw.nif || '',
+    ninu: raw.ninu || raw.cin || '',
+    adresse: raw.adresse || '',
+    departementGeographique: raw.departement || 'Ouest',
+    ville: raw.commune || '',
+    etablissementScolaire: firstSchool?.nom_ecole || '',
+    anneeObtention: firstSchool
+      ? String(firstSchool.annee_obtention || firstSchool.annee_fin || '')
+      : '',
+    ecoles: (raw.prior_schools || []).map<AdmissionPriorSchool>((s) => ({
+      id: s.id,
+      nom: s.nom_ecole,
+      zone: s.commune || s.departement,
+      anneeObtention: String(s.annee_obtention || s.annee_fin || ''),
+      certificatNom: s.type_diplome || undefined,
+    })),
+    parcours: (raw.higher_tracks || []).map<AdmissionHigherTrack>((t) => {
+      const upper = (t.niveau || '').toUpperCase();
+      const niveau: AdmissionHigherTrack['niveau'] =
+        upper === 'MASTER' || upper === 'DOCTORAT' || upper === 'LICENCE'
+          ? (upper as AdmissionHigherTrack['niveau'])
+          : 'AUTRE';
+      return {
+        id: t.id,
+        etablissement: t.institution,
+        niveau,
+        programme: t.faculte_ou_domaine,
+        anneeObtention: String(t.annee_fin || t.annee_debut || ''),
+        typeDocument: t.diplome_obtenu || '',
+      };
+    }),
+    documents: (raw.documents || []).map<AdmissionDocument>((d) => ({
+      id: d.id,
+      typeDocument: d.type,
+      nomFichier: d.fichier_nom,
+      dateTeleversement: d.date_ajout,
+      dataUrl: d.fichier_data_url || undefined,
+    })),
+  };
+}
+
+export function mapDrfApplication(raw: DrfApplication): AdmissionApplication {
+  return {
+    id: raw.id,
+    numeroDossier: raw.numero_dossier,
+    rang: 0,
+    candidatId: raw.candidate_profile,
+    entityId: raw.entity as EntityCode,
+    optionNom: raw.option_concours,
+    anneeAcademique: raw.annee_academique,
+    horaire: raw.horaire_souhaite,
+    salleId: raw.room || undefined,
+    salleNom: raw.room_nom || undefined,
+    seq: raw.seq,
+    till: raw.till,
+    dateDepot: raw.date_paiement,
+    recuPaiementNom: raw.recu_paiement_nom || `Recu_${raw.numero_dossier}.pdf`,
+    recuPaiementDataUrl: raw.recu_paiement_data_url || undefined,
+    statut: raw.statut === 'IMMATRICULE' ? 'VALIDE' : raw.statut,
+    motifRejet: raw.motif_rejet || undefined,
+    dateInscription: raw.date_soumission,
+    importeDansGP7: Boolean(raw.linked_student_id) || raw.statut === 'IMMATRICULE',
+    studentIdGP7: raw.linked_student_id || undefined,
+    resultat: raw.result
+      ? {
+          moyenne: raw.result.moyenne_generale,
+          admis: raw.result.admis,
+          publie: raw.result.publie,
+          datePublication: raw.result.date_publication || undefined,
+          epreuves: raw.result.scores.map((s, idx) => ({
+            id: s.id || `EPR-${idx + 1}`,
+            matiere: s.matiere_libelle,
+            note: s.note_sur_100,
+            bareme: 100,
+            coefficient: s.coefficient,
+          })),
+        }
+      : undefined,
+  };
+}
+
+export async function fetchAllAdmissionData(): Promise<{
+  profiles: AdmissionCandidateProfile[];
+  applications: AdmissionApplication[];
+  rooms: AdmissionRoom[];
+  drafts: AdmissionDraft[];
+  auditLogs: AdmissionAuditEntry[];
+  entityAdmissionSettings: Record<
+    string,
+    {
+      inscriptionAdmissionOuverte: boolean;
+      horairesAdmission: AdmissionShift[];
+      optionsAdmission: string[];
+    }
+  >;
+}> {
+  const [profilesRaw, appsRaw, roomsRaw, draftsRaw, auditRaw, entitiesRaw] = await Promise.all([
+    apiRequest<DrfProfile[] | PaginatedResponse<DrfProfile>>('/api/admissions/profiles/'),
+    apiRequest<DrfApplication[] | PaginatedResponse<DrfApplication>>('/api/admissions/applications/'),
+    apiRequest<DrfRoom[] | PaginatedResponse<DrfRoom>>('/api/admissions/rooms/'),
+    apiRequest<DrfDraft[] | PaginatedResponse<DrfDraft>>('/api/admissions/drafts/'),
+    apiRequest<DrfAudit[] | PaginatedResponse<DrfAudit>>('/api/admissions/audit-logs/').catch(() => []),
+    apiRequest<DrfEntityConfigSummary[] | PaginatedResponse<DrfEntityConfigSummary>>('/api/entites/').catch(() => []),
+  ]);
+
+  const entityAdmissionSettings: Record<
+    string,
+    {
+      inscriptionAdmissionOuverte: boolean;
+      horairesAdmission: AdmissionShift[];
+      optionsAdmission: string[];
+    }
+  > = {};
+  unwrapList(entitiesRaw).forEach((ent) => {
+    entityAdmissionSettings[ent.id] = {
+      inscriptionAdmissionOuverte: ent.inscription_admission_ouverte ?? true,
+      horairesAdmission:
+        ent.horaires_admission && ent.horaires_admission.length > 0
+          ? ent.horaires_admission
+          : ['AM', 'PM'],
+      optionsAdmission: Array.isArray(ent.options_admission) ? ent.options_admission : [],
+    };
+  });
+
+  return {
+    profiles: unwrapList(profilesRaw).map(mapDrfProfile),
+    applications: unwrapList(appsRaw).map(mapDrfApplication),
+    rooms: unwrapList(roomsRaw).map((r) => ({
+      id: r.id,
+      entityId: r.entity as EntityCode,
+      nom: r.nom,
+      capacite: r.capacite,
+      horaire: r.horaire,
+    })),
+    drafts: unwrapList(draftsRaw).map((d) => ({
+      id: d.id,
+      candidatId: d.candidate_profile,
+      entityId: d.entity as EntityCode,
+      optionNom: d.option_concours,
+      anneeAcademique: '2025-2026',
+      horaire: d.horaire_souhaite,
+      seq: d.seq,
+      till: d.till,
+      dateDepot: d.date_paiement || '',
+      dateModification: d.updated_at,
+    })),
+    auditLogs: unwrapList(auditRaw).map((a) => {
+      const upper = (a.action || '').toUpperCase();
+      let mappedAction: AdmissionAuditEntry['action'] = 'MODIFICATION_DOSSIER';
+      if (upper.includes('SUPPRESS')) mappedAction = 'SUPPRESSION';
+      else if (upper.includes('DÉPÔT') || upper.includes('SOUMIS')) mappedAction = 'SOUMISSION';
+      else if (upper.includes('VALIDE')) mappedAction = 'VALIDATION';
+      else if (upper.includes('REJET')) mappedAction = 'REJET';
+      else if (upper.includes('SALLE')) mappedAction = 'AFFECTATION_SALLE';
+      else if (upper.includes('RÉSULTAT') || upper.includes('RESULTAT')) mappedAction = 'MODIF_RESULTAT';
+      else if (upper.includes('OUVERT') || upper.includes('PARAM')) mappedAction = 'OUVERTURE_ADMISSION';
+      else if (upper.includes('IMMATRICUL')) mappedAction = 'IMMATRICULATION';
+      return {
+        id: a.id,
+        horodatage: a.horodatage,
+        utilisateur: a.acteur,
+        entityId: a.entity_id as EntityCode,
+        action: mappedAction,
+        details: `${a.action} — ${a.details}`,
+      };
+    }),
+    entityAdmissionSettings,
+  };
+}
+
+export async function upsertAdmissionProfileApi(
+  profile: AdmissionCandidateProfile
+): Promise<AdmissionCandidateProfile> {
+  const payload = {
+    nom: profile.nom,
+    prenom: profile.prenom,
+    sexe: profile.sexe === 'FEMININ' ? 'F' : 'M',
+    date_naissance: profile.dateNaissance,
+    lieu_naissance: profile.lieuNaissance,
+    nationalite: profile.nationalite || 'Haïtienne',
+    etat_matrimonial: 'CELIBATAIRE',
+    nif: profile.nif || '',
+    ninu: profile.ninu || '',
+    cin: profile.ninu || '',
+    telephone: profile.telephone,
+    email: profile.email,
+    departement: profile.departementGeographique || 'Ouest',
+    commune: profile.ville || 'Port-au-Prince',
+    adresse: profile.adresse,
+    parent_nom_complet: profile.nomParentResponsable || '',
+  };
+
+  const isExisting = Boolean(profile.id && !profile.id.startsWith('CAND-TMP') && profile.id !== '__NEW__');
+  const saved = isExisting
+    ? await apiRequest<DrfProfile>(`/api/admissions/profiles/${profile.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest<DrfProfile>('/api/admissions/profiles/', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+  const existingSchoolKeys = new Set(
+    (saved.prior_schools || []).map((s) => `${s.nom_ecole}|${s.annee_fin}`)
+  );
+  for (const sch of profile.ecoles) {
+    const yearFin = Number(sch.anneeObtention) || 2024;
+    if (!existingSchoolKeys.has(`${sch.nom}|${yearFin}`)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/add_prior_school/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          nom_ecole: sch.nom,
+          departement: profile.departementGeographique || 'Ouest',
+          commune: sch.zone || profile.ville || 'Port-au-Prince',
+          niveau: 'Bacc II / Philo',
+          annee_debut: Math.max(2000, yearFin - 4),
+          annee_fin: yearFin,
+          type_diplome: sch.certificatNom || 'Bacc II',
+          annee_obtention: yearFin,
+        }),
+      });
+    }
+  }
+
+  const existingTrackKeys = new Set(
+    (saved.higher_tracks || []).map((t) => `${t.institution}|${t.niveau}`)
+  );
+  for (const trk of profile.parcours) {
+    if (!existingTrackKeys.has(`${trk.etablissement}|${trk.niveau}`)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/add_higher_track/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          institution: trk.etablissement,
+          faculte_ou_domaine: trk.programme,
+          niveau: trk.niveau,
+          annee_debut: Number(trk.anneeObtention) || 2023,
+          annee_fin: Number(trk.anneeObtention) || null,
+          termine: true,
+          diplome_obtenu: trk.typeDocument || '',
+        }),
+      });
+    }
+  }
+
+  const existingDocKeys = new Set(
+    (saved.documents || []).map((d) => `${d.type}|${d.fichier_nom}`)
+  );
+  for (const doc of profile.documents) {
+    if (!existingDocKeys.has(`${doc.typeDocument}|${doc.nomFichier}`)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/add_document/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          type: doc.typeDocument,
+          titre: `${doc.typeDocument} — ${doc.nomFichier}`,
+          fichier_nom: doc.nomFichier,
+          fichier_data_url: doc.dataUrl || null,
+        }),
+      });
+    }
+  }
+
+  const refreshed = await apiRequest<DrfProfile>(`/api/admissions/profiles/${saved.id}/`);
+  return mapDrfProfile(refreshed);
+}
+
+export async function submitAdmissionApplicationApi(input: {
+  candidatId: string;
+  entityId: EntityCode;
+  optionNom: string;
+  anneeAcademique: string;
+  horaire: AdmissionShift;
+  seq: string;
+  till: string;
+  dateDepot: string;
+  recuPaiementNom?: string;
+  recuPaiementDataUrl?: string;
+}): Promise<AdmissionApplication> {
+  const created = await apiRequest<DrfApplication>('/api/admissions/applications/', {
+    method: 'POST',
+    body: JSON.stringify({
+      candidate_profile: input.candidatId,
+      entity: input.entityId,
+      option_concours: input.optionNom,
+      annee_academique: input.anneeAcademique,
+      horaire_souhaite: input.horaire,
+      banque: 'Sogebank',
+      seq: input.seq.replace(/\D/g, ''),
+      till: input.till.replace(/\D/g, ''),
+      date_paiement: input.dateDepot,
+      recu_paiement_nom: input.recuPaiementNom || '',
+      recu_paiement_data_url: input.recuPaiementDataUrl || null,
+    }),
+  });
+  return mapDrfApplication(created);
+}
+
+export async function deleteAdmissionApplicationApi(applicationId: string): Promise<void> {
+  await apiRequest<void>(`/api/admissions/applications/${applicationId}/`, {
+    method: 'DELETE',
+  });
+}
+
+export async function validateOrRejectAdmissionApi(
+  applicationId: string,
+  decision: AdmissionApplicationStatus,
+  motifRejet?: string
+): Promise<AdmissionApplication> {
+  const updated = await apiRequest<DrfApplication>(
+    `/api/admissions/applications/${applicationId}/validate_or_reject/`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        decision,
+        motif_rejet: motifRejet || '',
+      }),
+    }
+  );
+  return mapDrfApplication(updated);
+}
+
+export async function assignAdmissionRoomApi(
+  applicationId: string,
+  roomId: string
+): Promise<AdmissionApplication> {
+  const updated = await apiRequest<DrfApplication>(
+    `/api/admissions/applications/${applicationId}/assign_room/`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ room_id: roomId }),
+    }
+  );
+  return mapDrfApplication(updated);
+}
+
+export async function saveAdmissionResultApi(
+  applicationId: string,
+  epreuves: AdmissionExamSubjectScore[],
+  publie: boolean
+) {
+  return apiRequest(`/api/admissions/applications/${applicationId}/save_result/`, {
+    method: 'POST',
+    body: JSON.stringify({
+      publie,
+      scores: epreuves.map((e, idx) => ({
+        matiere_code: `MAT_${idx + 1}`,
+        matiere_libelle: e.matiere,
+        coefficient: e.coefficient,
+        note_sur_100: e.bareme > 0 ? Math.round((e.note / e.bareme) * 10000) / 100 : 0,
+      })),
+    }),
+  });
+}
+
+export async function immatriculateFromAdmissionApi(
+  applicationId: string
+): Promise<{ student_id: string; code_etudiant: string }> {
+  return apiRequest<{ student_id: string; code_etudiant: string }>(
+    `/api/admissions/applications/${applicationId}/immatriculate/`,
+    { method: 'POST', body: JSON.stringify({}) }
+  );
+}
+
+export async function saveAdmissionDraftApi(input: {
+  candidatId: string;
+  entityId: EntityCode;
+  optionNom: string;
+  horaire: AdmissionShift;
+  seq: string;
+  till: string;
+  dateDepot: string;
+}): Promise<AdmissionDraft> {
+  const saved = await apiRequest<DrfDraft>('/api/admissions/drafts/', {
+    method: 'POST',
+    body: JSON.stringify({
+      candidate_profile: input.candidatId,
+      entity: input.entityId,
+      option_concours: input.optionNom,
+      horaire_souhaite: input.horaire,
+      seq: input.seq,
+      till: input.till,
+      date_paiement: input.dateDepot || null,
+    }),
+  });
+  return {
+    id: saved.id,
+    candidatId: saved.candidate_profile,
+    entityId: saved.entity as EntityCode,
+    optionNom: saved.option_concours,
+    anneeAcademique: '2025-2026',
+    horaire: saved.horaire_souhaite,
+    seq: saved.seq,
+    till: saved.till,
+    dateDepot: saved.date_paiement || '',
+    dateModification: saved.updated_at,
+  };
+}
+
+export async function deleteAdmissionDraftApi(draftId: string): Promise<void> {
+  await apiRequest<void>(`/api/admissions/drafts/${draftId}/`, { method: 'DELETE' });
+}
+
+export async function createAdmissionRoomApi(input: {
+  entityId: EntityCode;
+  nom: string;
+  capacite: number;
+  horaire: AdmissionShift;
+}): Promise<AdmissionRoom> {
+  const created = await apiRequest<DrfRoom>('/api/admissions/rooms/', {
+    method: 'POST',
+    body: JSON.stringify({
+      entity: input.entityId,
+      nom: input.nom,
+      capacite: input.capacite,
+      horaire: input.horaire,
+    }),
+  });
+  return {
+    id: created.id,
+    entityId: created.entity as EntityCode,
+    nom: created.nom,
+    capacite: created.capacite,
+    horaire: created.horaire,
+  };
+}
+
+export async function deleteAdmissionRoomApi(roomId: string): Promise<void> {
+  await apiRequest<void>(`/api/admissions/rooms/${roomId}/`, { method: 'DELETE' });
+}
+
+export async function toggleEntityAdmissionOpenApi(
+  entityId: EntityCode,
+  open: boolean,
+  horaires?: AdmissionShift[],
+  optionsAdmission?: string[]
+): Promise<void> {
+  await apiRequest('/api/admissions/applications/toggle_entity_open/', {
+    method: 'POST',
+    body: JSON.stringify({
+      entity_id: entityId,
+      inscription_admission_ouverte: open,
+      horaires_admission: horaires,
+      ...(optionsAdmission !== undefined ? { options_admission: optionsAdmission } : {}),
+    }),
+  });
+}

@@ -1,0 +1,8 @@
+{
+  "name": "GP7 Web — DReg UEH",
+  "description": "Système de gestion académique GP7 Web de la Direction du Bureau du Registraire (DReg) de l'Université d'État d'Haïti.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

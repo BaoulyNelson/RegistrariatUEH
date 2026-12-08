@@ -1,0 +1,810 @@
+// Navigation mobile & petite tablette (< 1024px) : Barre inférieure fixe (5 emplacements) + Panneau latéral « Plus »
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  Award,
+  BarChart3,
+  Bell,
+  BookMarked,
+  BookOpen,
+  Building2,
+  CalendarDays,
+  CheckSquare,
+  ChevronDown,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  Cog,
+  CreditCard,
+  FileBadge2,
+  FileCheck2,
+  FileSpreadsheet,
+  FolderSync,
+  Globe,
+  GraduationCap,
+  HelpCircle,
+  LayoutDashboard,
+  LayoutGrid,
+  Library,
+  Lock,
+  LogOut,
+  Megaphone,
+  Moon,
+  Newspaper,
+  Plus,
+  Printer,
+  QrCode,
+  Scale,
+  Search,
+  Settings,
+  ShieldAlert,
+  Sliders,
+  Sun,
+  User,
+  UserCheck,
+  UserCog,
+  Users,
+  X,
+} from 'lucide-react';
+import { useGP7 } from '../../services/gp7Store';
+import { MOBILE_BOTTOM_NAV_BY_ROLE } from '../../config/mobileNavConfig';
+import { FR } from '../../i18n/fr';
+import {
+  ModuleId,
+  ScopeEntity,
+  UserRole,
+} from '../../types/academic';
+import { UserAvatar } from '../ui/CommonUI';
+import { ConfirmDangerModal } from '../ui/ConfirmDangerModal';
+import { CreateEntityModal } from '../settings/CreateEntityModal';
+
+export const MODULE_ICON_MAP: Record<ModuleId, React.ReactNode> = {
+  dashboard: <LayoutDashboard className="h-[22px] w-[22px] shrink-0" />,
+  statistics: <BarChart3 className="h-[22px] w-[22px] shrink-0" />,
+  admissions: <ClipboardCheck className="h-[22px] w-[22px] shrink-0" />,
+  students: <Users className="h-[22px] w-[22px] shrink-0" />,
+  enrollment: <CheckSquare className="h-[22px] w-[22px] shrink-0" />,
+  verification: <UserCheck className="h-[22px] w-[22px] shrink-0" />,
+  statuses: <Activity className="h-[22px] w-[22px] shrink-0" />,
+  movements: <FolderSync className="h-[22px] w-[22px] shrink-0" />,
+  structure: <Building2 className="h-[22px] w-[22px] shrink-0" />,
+  courses: <BookOpen className="h-[22px] w-[22px] shrink-0" />,
+  calendar: <CalendarDays className="h-[22px] w-[22px] shrink-0" />,
+  timetable: <Clock className="h-[22px] w-[22px] shrink-0" />,
+  professors: <GraduationCap className="h-[22px] w-[22px] shrink-0" />,
+  assignments: <ClipboardList className="h-[22px] w-[22px] shrink-0" />,
+  library: <Library className="h-[22px] w-[22px] shrink-0" />,
+  articles: <Newspaper className="h-[22px] w-[22px] shrink-0" />,
+  exams: <BookMarked className="h-[22px] w-[22px] shrink-0" />,
+  grades: <FileSpreadsheet className="h-[22px] w-[22px] shrink-0" />,
+  deliberations: <Scale className="h-[22px] w-[22px] shrink-0" />,
+  theses: <Award className="h-[22px] w-[22px] shrink-0" />,
+  acts_generator: <FileBadge2 className="h-[22px] w-[22px] shrink-0" />,
+  acts_registry: <QrCode className="h-[22px] w-[22px] shrink-0" />,
+  printable_sheets: <Printer className="h-[22px] w-[22px] shrink-0" />,
+  payments: <CreditCard className="h-[22px] w-[22px] shrink-0" />,
+  users: <UserCog className="h-[22px] w-[22px] shrink-0" />,
+  constants: <Sliders className="h-[22px] w-[22px] shrink-0" />,
+  platform_config: <Cog className="h-[22px] w-[22px] shrink-0" />,
+  audit: <ShieldAlert className="h-[22px] w-[22px] shrink-0" />,
+  communication: <Megaphone className="h-[22px] w-[22px] shrink-0" />,
+  imports_exports: <FileCheck2 className="h-[22px] w-[22px] shrink-0" />,
+  profile: <User className="h-[22px] w-[22px] shrink-0" />,
+  settings_help: <Settings className="h-[22px] w-[22px] shrink-0" />,
+};
+
+export interface NavGroupMeta {
+  key: keyof typeof FR.groupesMenu;
+  label: string;
+  moduleIds: ModuleId[];
+}
+
+export const NAV_GROUPS_STRUCTURE: NavGroupMeta[] = [
+  { key: 'PILOTAGE', label: FR.groupesMenu.PILOTAGE, moduleIds: ['dashboard', 'statistics'] },
+  {
+    key: 'SCOLARITE',
+    label: FR.groupesMenu.SCOLARITE,
+    moduleIds: ['admissions', 'students', 'enrollment', 'verification', 'statuses', 'movements'],
+  },
+  {
+    key: 'ENSEIGNEMENT',
+    label: FR.groupesMenu.ENSEIGNEMENT,
+    moduleIds: ['structure', 'courses', 'calendar', 'timetable', 'professors', 'library', 'articles'],
+  },
+  {
+    key: 'EVALUATIONS',
+    label: FR.groupesMenu.EVALUATIONS,
+    moduleIds: ['assignments', 'exams', 'grades', 'deliberations', 'theses'],
+  },
+  {
+    key: 'ACTES',
+    label: FR.groupesMenu.ACTES,
+    moduleIds: ['acts_generator', 'acts_registry', 'printable_sheets'],
+  },
+  { key: 'FINANCES', label: FR.groupesMenu.FINANCES, moduleIds: ['payments'] },
+  {
+    key: 'ADMINISTRATION',
+    label: FR.groupesMenu.ADMINISTRATION,
+    moduleIds: [
+      'users',
+      'constants',
+      'platform_config',
+      'audit',
+      'communication',
+      'imports_exports',
+      'profile',
+      'settings_help',
+    ],
+  },
+];
+
+const FORM_MODULES: ModuleId[] = [
+  'admissions',
+  'enrollment',
+  'assignments',
+  'grades',
+  'constants',
+  'platform_config',
+  'users',
+  'verification',
+  'acts_generator',
+];
+
+interface MobileNavigationProps {
+  onOpenNotifications: () => void;
+}
+
+export const MobileNavigation: React.FC<MobileNavigationProps> = ({
+  onOpenNotifications,
+}) => {
+  const {
+    db,
+    activeScope,
+    setActiveScope,
+    activeModule,
+    setActiveModule,
+    recentModules,
+    activeRole,
+    switchRole,
+    currentUser,
+    openPublicLanding,
+    signOut,
+    darkMode,
+    toggleDarkMode,
+    setIsLocked,
+    setIsTourOpen,
+    canAccessModule,
+    getModuleMeta,
+    getGroupLabel,
+  } = useGP7();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [moduleSearch, setModuleSearch] = useState('');
+  const [barHiddenByScroll, setBarHiddenByScroll] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [createEntityOpen, setCreateEntityOpen] = useState(false);
+
+  const canCreateEntity =
+    activeRole === 'ADMIN' || activeRole === 'REGISTRAIRE_CENTRAL';
+
+  const lastScrollY = useRef(0);
+  const touchStartX = useRef<number | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const unreadNotifs = useMemo(
+    () =>
+      db.notifications.filter(
+        (n) =>
+          !n.lue &&
+          (activeScope === 'DREG' ||
+            n.entityId === 'DREG' ||
+            n.entityId === activeScope) &&
+          (!n.moduleCible || canAccessModule(n.moduleCible))
+      ).length,
+    [db.notifications, activeScope, canAccessModule]
+  );
+  const pendingPayments = useMemo(() => {
+    if (activeRole === 'ETUDIANT') {
+      const ownStudent = db.students.find(
+        (s) =>
+          (currentUser.linkedStudentId && s.id === currentUser.linkedStudentId) ||
+          s.email.toLowerCase() === currentUser.email.toLowerCase()
+      );
+      return ownStudent && !ownStudent.fraisAcquittes ? 1 : 0;
+    }
+    if (activeRole === 'PROFESSEUR' || activeRole === 'AUDITEUR') {
+      return 0;
+    }
+    return db.students.filter(
+      (s) =>
+        !s.fraisAcquittes &&
+        (activeScope === 'DREG' || s.entityId === activeScope)
+    ).length;
+  }, [db.students, activeRole, activeScope, currentUser]);
+
+  const pendingAdmissions = useMemo(() => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      return 0;
+    }
+    return db.admissions.filter(
+      (a) =>
+        a.statutImport === 'PRET_IMMATRICULATION' &&
+        (activeScope === 'DREG' || a.entityId === activeScope)
+    ).length;
+  }, [db.admissions, activeRole, activeScope]);
+
+  // 4 liens principaux autorisés selon le rôle actif
+  const primarySlots = useMemo(() => {
+    const raw = MOBILE_BOTTOM_NAV_BY_ROLE[activeRole] || [];
+    return raw.filter((slot) => canAccessModule(slot.moduleId)).slice(0, 4);
+  }, [activeRole, canAccessModule]);
+
+  const primaryModuleIds = useMemo(
+    () => new Set(primarySlots.map((s) => s.moduleId)),
+    [primarySlots]
+  );
+
+  // Le bouton « Plus » est actif si le panneau est ouvert ou si le module courant n'est pas dans les 4 liens principaux
+  const isPlusActive = drawerOpen || !primaryModuleIds.has(activeModule);
+
+  // Tous les autres modules autorisés (strictement sans duplication avec la barre inférieure)
+  const groupedOtherModules = useMemo(() => {
+    const q = moduleSearch.trim().toLowerCase();
+    return NAV_GROUPS_STRUCTURE.map((group) => {
+      const items = group.moduleIds
+        .filter((modId) => {
+          if (!canAccessModule(modId)) return false;
+          // Lors d'une recherche, on cherche dans tous les modules autorisés ; sinon uniquement ceux absents de la barre inférieure
+          if (!q && primaryModuleIds.has(modId)) return false;
+          if (q) {
+            const meta = getModuleMeta(modId);
+            return (
+              meta.titre.toLowerCase().includes(q) ||
+              meta.navLabel.toLowerCase().includes(q) ||
+              meta.description.toLowerCase().includes(q)
+            );
+          }
+          return true;
+        })
+        .map((modId) => ({
+          id: modId,
+          ...getModuleMeta(modId),
+        }));
+      return { ...group, label: getGroupLabel(group.key), items };
+    }).filter((g) => g.items.length > 0);
+  }, [canAccessModule, primaryModuleIds, moduleSearch, getModuleMeta, getGroupLabel]);
+
+  const visibleRecentModules = useMemo(
+    () =>
+      recentModules
+        .filter((m) => canAccessModule(m))
+        .slice(0, 3),
+    [recentModules, canAccessModule]
+  );
+
+  // Gestion du défilement intelligent (longues listes vs formulaires)
+  useEffect(() => {
+    const handleScroll = () => {
+      const currY = window.scrollY;
+      const delta = currY - lastScrollY.current;
+      lastScrollY.current = currY;
+
+      if (FORM_MODULES.includes(activeModule) || currY < 80) {
+        setBarHiddenByScroll(false);
+        return;
+      }
+      if (delta > 16 && currY > 140) {
+        setBarHiddenByScroll(true);
+      } else if (delta < -10) {
+        setBarHiddenByScroll(false);
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [activeModule]);
+
+  // Détection clavier virtuel mobile via visualViewport
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      const isKb = vv.height < window.innerHeight * 0.76;
+      setKeyboardOpen(isKb);
+    };
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, []);
+
+  // Blocage du scroll du fond, touche Échap et gestion du focus lorsque le panneau « Plus » est ouvert
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const timer = setTimeout(() => {
+      closeBtnRef.current?.focus();
+    }, 50);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      clearTimeout(timer);
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [drawerOpen]);
+
+  const getBadgeCount = (
+    source?: 'pendingPayments' | 'pendingAdmissions' | 'unreadNotifs'
+  ): number => {
+    if (source === 'pendingPayments') return pendingPayments;
+    if (source === 'pendingAdmissions') return pendingAdmissions;
+    if (source === 'unreadNotifs') return unreadNotifs;
+    return 0;
+  };
+
+  const scopeMeta =
+    activeScope === 'DREG' || !db.entityConfigs[activeScope]
+      ? { sigle: 'DReg Centrale', regime: 'TRANSVERSAL' }
+      : {
+          sigle: db.entityConfigs[activeScope].sigle,
+          regime: db.entityConfigs[activeScope].systeme,
+        };
+
+  const hideBottomBar = !drawerOpen && (keyboardOpen || barHiddenByScroll);
+
+  return (
+    <>
+      {/* 1. Barre inférieure fixe (< 1024 px uniquement) */}
+      <nav
+        aria-label="Navigation principale mobile"
+        className={`no-print fixed inset-x-0 bottom-0 z-40 border-t border-[#E3E8EF] bg-white/95 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] backdrop-blur-md transition-transform duration-200 lg:hidden dark:border-slate-800 dark:bg-[#11192C]/95 dark:shadow-[0_-4px_20px_rgba(0,0,0,0.4)] ${
+          hideBottomBar ? 'translate-y-full' : 'translate-y-0'
+        }`}
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="mx-auto grid h-[64px] max-w-lg grid-cols-5 items-center px-1">
+          {primarySlots.map((slot) => {
+            const isActive = activeModule === slot.moduleId && !drawerOpen;
+            const badge = getBadgeCount(slot.badgeSource);
+            return (
+              <button
+                key={slot.moduleId}
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setActiveModule(slot.moduleId);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`group flex min-h-[48px] min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#14307A] ${
+                  isActive
+                    ? 'text-[#14307A] dark:text-blue-300'
+                    : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                }`}
+              >
+                <span
+                  className={`relative flex h-7 w-11 items-center justify-center rounded-full transition-all duration-150 ${
+                    isActive
+                      ? 'bg-[#E8EEFB] scale-105 dark:bg-blue-950/80'
+                      : 'group-active:scale-95'
+                  }`}
+                >
+                  {MODULE_ICON_MAP[slot.moduleId]}
+                  {badge > 0 && (
+                    <span className="font-mono-tabular absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#C8102E] px-1 text-[10px] font-bold text-white">
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`max-w-full truncate text-[11px] leading-tight ${
+                    isActive ? 'font-bold' : 'font-medium'
+                  }`}
+                >
+                  {slot.label}
+                </span>
+              </button>
+            );
+          })}
+
+          {/* Emplacement 5 : Toujours le bouton « Plus » */}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-expanded={drawerOpen}
+            aria-controls="mobile-more-drawer"
+            className={`group flex min-h-[48px] min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#14307A] ${
+              isPlusActive
+                ? 'text-[#14307A] dark:text-blue-300'
+                : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+            }`}
+          >
+            <span
+              className={`relative flex h-7 w-11 items-center justify-center rounded-full transition-all duration-150 ${
+                isPlusActive
+                  ? 'bg-[#E8EEFB] scale-105 dark:bg-blue-950/80'
+                  : 'group-active:scale-95'
+              }`}
+            >
+              <LayoutGrid className="h-[22px] w-[22px] shrink-0" />
+              {unreadNotifs > 0 && (
+                <span className="font-mono-tabular absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#C8102E] px-1 text-[10px] font-bold text-white">
+                  {unreadNotifs}
+                </span>
+              )}
+              {!drawerOpen && !primaryModuleIds.has(activeModule) && (
+                <span
+                  aria-label="Module secondaire actif"
+                  className="absolute bottom-0.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#14307A] dark:bg-blue-300"
+                />
+              )}
+            </span>
+            <span
+              className={`text-[11px] leading-tight ${
+                isPlusActive ? 'font-bold' : 'font-medium'
+              }`}
+            >
+              Plus
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      {/* 2. Panneau latéral « Plus » depuis la droite (85 % de largeur, max 380 px) */}
+      <div
+        id="mobile-more-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu complet GP7 Web"
+        className={`no-print fixed inset-0 z-50 transition-opacity duration-[250ms] lg:hidden ${
+          drawerOpen
+            ? 'pointer-events-auto opacity-100'
+            : 'pointer-events-none opacity-0'
+        }`}
+      >
+        {/* Fond assombri */}
+        <div
+          className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
+          onClick={() => setDrawerOpen(false)}
+        />
+
+        {/* Panneau coulissant depuis la droite */}
+        <aside
+          onTouchStart={(e) => {
+            touchStartX.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartX.current === null) return;
+            const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+            if (endX - touchStartX.current > 65) {
+              setDrawerOpen(false);
+            }
+            touchStartX.current = null;
+          }}
+          className={`fixed inset-y-0 right-0 flex w-[85vw] max-w-[380px] flex-col overflow-x-hidden border-l border-[#E3E8EF] bg-white shadow-2xl transition-transform duration-[250ms] ease-out dark:border-slate-800 dark:bg-[#11192C] ${
+            drawerOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          {/* 1. En-tête : avatar cliquable, nom, rôle actif, entité active */}
+          <div className="flex items-start justify-between gap-3 border-b border-[#E3E8EF] p-4 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setActiveModule('profile');
+              }}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60"
+            >
+              <UserAvatar
+                name={currentUser.nomComplet}
+                photoDataUrl={currentUser.photoDataUrl}
+                size="md"
+              />
+              <div className="min-w-0">
+                <div className="truncate font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  {currentUser.nomComplet}
+                </div>
+                <div className="truncate text-xs text-[#475569] dark:text-slate-300">
+                  {FR.roles[activeRole]}
+                </div>
+                <div className="mt-0.5 text-[11px] font-semibold text-[#14307A] dark:text-blue-400">
+                  {scopeMeta.sigle} · Voir mon profil
+                </div>
+              </div>
+            </button>
+            <button
+              ref={closeBtnRef}
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Fermer le panneau"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <div className="border-b border-[#E3E8EF] bg-[#F8FAFC]/70 px-4 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                openPublicLanding();
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Voir l’accueil public GP7 Web</span>
+            </button>
+          </div>
+
+          {/* Contenu scrollable du panneau */}
+          <div className="flex-1 space-y-5 overflow-y-auto p-4">
+            {/* 2. Sélecteur d'entité + Sélecteur de rôle de démonstration */}
+            <div className="space-y-2.5 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#475569] dark:text-slate-400">
+                  <label htmlFor="mobile-entity-select">Entité active</label>
+                  <span className="rounded bg-[#E8EEFB] px-1.5 py-0.5 text-[10px] font-bold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
+                    {scopeMeta.regime}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0">
+                    <select
+                      id="mobile-entity-select"
+                      value={activeScope}
+                      disabled={
+                        activeRole === 'ETUDIANT' ||
+                        activeRole === 'PROFESSEUR' ||
+                        activeRole === 'SECRETARIAT' ||
+                        activeRole === 'DOYEN'
+                      }
+                      onChange={(e) => setActiveScope(e.target.value as ScopeEntity)}
+                      className="w-full appearance-none rounded-lg border border-[#E3E8EF] bg-white py-2 pl-3 pr-8 text-xs font-semibold text-[#0F172A] disabled:opacity-70 dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
+                    >
+                      {Object.values(db.entityConfigs).map((cfg) => (
+                        <option key={cfg.id} value={cfg.id}>
+                          {cfg.sigle} — {cfg.nomComplet}
+                        </option>
+                      ))}
+                      <option value="DREG">
+                        Vue DReg centrale ({Object.keys(db.entityConfigs).length} entités)
+                      </option>
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  </div>
+                  {canCreateEntity && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setCreateEntityOpen(true);
+                      }}
+                      title="Ajouter une nouvelle entité UEH"
+                      aria-label="Ajouter une nouvelle entité UEH"
+                      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-dashed border-[#14307A]/45 bg-[#EEF4FF] text-[#14307A] transition-colors hover:bg-[#DCE8FF] dark:border-blue-500/50 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950/80"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mobile-role-select"
+                  className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-slate-400"
+                >
+                  Rôle de démonstration
+                </label>
+                <div className="relative">
+                  <select
+                    id="mobile-role-select"
+                    value={activeRole}
+                    onChange={(e) => switchRole(e.target.value as UserRole)}
+                    className="w-full appearance-none rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] py-2 pl-3 pr-8 text-xs font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                  >
+                    {(Object.keys(FR.roles) as UserRole[]).map((r) => (
+                      <option key={r} value={r}>
+                        {FR.roles[r]}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#14307A] dark:text-blue-300" />
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Champ de recherche instantanée des modules */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+              <input
+                type="search"
+                value={moduleSearch}
+                onChange={(e) => setModuleSearch(e.target.value)}
+                placeholder="Filtrer les modules autorisés…"
+                className="w-full rounded-lg border border-[#E3E8EF] bg-white py-2 pl-9 pr-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+
+            {/* 5. Section « Récemment consultés » (3 derniers modules) */}
+            {!moduleSearch.trim() && visibleRecentModules.length > 0 && (
+              <div>
+                <div className="mb-2 text-[11px] font-semibold tracking-wide text-[#64748B] dark:text-slate-400">
+                  Récemment consultés
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleRecentModules.map((modId) => {
+                    const isCurrent = activeModule === modId;
+                    return (
+                      <button
+                        key={modId}
+                        type="button"
+                        onClick={() => {
+                          setActiveModule(modId);
+                          setDrawerOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                          isCurrent
+                            ? 'border-[#14307A] bg-[#E8EEFB] text-[#14307A] dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300'
+                            : 'border-[#E3E8EF] bg-white text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
+                      >
+                        <span className="scale-75">{MODULE_ICON_MAP[modId]}</span>
+                        <span className="truncate">{getModuleMeta(modId).navLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Tous les autres modules autorisés groupés comme la barre latérale */}
+            <div className="space-y-4">
+              {groupedOtherModules.length === 0 ? (
+                <p className="py-4 text-center text-xs text-[#64748B] dark:text-slate-400">
+                  Aucun module ne correspond à « {moduleSearch} ».
+                </p>
+              ) : (
+                groupedOtherModules.map((group) => (
+                  <div key={group.key}>
+                    <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#64748B] dark:text-slate-400">
+                      {group.label}
+                    </div>
+                    <div className="space-y-1">
+                      {group.items.map((item) => {
+                        const isActive = activeModule === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveModule(item.id);
+                              setDrawerOpen(false);
+                            }}
+                            className={`flex w-full items-start gap-3 rounded-xl border p-2.5 text-left transition-colors ${
+                              isActive
+                                ? 'border-[#14307A] bg-[#E8EEFB]/70 text-[#14307A] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200'
+                                : 'border-transparent hover:border-[#E3E8EF] hover:bg-slate-50 dark:hover:border-slate-800 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 shrink-0 scale-90 ${
+                                isActive
+                                  ? 'text-[#14307A] dark:text-blue-300'
+                                  : 'text-[#475569] dark:text-slate-400'
+                              }`}
+                            >
+                              {MODULE_ICON_MAP[item.id]}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-[#0F172A] dark:text-white">
+                                {item.titre}
+                              </div>
+                              <div className="line-clamp-1 text-[11px] text-[#64748B] dark:text-slate-400">
+                                {item.description}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* 6. Pied de panneau : mode sombre, notifications, aide, verrouillage, déconnexion */}
+          <div className="grid grid-cols-5 gap-1 border-t border-[#E3E8EF] bg-[#F8FAFC] p-2.5 dark:border-slate-800 dark:bg-slate-900/80">
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {darkMode ? (
+                <Sun className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+              <span>Thème</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                onOpenNotifications();
+              }}
+              className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNotifs > 0 && (
+                <span className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-[#C8102E]" />
+              )}
+              <span>Alertes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setIsTourOpen(true);
+              }}
+              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <HelpCircle className="h-4 w-4" />
+              <span>Aide</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setIsLocked(true);
+              }}
+              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#475569] hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Lock className="h-4 w-4" />
+              <span>Verrou</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setConfirmSignOut(true);
+              }}
+              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[#C8102E] hover:bg-red-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Sortir</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      <ConfirmDangerModal
+        open={confirmSignOut}
+        onClose={() => setConfirmSignOut(false)}
+        onConfirm={signOut}
+        severity="SENSIBLE"
+        title="Fermer la session GP7 Web ?"
+        description="Vous allez être déconnecté de votre session active et redirigé vers la page d’accueil publique."
+        targetSummary={`${currentUser.nomComplet} · ${currentUser.email}`}
+        confirmLabel="Fermer la session"
+      />
+
+      <CreateEntityModal
+        open={createEntityOpen}
+        onClose={() => setCreateEntityOpen(false)}
+        onCreated={(entityId) => setActiveScope(entityId)}
+      />
+    </>
+  );
+};

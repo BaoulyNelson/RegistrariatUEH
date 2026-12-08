@@ -1,0 +1,632 @@
+"""Vues d'authentification (JWT, 1re connexion, 2FA, Google OAuth), invitations et gestion RBAC."""
+from datetime import timedelta
+import hashlib
+import re
+import secrets
+import uuid
+
+from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from apps.entites.models import PlatformConfig
+from apps.etudiants.models import Student
+from apps.portail.models import AuditLog
+from .emails import build_activation_link, send_invitation_email
+from .models import RolePermissionMatrix, UserAccount, UserInvitation
+from .permissions import (
+    CENTRAL_ROLES,
+    CanInviteUsers,
+    CanManageUsers,
+    validate_invite_authority,
+)
+from .serializers import (
+    AcceptInvitationSerializer,
+    BulkInviteSerializer,
+    FirstLoginPasswordSerializer,
+    GoogleAuthSerializer,
+    InviteUserItemSerializer,
+    LoginSerializer,
+    RolePermissionMatrixSerializer,
+    TwoFactorSerializer,
+    UserAccountSerializer,
+    UserInvitationSerializer,
+)
+
+SENSITIVE_ROLES = ('ADMIN', 'REGISTRAIRE_CENTRAL', 'DOYEN', 'AUDITEUR')
+
+
+def _hash_invitation_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.strip().encode('utf-8')).hexdigest()
+
+
+def _default_editorial_role(role: str) -> str:
+    if role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'DOYEN'):
+        return 'EDITEUR'
+    if role == 'PROFESSEUR':
+        return 'AUTEUR'
+    return 'LECTEUR'
+
+
+def _validate_strong_password(password: str, user: UserAccount | None = None) -> None:
+    if len(password) < 8 or not re.search(r'[A-Za-z]', password) or not re.search(r'\d', password):
+        raise ValidationError(
+            'Le mot de passe doit contenir au moins 8 caractères, dont au moins une lettre et un chiffre.'
+        )
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise ValidationError(' '.join(exc.messages))
+
+
+def _create_single_invitation(actor: UserAccount, item: dict) -> tuple[UserInvitation, str]:
+    email = item['email'].strip().lower()
+    role = item['role']
+    target_entity = validate_invite_authority(actor, role, item.get('entity_id', ''))
+    nom_complet = (item.get('nom_complet') or '').strip()
+    titre_poste = (item.get('titre_poste') or '').strip()
+    role_editorial = (item.get('role_editorial') or '').strip() or _default_editorial_role(role)
+    expiry_days = item.get('expires_in_days') or getattr(settings, 'INVITATION_EXPIRY_DAYS', 14)
+
+    existing_user = UserAccount.objects.filter(email__iexact=email).first()
+    if existing_user:
+        has_pending_invite = UserInvitation.objects.filter(
+            user=existing_user,
+            status='EN_ATTENTE',
+        ).exists()
+        if existing_user.has_usable_password() and not existing_user.doit_changer_mot_de_passe and not has_pending_invite:
+            raise ValidationError(
+                f'Un compte utilisateur actif existe déjà pour {email}.'
+            )
+        existing_user.role = role
+        existing_user.entity_id = target_entity
+        if nom_complet:
+            existing_user.nom_complet = nom_complet
+        if titre_poste:
+            existing_user.titre_poste = titre_poste
+        existing_user.role_editorial = role_editorial
+        existing_user.actif = True
+        existing_user.doit_changer_mot_de_passe = True
+        existing_user.set_unusable_password()
+        existing_user.save()
+        user = existing_user
+    else:
+        derived_name = nom_complet or email.split('@')[0].replace('.', ' ').replace('_', ' ').title()
+        user = UserAccount(
+            username=email,
+            email=email,
+            nom_complet=derived_name,
+            role=role,
+            entity_id=target_entity,
+            titre_poste=titre_poste,
+            role_editorial=role_editorial,
+            actif=True,
+            double_facteur_active=role in SENSITIVE_ROLES,
+            doit_changer_mot_de_passe=True,
+        )
+        user.set_unusable_password()
+        user.save()
+
+    now = timezone.now()
+    UserInvitation.objects.filter(
+        email__iexact=email,
+        status='EN_ATTENTE',
+    ).update(status='REVOQUEE', revoked_at=now)
+
+    raw_token = secrets.token_urlsafe(32)
+    invitation = UserInvitation.objects.create(
+        user=user,
+        email=email,
+        nom_complet=user.nom_complet,
+        role=role,
+        entity_id=target_entity,
+        titre_poste=titre_poste,
+        role_editorial=role_editorial,
+        token_hash=_hash_invitation_token(raw_token),
+        status='EN_ATTENTE',
+        invited_by=actor,
+        invited_by_name=actor.nom_complet,
+        expires_at=now + timedelta(days=int(expiry_days)),
+    )
+
+    email_sent, email_error = send_invitation_email(invitation, raw_token)
+    invitation.email_sent = email_sent
+    invitation.email_error = email_error
+    if email_sent:
+        invitation.email_sent_at = timezone.now()
+    invitation.save(update_fields=['email_sent', 'email_error', 'email_sent_at'])
+
+    AuditLog.objects.create(
+        utilisateur=actor.nom_complet,
+        role=actor.role,
+        entity_id=target_entity,
+        module='users',
+        action=f'Invitation utilisateur envoyée ({role})',
+        cible=email,
+        niveau='SENSIBLE',
+    )
+    return invitation, build_activation_link(raw_token)
+
+
+def _issue_jwt_payload(user: UserAccount) -> dict:
+    user.dernier_acces = timezone.now()
+    user.save(update_fields=['dernier_acces'])
+    refresh = RefreshToken.for_user(user)
+    return {
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+        'user': UserAccountSerializer(user).data,
+    }
+
+
+class LoginView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ident = serializer.validated_data['identifier'].strip()
+        password = serializer.validated_data['password']
+
+        user = UserAccount.objects.filter(
+            Q(email__iexact=ident) | Q(username__iexact=ident) | Q(id__iexact=ident)
+        ).first()
+        if not user:
+            student = Student.objects.filter(
+                Q(code_etudiant__iexact=ident)
+                | Q(nif__iexact=ident)
+                | Q(cin__iexact=ident)
+                | Q(email__iexact=ident)
+            ).first()
+            if student:
+                user = UserAccount.objects.filter(linked_student_id=student.id).first()
+
+        if not user or not user.check_password(password):
+            return Response(
+                {'detail': 'Identifiant ou mot de passe incorrect.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        if not user.actif:
+            return Response(
+                {'detail': 'Ce compte est actuellement désactivé.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if user.is_superuser and (user.role != 'ADMIN' or user.entity_id != 'DREG'):
+            user.role = 'ADMIN'
+            user.entity_id = 'DREG'
+            user.save(update_fields=['role', 'entity_id'])
+
+        platform = PlatformConfig.objects.first()
+        if user.doit_changer_mot_de_passe and (not platform or platform.exiger_changement_mdp_premiere_connexion):
+            return Response(
+                {'requiresPasswordChange': True, 'user': UserAccountSerializer(user).data},
+                status=status.HTTP_200_OK,
+            )
+
+        require_2fa = (user.double_facteur_active or user.role in SENSITIVE_ROLES) and (
+            not platform or platform.exiger_2fa_pour_personnel
+        )
+        if require_2fa:
+            return Response(
+                {'requires2FA': True, 'user': UserAccountSerializer(user).data},
+                status=status.HTTP_200_OK,
+            )
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role=user.role,
+            entity_id=user.entity_id,
+            module='profile',
+            action='Ouverture de session GP7 Web',
+            cible=user.email,
+            niveau='INFO',
+        )
+        return Response(_issue_jwt_payload(user))
+
+
+class FirstLoginPasswordView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = FirstLoginPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = UserAccount.objects.filter(id=serializer.validated_data['user_id'], actif=True).first()
+        if not user:
+            return Response({'detail': 'Compte introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+
+        _validate_strong_password(serializer.validated_data['new_password'], user=user)
+        user.set_password(serializer.validated_data['new_password'])
+        user.doit_changer_mot_de_passe = False
+        user.save(update_fields=['password', 'doit_changer_mot_de_passe'])
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role=user.role,
+            entity_id=user.entity_id,
+            module='profile',
+            action='Changement obligatoire de mot de passe (1re connexion)',
+            cible=user.email,
+            niveau='SENSIBLE',
+        )
+
+        platform = PlatformConfig.objects.first()
+        if (user.double_facteur_active or user.role in SENSITIVE_ROLES) and (
+            not platform or platform.exiger_2fa_pour_personnel
+        ):
+            return Response({'requires2FA': True, 'user': UserAccountSerializer(user).data})
+
+        return Response(_issue_jwt_payload(user))
+
+
+class VerifyTwoFactorView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = TwoFactorSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = UserAccount.objects.filter(id=serializer.validated_data['user_id'], actif=True).first()
+        if not user:
+            return Response({'detail': 'Session expirée.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_issue_jwt_payload(user))
+
+
+class GoogleAuthView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = GoogleAuthSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        email = None
+        name = data.get('google_name', '')
+
+        if data.get('id_token') and settings.GOOGLE_OAUTH_CLIENT_ID:
+            from google.oauth2 import id_token as google_id_token
+            from google.auth.transport import requests as google_requests
+
+            info = google_id_token.verify_oauth2_token(
+                data['id_token'],
+                google_requests.Request(),
+                settings.GOOGLE_OAUTH_CLIENT_ID,
+            )
+            email = info.get('email')
+            name = info.get('name', name)
+        elif settings.GOOGLE_OAUTH_ALLOW_SIMULATION and data.get('google_email'):
+            email = data['google_email'].strip().lower()
+        else:
+            return Response(
+                {'detail': 'Jeton Google requis ou mode simulation désactivé.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = UserAccount.objects.filter(email__iexact=email).first()
+        if not user:
+            role = data.get('fallback_role', 'ETUDIANT')
+            entity_id = 'DREG' if role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR') else data.get('fallback_entity', 'FAMV')
+            user = UserAccount.objects.create_user(
+                id=f'USR-G-{uuid.uuid4().hex[:8].upper()}',
+                username=email,
+                email=email,
+                nom_complet=name or email.split('@')[0],
+                role=role,
+                entity_id=entity_id,
+                password=uuid.uuid4().hex,
+                actif=True,
+            )
+
+        if not user.actif:
+            return Response({'detail': 'Compte désactivé.'}, status=status.HTTP_403_FORBIDDEN)
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role=user.role,
+            entity_id=user.entity_id,
+            module='profile',
+            action='Authentification Google OAuth',
+            cible=email,
+            niveau='INFO',
+        )
+
+        platform = PlatformConfig.objects.first()
+        if (user.double_facteur_active or user.role in SENSITIVE_ROLES) and (
+            not platform or platform.exiger_2fa_pour_personnel
+        ):
+            return Response({'requires2FA': True, 'user': UserAccountSerializer(user).data})
+
+        return Response(_issue_jwt_payload(user))
+
+
+class MeProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(UserAccountSerializer(request.user).data)
+
+    def patch(self, request):
+        serializer = UserAccountSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class VerifyInvitationView(APIView):
+    """Vérifie publiquement la validité d'un lien d'invitation avant la création du mot de passe."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        raw_token = (request.query_params.get('token') or '').strip()
+        if len(raw_token) < 16:
+            return Response(
+                {'valid': False, 'detail': 'Lien d’invitation manquant ou malformé.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        invitation = UserInvitation.objects.select_related('user').filter(
+            token_hash=_hash_invitation_token(raw_token)
+        ).first()
+        if not invitation:
+            return Response(
+                {'valid': False, 'detail': 'Ce lien d’invitation est introuvable ou invalide.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        eff = invitation.effective_status
+        if eff == 'ACCEPTEE':
+            return Response(
+                {'valid': False, 'status': eff, 'detail': 'Ce lien d’invitation a déjà été utilisé pour activer le compte.'},
+                status=status.HTTP_410_GONE,
+            )
+        if eff == 'REVOQUEE':
+            return Response(
+                {'valid': False, 'status': eff, 'detail': 'Cette invitation a été révoquée par l’administration.'},
+                status=status.HTTP_410_GONE,
+            )
+        if eff == 'EXPIREE':
+            return Response(
+                {'valid': False, 'status': eff, 'detail': 'Ce lien d’invitation a expiré. Demandez un nouvel envoi.'},
+                status=status.HTTP_410_GONE,
+            )
+
+        return Response({
+            'valid': True,
+            'invitation': {
+                'id': invitation.id,
+                'email': invitation.email,
+                'nom_complet': invitation.nom_complet or invitation.user.nom_complet,
+                'role': invitation.role,
+                'entity_id': invitation.entity_id,
+                'titre_poste': invitation.titre_poste,
+                'expires_at': invitation.expires_at,
+            },
+        })
+
+
+class AcceptInvitationView(APIView):
+    """Valide le jeton à usage unique, enregistre le mot de passe choisi par l'utilisateur et ouvre sa session."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = AcceptInvitationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        raw_token = serializer.validated_data['token'].strip()
+        new_password = serializer.validated_data['new_password']
+        nom_override = (serializer.validated_data.get('nom_complet') or '').strip()
+
+        token_hash = _hash_invitation_token(raw_token)
+        with transaction.atomic():
+            invitation = (
+                UserInvitation.objects.select_for_update()
+                .select_related('user')
+                .filter(token_hash=token_hash)
+                .first()
+            )
+            if not invitation:
+                return Response(
+                    {'detail': 'Lien d’invitation invalide ou inexistant.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            eff = invitation.effective_status
+            if eff != 'EN_ATTENTE':
+                return Response(
+                    {'detail': f'Cette invitation n’est plus utilisable (statut : {eff}).'},
+                    status=status.HTTP_410_GONE,
+                )
+
+            user = invitation.user
+            _validate_strong_password(new_password, user=user)
+
+            if nom_override:
+                user.nom_complet = nom_override
+                invitation.nom_complet = nom_override
+            user.set_password(new_password)
+            user.doit_changer_mot_de_passe = False
+            user.actif = True
+            user.save(update_fields=['nom_complet', 'password', 'doit_changer_mot_de_passe', 'actif'])
+
+            invitation.status = 'ACCEPTEE'
+            invitation.accepted_at = timezone.now()
+            invitation.save(update_fields=['nom_complet', 'status', 'accepted_at', 'updated_at'])
+
+        AuditLog.objects.create(
+            utilisateur=user.nom_complet,
+            role=user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action='Activation de compte par lien d’invitation',
+            cible=user.email,
+            niveau='SENSIBLE',
+        )
+
+        platform = PlatformConfig.objects.first()
+        require_2fa = (user.double_facteur_active or user.role in SENSITIVE_ROLES) and (
+            not platform or platform.exiger_2fa_pour_personnel
+        )
+        if require_2fa:
+            return Response(
+                {'requires2FA': True, 'user': UserAccountSerializer(user).data},
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(_issue_jwt_payload(user), status=status.HTTP_200_OK)
+
+
+class UserInvitationViewSet(viewsets.ViewSet):
+    permission_classes = [CanInviteUsers]
+
+    def _scoped_queryset(self, actor: UserAccount):
+        qs = UserInvitation.objects.select_related('user', 'invited_by').all()
+        if actor.role in CENTRAL_ROLES or actor.entity_id == 'DREG':
+            return qs
+        return qs.filter(entity_id=actor.entity_id)
+
+    def list(self, request):
+        qs = self._scoped_queryset(request.user)
+        return Response(UserInvitationSerializer(qs, many=True).data)
+
+    def create(self, request):
+        serializer = InviteUserItemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        invitation, activation_link = _create_single_invitation(request.user, serializer.validated_data)
+        return Response(
+            {
+                'invitation': UserInvitationSerializer(invitation).data,
+                'activation_link': activation_link,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=False, methods=['post'], url_path='bulk')
+    def bulk(self, request):
+        serializer = BulkInviteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        items = serializer.validated_data['invitations']
+
+        created = []
+        errors = []
+        for idx, item in enumerate(items):
+            try:
+                invitation, activation_link = _create_single_invitation(request.user, item)
+                created.append({
+                    'invitation': UserInvitationSerializer(invitation).data,
+                    'activation_link': activation_link,
+                })
+            except (PermissionDenied, ValidationError) as exc:
+                detail = getattr(exc, 'detail', str(exc))
+                if isinstance(detail, list):
+                    detail = ' '.join(str(x) for x in detail)
+                errors.append({
+                    'index': idx,
+                    'email': item.get('email', ''),
+                    'detail': str(detail),
+                })
+
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=request.user.entity_id,
+            module='users',
+            action='Envoi groupé d’invitations utilisateurs',
+            cible=f'{len(created)} envoyée(s), {len(errors)} erreur(s)',
+            niveau='SENSIBLE',
+        )
+        return Response(
+            {
+                'sent_count': len(created),
+                'error_count': len(errors),
+                'created': created,
+                'errors': errors,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_400_BAD_REQUEST,
+        )
+
+    @action(detail=True, methods=['post'], url_path='resend')
+    def resend(self, request, pk=None):
+        invitation = self._scoped_queryset(request.user).filter(id=pk).first()
+        if not invitation:
+            return Response({'detail': 'Invitation introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        if invitation.status == 'ACCEPTEE':
+            return Response(
+                {'detail': 'Ce compte a déjà été activé par son utilisateur.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        validate_invite_authority(request.user, invitation.role, invitation.entity_id)
+        now = timezone.now()
+        raw_token = secrets.token_urlsafe(32)
+        expiry_days = getattr(settings, 'INVITATION_EXPIRY_DAYS', 14)
+
+        invitation.token_hash = _hash_invitation_token(raw_token)
+        invitation.status = 'EN_ATTENTE'
+        invitation.revoked_at = None
+        invitation.expires_at = now + timedelta(days=int(expiry_days))
+        email_sent, email_error = send_invitation_email(invitation, raw_token)
+        invitation.email_sent = email_sent
+        invitation.email_error = email_error
+        if email_sent:
+            invitation.email_sent_at = timezone.now()
+        invitation.save()
+
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=invitation.entity_id,
+            module='users',
+            action='Renvoi du lien d’invitation utilisateur',
+            cible=invitation.email,
+            niveau='INFO',
+        )
+        return Response({
+            'invitation': UserInvitationSerializer(invitation).data,
+            'activation_link': build_activation_link(raw_token),
+        })
+
+    @action(detail=True, methods=['post'], url_path='revoke')
+    def revoke(self, request, pk=None):
+        invitation = self._scoped_queryset(request.user).filter(id=pk).first()
+        if not invitation:
+            return Response({'detail': 'Invitation introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        if invitation.status == 'ACCEPTEE':
+            return Response(
+                {'detail': 'Impossible de révoquer une invitation déjà acceptée.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        invitation.status = 'REVOQUEE'
+        invitation.revoked_at = timezone.now()
+        invitation.save(update_fields=['status', 'revoked_at', 'updated_at'])
+
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=invitation.entity_id,
+            module='users',
+            action='Révocation d’invitation utilisateur',
+            cible=invitation.email,
+            niveau='SENSIBLE',
+        )
+        return Response(UserInvitationSerializer(invitation).data)
+
+
+class UserAccountViewSet(viewsets.ModelViewSet):
+    queryset = UserAccount.objects.all()
+    serializer_class = UserAccountSerializer
+    permission_classes = [CanManageUsers]
+
+
+class RolePermissionMatrixViewSet(viewsets.ModelViewSet):
+    queryset = RolePermissionMatrix.objects.all()
+    serializer_class = RolePermissionMatrixSerializer
+    permission_classes = [CanManageUsers]
+    lookup_field = 'role'

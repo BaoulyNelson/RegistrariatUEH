@@ -1,0 +1,118 @@
+"""Sérialiseurs pour comptes, authentification, invitations, Google OAuth et matrice RBAC."""
+from rest_framework import serializers
+from .models import RolePermissionMatrix, UserAccount, UserInvitation
+
+
+class UserAccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserAccount
+        fields = [
+            'id',
+            'username',
+            'email',
+            'nom_complet',
+            'role',
+            'entity_id',
+            'linked_student_id',
+            'linked_professor_id',
+            'actif',
+            'double_facteur_active',
+            'dernier_acces',
+            'photo_data_url',
+            'telephone',
+            'titre_poste',
+            'departement',
+            'bio',
+            'doit_changer_mot_de_passe',
+            'role_editorial',
+        ]
+        read_only_fields = ['id', 'dernier_acces']
+
+
+class LoginSerializer(serializers.Serializer):
+    identifier = serializers.CharField()
+    password = serializers.CharField(write_only=True)
+
+
+class FirstLoginPasswordSerializer(serializers.Serializer):
+    user_id = serializers.CharField()
+    new_password = serializers.CharField(min_length=8, write_only=True)
+
+
+class TwoFactorSerializer(serializers.Serializer):
+    user_id = serializers.CharField()
+    code = serializers.RegexField(r'^\d{6}$')
+
+
+class GoogleAuthSerializer(serializers.Serializer):
+    id_token = serializers.CharField(required=False, allow_blank=True)
+    google_email = serializers.EmailField(required=False)
+    google_name = serializers.CharField(required=False, allow_blank=True)
+    fallback_role = serializers.ChoiceField(
+        choices=[c[0] for c in UserAccount.ROLE_CHOICES],
+        default='ETUDIANT',
+        required=False,
+    )
+    fallback_entity = serializers.CharField(default='FAMV', required=False)
+
+
+class RolePermissionMatrixSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RolePermissionMatrix
+        fields = ['role', 'modules', 'updated_at']
+
+
+class UserInvitationSerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+    user_id = serializers.CharField(source='user.id', read_only=True)
+
+    class Meta:
+        model = UserInvitation
+        fields = [
+            'id',
+            'user_id',
+            'email',
+            'nom_complet',
+            'role',
+            'entity_id',
+            'titre_poste',
+            'role_editorial',
+            'status',
+            'invited_by_name',
+            'expires_at',
+            'accepted_at',
+            'revoked_at',
+            'email_sent',
+            'email_error',
+            'email_sent_at',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_status(self, obj: UserInvitation) -> str:
+        return obj.effective_status
+
+
+class InviteUserItemSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    role = serializers.ChoiceField(choices=[c[0] for c in UserAccount.ROLE_CHOICES])
+    entity_id = serializers.CharField(required=False, allow_blank=True, default='')
+    nom_complet = serializers.CharField(required=False, allow_blank=True, max_length=180, default='')
+    titre_poste = serializers.CharField(required=False, allow_blank=True, max_length=160, default='')
+    role_editorial = serializers.ChoiceField(
+        choices=[c[0] for c in UserAccount.EDITORIAL_CHOICES],
+        required=False,
+        allow_blank=True,
+        default='',
+    )
+    expires_in_days = serializers.IntegerField(min_value=1, max_value=90, required=False, default=14)
+
+
+class BulkInviteSerializer(serializers.Serializer):
+    invitations = InviteUserItemSerializer(many=True, min_length=1, max_length=200)
+
+
+class AcceptInvitationSerializer(serializers.Serializer):
+    token = serializers.CharField(min_length=16, max_length=256)
+    new_password = serializers.CharField(min_length=8, max_length=128, write_only=True)
+    nom_complet = serializers.CharField(required=False, allow_blank=True, max_length=180)

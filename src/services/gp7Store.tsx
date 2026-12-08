@@ -1,0 +1,6630 @@
+// Store global GP7 Web avec persistance locale et journalisation d'audit automatique
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createSeedData,
+  DEFAULT_ENTITY_CONFIGS,
+  DEFAULT_PLATFORM_CONFIG,
+  InitialDatabaseState,
+} from '../data/seedData';
+import { FR } from '../i18n/fr';
+import {
+  formatHaitiNif,
+  isValidBirthDate,
+  isValidEmail,
+  isValidHaitiCin,
+  isValidHaitiNif,
+  isValidPersonName,
+  isValidPhone,
+  normalizeCinDigits,
+  normalizeNifDigits,
+  resolveStudentForUser,
+  validateEntityConfig,
+} from './validationHelper';
+import {
+  ContextualModuleMeta,
+  ContextualVocabulary,
+  getContextualGroupLabel,
+  getContextualModuleMeta,
+  getContextualVocabulary,
+  NavGroupKey,
+  TerminologyContext,
+} from './terminologyEngine';
+import {
+  AcademicAct,
+  AcademicArticle,
+  AcademicMovement,
+  AcademicPeriod,
+  AcademicSystem,
+  ActType,
+  AdmissionApplication,
+  AdmissionApplicationStatus,
+  AdmissionAuditEntry,
+  AdmissionCandidateProfile,
+  AdmissionDraft,
+  AdmissionExamSubjectScore,
+  AdmissionRoom,
+  AdmissionShift,
+  Announcement,
+  ArticleComment,
+  Assignment,
+  AssignmentComment,
+  AssignmentFileAttachment,
+  AssignmentRubricCriterion,
+  AssignmentSubmission,
+  AuditLog,
+  BookLoan,
+  Course,
+  EditorialRole,
+  Enrollment,
+  EntityCode,
+  EntityConfig,
+  ExamSchedule,
+  GradeRecord,
+  LibraryResource,
+  ModuleId,
+  PaymentRecord,
+  PlatformConfig,
+  Professor,
+  Program,
+  RolePermissionsMap,
+  RoomTimetableEntry,
+  ScopeEntity,
+  Student,
+  StudentStatus,
+  ThesisDefense,
+  UserAccount,
+  UserInvitation,
+  UserRole,
+} from '../types/academic';
+import {
+  createAdmissionSeedData,
+  DEFAULT_ROLE_PERMISSIONS,
+} from '../data/seedData';
+import {
+  ADMISSION_MAX_CANDIDATURES,
+  ADMISSION_PASS_THRESHOLD,
+} from '../data/admissionRefData';
+import {
+  ParsedCourseImportRow,
+  ParsedStudentImportRow,
+  ParsedTimetableImportRow,
+} from './excelHelper';
+import {
+  acceptInvitationViaApi,
+  ApiAuthUser,
+  ApiInvitePayload,
+  ApiUserInvitation,
+  bulkInviteUsersViaApi,
+  clearAuthTokens,
+  fetchInvitationsViaApi,
+  firstLoginPasswordViaApi,
+  googleAuthViaApi,
+  hasAuthToken,
+  inviteUserViaApi,
+  IS_BACKEND_API_MODE,
+  loginViaApi,
+  resendInvitationViaApi,
+  revokeInvitationViaApi,
+  verifyInvitationTokenViaApi,
+  verifyTwoFactorViaApi,
+} from './apiClient';
+import {
+  assignAdmissionRoomApi,
+  createAdmissionRoomApi,
+  deleteAdmissionApplicationApi,
+  deleteAdmissionDraftApi,
+  deleteAdmissionRoomApi,
+  fetchAllAdmissionData,
+  immatriculateFromAdmissionApi,
+  saveAdmissionDraftApi,
+  saveAdmissionResultApi,
+  submitAdmissionApplicationApi,
+  toggleEntityAdmissionOpenApi,
+  upsertAdmissionProfileApi,
+  validateOrRejectAdmissionApi,
+} from './admissionApi';
+
+const STORAGE_KEY = 'gp7_ueh_state_v1';
+const AUTH_STORAGE_KEY = 'gp7_ueh_auth_v1';
+const TAB_SESSION_KEY = 'gp7_ueh_tab_entered_v1';
+
+function createEmptyBackendState(): InitialDatabaseState {
+  return {
+    platformConfig: { ...DEFAULT_PLATFORM_CONFIG },
+    entityConfigs: JSON.parse(JSON.stringify(DEFAULT_ENTITY_CONFIGS)),
+    programs: [],
+    professors: [],
+    courses: [],
+    periods: [],
+    students: [],
+    grades: [],
+    enrollments: [],
+    payments: [],
+    theses: [],
+    acts: [],
+    movements: [],
+    exams: [],
+    timetables: [],
+    auditLogs: [],
+    announcements: [],
+    notifications: [],
+    admissions: [],
+    admissionProfiles: [],
+    admissionApplications: [],
+    admissionDrafts: [],
+    admissionRooms: [],
+    admissionAuditLogs: [],
+    assignments: [],
+    assignmentSubmissions: [],
+    libraryResources: [],
+    bookLoans: [],
+    academicArticles: [],
+    articleComments: [],
+    users: [],
+    invitations: [],
+    rolePermissions: JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS)),
+  };
+}
+
+function mapApiUserToAccount(u: ApiAuthUser): UserAccount {
+  return {
+    id: u.id,
+    nomComplet: u.nom_complet,
+    email: u.email,
+    role: u.role as UserRole,
+    entityId: (u.entity_id || 'DREG') as ScopeEntity,
+    linkedStudentId: u.linked_student_id || undefined,
+    linkedProfessorId: u.linked_professor_id || undefined,
+    actif: u.actif,
+    doubleFacteurActive: u.double_facteur_active,
+    doitChangerMotDePasse: u.doit_changer_mot_de_passe,
+    roleEditorial: (u.role_editorial as EditorialRole) || 'LECTEUR',
+    dernierAcces: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    pinCode: '2025',
+  };
+}
+
+function mapApiInvitation(inv: ApiUserInvitation, activationLink?: string): UserInvitation {
+  return {
+    id: inv.id,
+    userId: inv.user_id,
+    email: inv.email,
+    nomComplet: inv.nom_complet || '',
+    role: inv.role as UserRole,
+    entityId: (inv.entity_id || 'FAMV') as ScopeEntity,
+    titrePoste: inv.titre_poste || '',
+    roleEditorial: (inv.role_editorial as EditorialRole) || 'LECTEUR',
+    status: inv.status,
+    invitedByName: inv.invited_by_name || '',
+    expiresAt: inv.expires_at,
+    acceptedAt: inv.accepted_at || undefined,
+    revokedAt: inv.revoked_at || undefined,
+    emailSent: Boolean(inv.email_sent),
+    emailError: inv.email_error || undefined,
+    createdAt: inv.created_at,
+    activationLink,
+  };
+}
+
+function extractInviteTokenFromLocation(): string | null {
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const q = searchParams.get('invite');
+    if (q && q.trim().length >= 12) return q.trim();
+    if (window.location.hash && window.location.hash.includes('invite=')) {
+      const hashQuery = window.location.hash.replace(/^#/, '');
+      const hp = new URLSearchParams(hashQuery);
+      const h = hp.get('invite');
+      if (h && h.trim().length >= 12) return h.trim();
+    }
+  } catch {
+    // Ignorer
+  }
+  return null;
+}
+
+function generateSecureInviteToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export type PublicView = 'landing' | 'login' | 'app';
+
+export interface ToastItem {
+  id: string;
+  titre: string;
+  message?: string;
+  type: 'SUCCES' | 'INFO' | 'ALERTE' | 'ERREUR';
+}
+
+interface GP7ContextValue {
+  db: InitialDatabaseState;
+  activeScope: ScopeEntity;
+  setActiveScope: (scope: ScopeEntity) => void;
+  activePeriodCode: string;
+  setActivePeriodCode: (code: string) => void;
+  activeModule: ModuleId;
+  setActiveModule: (module: ModuleId) => void;
+  recentModules: ModuleId[];
+  activeRole: UserRole;
+  switchRole: (role: UserRole) => void;
+  currentUser: UserAccount;
+  isSignedOut: boolean;
+  isAuthenticated: boolean;
+  publicView: PublicView;
+  openPublicLanding: () => void;
+  openLoginScreen: () => void;
+  enterWorkspace: () => void;
+  authenticateCredentials: (params: {
+    identifier: string;
+    password: string;
+    remember: boolean;
+  }) => Promise<{
+    ok: boolean;
+    requires2FA?: boolean;
+    requiresPasswordChange?: boolean;
+    user?: UserAccount;
+    message?: string;
+  }>;
+  completeFirstLoginPasswordChange: (
+    userId: string,
+    newPassword: string,
+    remember: boolean
+  ) => Promise<{
+    ok: boolean;
+    requires2FA?: boolean;
+    user?: UserAccount;
+    message?: string;
+  }>;
+  completeTwoFactorLogin: (
+    userId: string,
+    code: string,
+    remember: boolean
+  ) => Promise<{ ok: boolean; message?: string }>;
+  authenticateWithGoogle: (params: {
+    googleEmail: string;
+    googleName?: string;
+    fallbackRole?: UserRole;
+    fallbackEntity?: ScopeEntity;
+    remember: boolean;
+  }) => Promise<{
+    ok: boolean;
+    requires2FA?: boolean;
+    user?: UserAccount;
+    message?: string;
+  }>;
+  quickDemoLogin: (role: UserRole, remember?: boolean) => void;
+  activeInviteToken: string | null;
+  openInviteActivation: (token: string) => void;
+  clearInviteToken: () => void;
+  verifyInviteToken: (token: string) => Promise<{
+    valid: boolean;
+    detail?: string;
+    invitation?: {
+      id: string;
+      email: string;
+      nomComplet: string;
+      role: UserRole;
+      entityId: ScopeEntity;
+      titrePoste?: string;
+      expiresAt: string;
+    };
+  }>;
+  acceptInviteToken: (params: {
+    token: string;
+    newPassword: string;
+    nomComplet?: string;
+    remember?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    requires2FA?: boolean;
+    user?: UserAccount;
+    message?: string;
+  }>;
+  signOut: () => void;
+  signInAsUser: (userId: string) => void;
+  updateCurrentUserProfile: (patch: Partial<UserAccount>) => void;
+  deleteCurrentUserAccount: () => void;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
+  isLocked: boolean;
+  setIsLocked: (locked: boolean) => void;
+  isCommandOpen: boolean;
+  setIsCommandOpen: (open: boolean) => void;
+  isTourOpen: boolean;
+  setIsTourOpen: (open: boolean) => void;
+  selectedStudentIdForDrawer: string | null;
+  setSelectedStudentIdForDrawer: (id: string | null) => void;
+  toasts: ToastItem[];
+  pushToast: (toast: Omit<ToastItem, 'id'>) => void;
+  dismissToast: (id: string) => void;
+  canAccessModule: (module: ModuleId) => boolean;
+  // Moteur de terminologie dynamique et contextuelle
+  terminologyContext: TerminologyContext;
+  getModuleMeta: (moduleId: ModuleId, overrideRole?: UserRole) => ContextualModuleMeta;
+  getGroupLabel: (groupKey: NavGroupKey) => string;
+  terms: ContextualVocabulary;
+  // Actions métier
+  verifyStudentDossier: (studentId: string) => void;
+  validateStudentPayment: (studentId: string, montantHTG?: number) => { ok: boolean; message: string };
+  saveEnrollment: (params: {
+    studentId: string;
+    programId: string;
+    periodId: string;
+    coursObligatoiresIds: string[];
+    coursOptionnelsIds: string[];
+    creditsInscrits: number;
+  }) => { ok: boolean; enrollment?: Enrollment; message: string };
+  updateGradeWithAudit: (params: {
+    studentId: string;
+    courseId: string;
+    periodId: string;
+    noteIntra: number;
+    noteFinal: number;
+    noteReprise?: number | null;
+    motif?: string;
+  }) => void;
+  bulkImportGrades: (
+    rows: Array<{
+      studentId: string;
+      courseId: string;
+      periodId: string;
+      noteIntra: number;
+      noteFinal: number;
+    }>
+  ) => void;
+  publishPeriodGrades: (periodId: string, statut: 'BROUILLON' | 'VALIDE' | 'PUBLIE') => void;
+  issueAcademicAct: (params: {
+    studentId: string;
+    type: ActType;
+    periodId: string;
+    moyenneGenerale?: number;
+    mention?: string;
+  }) => AcademicAct | null;
+  revokeAcademicAct: (actId: string) => void;
+  updateStudentStatus: (studentId: string, newStatus: StudentStatus, motif: string) => void;
+  promoteStudentsBulk: (studentIds: string[], newLevel: string) => void;
+  addMovement: (movement: Omit<AcademicMovement, 'id'>) => void;
+  processMovement: (movementId: string, statut: 'APPROUVE' | 'REFUSE') => void;
+  updateEntityConfig: (entityId: EntityCode, patch: Partial<EntityConfig>) => void;
+  createEntity: (input: {
+    code: string;
+    sigle: string;
+    nomComplet: string;
+    systeme: AcademicSystem;
+    adresse: string;
+    telephone: string;
+    email: string;
+    doyen: string;
+    registraireEntite: string;
+    seuilSucces: number;
+    seuilRepriseMin: number;
+    noteEliminatoire: number;
+    creditsRequisNiveau: number;
+    maxReprisesParCours: number;
+    fraisScolariteAnnuelHTG: number;
+    programmeInitialCode?: string;
+    programmeInitialNom?: string;
+    couleurAccent?: string;
+    deviseEntite?: string;
+  }) => { ok: boolean; entityId?: EntityCode; message: string };
+  updatePlatformConfig: (patch: Partial<PlatformConfig>) => boolean;
+  resetPlatformConfig: () => boolean;
+  togglePeriodFlags: (
+    periodId: string,
+    patch: Partial<Pick<AcademicPeriod, 'inscriptionOuverte' | 'modificationChoixOuverte' | 'notesPubliees' | 'statut'>>
+  ) => void;
+  addCourse: (course: Omit<Course, 'id'>) => void;
+  addProgram: (program: Omit<Program, 'id'>) => void;
+  addExam: (exam: Omit<ExamSchedule, 'id'>) => void;
+  addTimetableEntry: (entry: Omit<RoomTimetableEntry, 'id'>) => void;
+  addThesis: (thesis: Omit<ThesisDefense, 'id'>) => void;
+  assignProfessorToCourse: (courseId: string, professorId: string) => void;
+  importAdmissionAsStudent: (admissionId: string) => Student | null;
+  // Module Concours & Admissions UEH (issu d'Admission_UEH)
+  upsertAdmissionProfile: (
+    profile: AdmissionCandidateProfile
+  ) => Promise<{ ok: boolean; profile?: AdmissionCandidateProfile; message: string }>;
+  saveAdmissionDraft: (input: {
+    candidatId: string;
+    entityId: EntityCode;
+    optionNom: string;
+    anneeAcademique: string;
+    horaire: AdmissionShift;
+    seq: string;
+    till: string;
+    dateDepot: string;
+  }) => Promise<{ ok: boolean; draft?: AdmissionDraft; message: string }>;
+  deleteAdmissionDraft: (draftId: string) => Promise<void>;
+  submitAdmissionApplication: (input: {
+    candidatId: string;
+    entityId: EntityCode;
+    optionNom: string;
+    anneeAcademique: string;
+    horaire: AdmissionShift;
+    seq: string;
+    till: string;
+    dateDepot: string;
+    recuPaiementNom?: string;
+    recuPaiementDataUrl?: string;
+    draftId?: string;
+  }) => Promise<{ ok: boolean; application?: AdmissionApplication; message: string }>;
+  deleteAdmissionApplication: (
+    applicationId: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  validateOrRejectAdmission: (
+    applicationId: string,
+    statut: AdmissionApplicationStatus,
+    motifRejet?: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  assignAdmissionRoom: (
+    applicationId: string,
+    salleId: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  createAdmissionRoom: (input: {
+    entityId: EntityCode;
+    nom: string;
+    capacite: number;
+    horaire: AdmissionShift;
+  }) => Promise<{ ok: boolean; message: string }>;
+  deleteAdmissionRoom: (roomId: string) => Promise<{ ok: boolean; message: string }>;
+  toggleEntityAdmissionOpen: (
+    entityId: EntityCode,
+    open: boolean,
+    horaires?: AdmissionShift[]
+  ) => Promise<{ ok: boolean; message: string }>;
+  updateEntityAdmissionOptions: (
+    entityId: EntityCode,
+    options: string[]
+  ) => Promise<{ ok: boolean; message: string }>;
+  saveAdmissionResult: (
+    applicationId: string,
+    epreuves: AdmissionExamSubjectScore[],
+    publie: boolean
+  ) => Promise<{ ok: boolean; message: string }>;
+  immatriculateFromAdmission: (
+    applicationId: string
+  ) => Promise<{ ok: boolean; student?: Student; message: string }>;
+  addManualStudent: (input: {
+    nom: string;
+    prenom: string;
+    sexe: 'M' | 'F';
+    nif: string;
+    cin: string;
+    dateNaissance: string;
+    lieuNaissance: string;
+    email?: string;
+    telephone?: string;
+    adresse?: string;
+    entityId: EntityCode;
+    programId: string;
+    niveauActuel: string;
+    promotion: string;
+    statut: StudentStatus;
+    fraisAcquittes: boolean;
+    verificationDossierEffectuee: boolean;
+    sourceAdmission?: string;
+  }) => { ok: boolean; student?: Student; message: string };
+  addAnnouncement: (ann: Omit<Announcement, 'id' | 'datePublication'>) => void;
+  markAllNotificationsRead: () => void;
+  updateUserRolePermissions: (role: UserRole, modules: ModuleId[]) => void;
+  toggleUserActive: (userId: string) => void;
+  toggleUserForcePasswordChange: (userId: string) => void;
+  updateUserEditorialRole: (userId: string, roleEditorial: EditorialRole) => void;
+  createUser: (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => void;
+  hydrateInvitationsFromApi: () => Promise<void>;
+  inviteUser: (input: {
+    email: string;
+    role: UserRole;
+    entityId?: ScopeEntity;
+    nomComplet?: string;
+    titrePoste?: string;
+    roleEditorial?: EditorialRole;
+    expiresInDays?: number;
+  }) => Promise<{
+    ok: boolean;
+    invitation?: UserInvitation;
+    activationLink?: string;
+    message: string;
+  }>;
+  bulkInviteUsers: (
+    items: Array<{
+      email: string;
+      role: UserRole;
+      entityId?: ScopeEntity;
+      nomComplet?: string;
+      titrePoste?: string;
+      roleEditorial?: EditorialRole;
+      expiresInDays?: number;
+    }>
+  ) => Promise<{
+    ok: boolean;
+    sentCount: number;
+    errorCount: number;
+    errors: Array<{ email: string; detail: string }>;
+    message: string;
+  }>;
+  resendUserInvitation: (invitationId: string) => Promise<{
+    ok: boolean;
+    activationLink?: string;
+    message: string;
+  }>;
+  revokeUserInvitation: (invitationId: string) => Promise<{
+    ok: boolean;
+    message: string;
+  }>;
+  // Paiements numériques locaux (MonCash / NatCash)
+  processDigitalPayment: (params: {
+    studentId: string;
+    modePaiement: 'MONCASH' | 'NATCASH';
+    numeroTelephone: string;
+    montantHTG?: number;
+  }) => { ok: boolean; referenceBordereau?: string; message: string };
+  // Devoirs & remises (workflow Google Classroom)
+  createAssignment: (input: {
+    courseId: string;
+    titre: string;
+    theme?: string;
+    typeTravail?: Assignment['typeTravail'];
+    description: string;
+    consignes: string;
+    dateLimite: string;
+    heureLimite?: string;
+    baremeMax: number;
+    autoriserRemiseTardive?: boolean;
+    ressourceNom?: string;
+    attachments?: AssignmentFileAttachment[];
+    rubric?: AssignmentRubricCriterion[];
+  }) => { ok: boolean; assignmentId?: string; message: string };
+  updateAssignment: (input: {
+    assignmentId: string;
+    titre: string;
+    theme?: string;
+    typeTravail?: Assignment['typeTravail'];
+    description: string;
+    consignes: string;
+    dateLimite: string;
+    heureLimite?: string;
+    baremeMax: number;
+    autoriserRemiseTardive?: boolean;
+    attachments?: AssignmentFileAttachment[];
+    rubric?: AssignmentRubricCriterion[];
+  }) => { ok: boolean; message: string };
+  submitAssignment: (input: {
+    assignmentId: string;
+    studentId: string;
+    contenuReponse: string;
+    fichierNom?: string;
+    files?: AssignmentFileAttachment[];
+  }) => { ok: boolean; message: string };
+  unsubmitAssignment: (assignmentId: string, studentId: string) => { ok: boolean; message: string };
+  gradeAssignmentSubmission: (input: {
+    submissionId: string;
+    note: number;
+    commentaireProf: string;
+    rubricScores?: Record<string, number>;
+    returnToStudent?: boolean;
+  }) => { ok: boolean; message: string };
+  returnAssignmentGradesBulk: (
+    assignmentId: string,
+    submissionIds?: string[]
+  ) => { ok: boolean; count: number; message: string };
+  addAssignmentComment: (input: {
+    assignmentId: string;
+    scope: 'CLASSE' | 'PRIVE';
+    studentId?: string;
+    contenu: string;
+  }) => { ok: boolean; message: string };
+  toggleAssignmentStatus: (assignmentId: string) => void;
+  // Bibliothèque & emprunts
+  addLibraryResource: (input: Omit<LibraryResource, 'id' | 'exemplairesDisponibles'>) => { ok: boolean; message: string };
+  borrowLibraryResource: (resourceId: string, studentId: string) => { ok: boolean; message: string };
+  returnBookLoan: (loanId: string) => void;
+  // Articles & commentaires (système éditorial)
+  createAcademicArticle: (input: {
+    entityId: EntityCode;
+    titre: string;
+    categorie: AcademicArticle['categorie'];
+    resume: string;
+    contenu: string;
+    statut: 'BROUILLON' | 'PUBLIE';
+  }) => { ok: boolean; message: string };
+  toggleArticleStatus: (articleId: string) => void;
+  addArticleComment: (articleId: string, contenu: string) => { ok: boolean; message: string };
+  // Imports en masse Excel
+  bulkImportStudents: (rows: ParsedStudentImportRow[]) => { added: number; skipped: number; message: string };
+  bulkImportCourses: (rows: ParsedCourseImportRow[]) => { added: number; skipped: number; message: string };
+  bulkImportTimetables: (rows: ParsedTimetableImportRow[]) => { added: number; skipped: number; message: string };
+  logAudit: (entry: Omit<AuditLog, 'id' | 'horodatage'>) => void;
+  resetDemoData: () => void;
+}
+
+const GP7Context = createContext<GP7ContextValue | null>(null);
+
+export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [db, setDb] = useState<InitialDatabaseState>(() => {
+    if (IS_BACKEND_API_MODE) {
+      return createEmptyBackendState();
+    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as InitialDatabaseState;
+        const isFirstExpansionMigration = !Array.isArray(parsed.assignments);
+        if (parsed.rolePermissions) {
+          (Object.keys(parsed.rolePermissions) as UserRole[]).forEach((r) => {
+            const list = parsed.rolePermissions[r] || [];
+            if (!list.includes('profile')) {
+              parsed.rolePermissions[r] = [...list, 'profile'];
+            }
+            if (isFirstExpansionMigration) {
+              const defaultsForRole = DEFAULT_ROLE_PERMISSIONS[r] || [];
+              (['assignments', 'library', 'articles', 'printable_sheets'] as ModuleId[]).forEach(
+                (mod) => {
+                  if (
+                    defaultsForRole.includes(mod) &&
+                    !parsed.rolePermissions[r].includes(mod)
+                  ) {
+                    parsed.rolePermissions[r] = [...parsed.rolePermissions[r], mod];
+                  }
+                }
+              );
+            }
+          });
+          if (
+            parsed.rolePermissions.DOYEN &&
+            !parsed.rolePermissions.DOYEN.includes('constants')
+          ) {
+            parsed.rolePermissions.DOYEN = [
+              ...parsed.rolePermissions.DOYEN,
+              'constants',
+            ];
+          }
+          if (
+            parsed.rolePermissions.ADMIN &&
+            !parsed.rolePermissions.ADMIN.includes('platform_config')
+          ) {
+            parsed.rolePermissions.ADMIN = [
+              ...parsed.rolePermissions.ADMIN,
+              'platform_config',
+            ];
+          }
+          (['REGISTRAIRE_CENTRAL', 'DOYEN', 'SECRETARIAT', 'PROFESSEUR', 'ETUDIANT', 'AUDITEUR'] as UserRole[]).forEach(
+            (r) => {
+              if (parsed.rolePermissions[r]?.includes('platform_config')) {
+                parsed.rolePermissions[r] = parsed.rolePermissions[r].filter(
+                  (m) => m !== 'platform_config'
+                );
+              }
+            }
+          );
+        }
+        if (isFirstExpansionMigration) {
+          const fallbackSeed = createSeedData();
+          parsed.assignments = fallbackSeed.assignments;
+          parsed.assignmentSubmissions = fallbackSeed.assignmentSubmissions;
+          parsed.libraryResources = fallbackSeed.libraryResources;
+          parsed.bookLoans = fallbackSeed.bookLoans;
+          parsed.academicArticles = fallbackSeed.academicArticles;
+          parsed.articleComments = fallbackSeed.articleComments;
+          if (!parsed.users?.some((u) => u.id === 'USR-INVITE-PROF')) {
+            const invite = fallbackSeed.users.find((u) => u.id === 'USR-INVITE-PROF');
+            if (invite) parsed.users = [...(parsed.users || []), invite];
+          }
+        }
+        const isFirstAdmissionMigration = !Array.isArray(parsed.admissionApplications);
+        if (isFirstAdmissionMigration) {
+          const admSeed = createAdmissionSeedData({
+            entities: Object.keys(parsed.entityConfigs || DEFAULT_ENTITY_CONFIGS),
+            firstFamvStudent: (parsed.students || []).find((s) => s.entityId === 'FAMV'),
+            programs: parsed.programs || [],
+          });
+          parsed.admissionProfiles = admSeed.admissionProfiles;
+          parsed.admissionApplications = admSeed.admissionApplications;
+          parsed.admissionDrafts = admSeed.admissionDrafts;
+          parsed.admissionRooms = admSeed.admissionRooms;
+          parsed.admissionAuditLogs = admSeed.admissionAuditLogs;
+          if (parsed.rolePermissions) {
+            (Object.keys(parsed.rolePermissions) as UserRole[]).forEach((r) => {
+              const defaultsForRole = DEFAULT_ROLE_PERMISSIONS[r] || [];
+              if (
+                defaultsForRole.includes('admissions') &&
+                !parsed.rolePermissions[r].includes('admissions')
+              ) {
+                parsed.rolePermissions[r] = [...parsed.rolePermissions[r], 'admissions'];
+              }
+            });
+          }
+        }
+        parsed.users = (parsed.users || []).map((u) => ({
+          ...u,
+          roleEditorial:
+            u.roleEditorial ||
+            (u.role === 'ADMIN' || u.role === 'REGISTRAIRE_CENTRAL' || u.role === 'DOYEN'
+              ? 'EDITEUR'
+              : u.role === 'PROFESSEUR'
+                ? 'AUTEUR'
+                : 'LECTEUR'),
+        }));
+        parsed.platformConfig = {
+          ...DEFAULT_PLATFORM_CONFIG,
+          ...(parsed.platformConfig || {}),
+        };
+        if (parsed.entityConfigs) {
+          Object.keys(parsed.entityConfigs).forEach((code) => {
+            const baseDefault = DEFAULT_ENTITY_CONFIGS[code] || {};
+            parsed.entityConfigs[code] = {
+              ...baseDefault,
+              ...parsed.entityConfigs[code],
+              inscriptionAdmissionOuverte:
+                parsed.entityConfigs[code].inscriptionAdmissionOuverte ?? true,
+              horairesAdmission: parsed.entityConfigs[code].horairesAdmission || ['AM', 'PM'],
+            };
+          });
+        }
+        parsed.invitations = Array.isArray(parsed.invitations)
+          ? parsed.invitations
+          : [];
+        return parsed;
+      }
+    } catch {
+      // Ignorer erreur stockage et recréer les données de démonstration
+    }
+    return createSeedData();
+  });
+
+  const initialAuth = useMemo(() => {
+    if (IS_BACKEND_API_MODE) {
+      return {
+        authenticated: false,
+        userId: '',
+        role: 'ETUDIANT' as UserRole,
+        remember: false,
+      };
+    }
+    try {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          authenticated?: boolean;
+          userId?: string;
+          role?: UserRole;
+          remember?: boolean;
+        };
+        if (parsed.authenticated && parsed.userId) {
+          return {
+            authenticated: true,
+            userId: parsed.userId,
+            role: parsed.role || ('ADMIN' as UserRole),
+            remember: Boolean(parsed.remember),
+          };
+        }
+      }
+    } catch {
+      // Ignorer erreur stockage auth
+    }
+    return {
+      authenticated: false,
+      userId: 'USR-ADMIN',
+      role: 'ADMIN' as UserRole,
+      remember: false,
+    };
+  }, []);
+
+  const initialScope = useMemo<ScopeEntity>(() => {
+    const matched = db.users.find((u) => u.id === initialAuth.userId);
+    if (matched) return matched.entityId;
+    if (
+      initialAuth.role === 'ADMIN' ||
+      initialAuth.role === 'REGISTRAIRE_CENTRAL' ||
+      initialAuth.role === 'AUDITEUR'
+    ) {
+      return 'DREG';
+    }
+    return 'FAMV';
+  }, [db.users, initialAuth.userId, initialAuth.role]);
+
+  const [activeScope, setActiveScope] = useState<ScopeEntity>(initialScope);
+  const [activePeriodCode, setActivePeriodCode] = useState<string>(
+    () => db.platformConfig?.anneeAcademiqueActive || '2025-2026'
+  );
+  const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
+  const [recentModules, setRecentModules] = useState<ModuleId[]>(['dashboard']);
+  const [activeRole, setActiveRole] = useState<UserRole>(initialAuth.role);
+  const [activeUserId, setActiveUserId] = useState<string>(initialAuth.userId);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
+    initialAuth.authenticated
+  );
+  const [publicView, setPublicView] = useState<PublicView>(() => {
+    if (!initialAuth.authenticated) return 'landing';
+    try {
+      if (sessionStorage.getItem(TAB_SESSION_KEY) === '1') {
+        return 'app';
+      }
+    } catch {
+      // Ignorer
+    }
+    return 'landing';
+  });
+  const [isSignedOut, setIsSignedOut] = useState<boolean>(
+    !initialAuth.authenticated
+  );
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [isCommandOpen, setIsCommandOpen] = useState<boolean>(false);
+  const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
+  const [selectedStudentIdForDrawer, setSelectedStudentIdForDrawer] = useState<
+    string | null
+  >(null);
+  const [activeInviteToken, setActiveInviteToken] = useState<string | null>(() =>
+    extractInviteTokenFromLocation()
+  );
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveInviteToken(extractInviteTokenFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (IS_BACKEND_API_MODE) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    } catch {
+      // Quota localStorage dépassé si des fichiers volumineux sont attachés
+      setToasts((prev) => {
+        if (prev.some((t) => t.titre === 'Espace de stockage saturé')) return prev;
+        return [
+          ...prev.slice(-2),
+          {
+            id: `TST-QUOTA-${Date.now()}`,
+            titre: 'Espace de stockage saturé',
+            message:
+              'Certains fichiers volumineux dépassent le quota du navigateur. Privilégiez des fichiers plus légers (< 2 Mo).',
+            type: 'ALERTE',
+          },
+        ];
+      });
+    }
+  }, [db]);
+
+  const hydrateAdmissionsFromApi = async () => {
+    if (!IS_BACKEND_API_MODE || !hasAuthToken()) return;
+    try {
+      const remote = await fetchAllAdmissionData();
+      setDb((prev) => {
+        const nextConfigs = { ...prev.entityConfigs };
+        Object.entries(remote.entityAdmissionSettings || {}).forEach(([code, s]) => {
+          if (nextConfigs[code]) {
+            nextConfigs[code] = {
+              ...nextConfigs[code],
+              inscriptionAdmissionOuverte: s.inscriptionAdmissionOuverte,
+              horairesAdmission: s.horairesAdmission,
+              optionsAdmission: s.optionsAdmission,
+            };
+          }
+        });
+        return {
+          ...prev,
+          entityConfigs: nextConfigs,
+          admissionProfiles: remote.profiles,
+          admissionApplications: remote.applications,
+          admissionRooms: remote.rooms,
+          admissionDrafts: remote.drafts,
+          admissionAuditLogs: remote.auditLogs,
+        };
+      });
+    } catch (err) {
+      pushToast({
+        titre: 'Synchronisation API Admissions',
+        message: err instanceof Error ? err.message : 'Erreur de chargement depuis Django.',
+        type: 'ALERTE',
+      });
+    }
+  };
+
+  const hydrateInvitationsFromApi = async () => {
+    if (!IS_BACKEND_API_MODE || !hasAuthToken()) return;
+    try {
+      const list = await fetchInvitationsViaApi();
+      setDb((prev) => ({
+        ...prev,
+        invitations: list.map((item) => mapApiInvitation(item)),
+      }));
+    } catch {
+      // Les profils sans droit d'invitation (étudiant, professeur, auditeur) ignorent silencieusement
+    }
+  };
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, []);
+
+  const currentUser = useMemo<UserAccount>(() => {
+    const byId = db.users.find((u) => u.id === activeUserId);
+    if (byId) return byId;
+    const byRole = db.users.find((u) => u.role === activeRole);
+    if (byRole) return byRole;
+    if (db.users[0]) return db.users[0];
+    return {
+      id: 'USR-SESSION-CLOSED',
+      nomComplet: 'Session fermée',
+      email: 'session@ueh.edu.ht',
+      role: activeRole,
+      entityId: 'DREG',
+      actif: false,
+      doubleFacteurActive: false,
+      dernierAcces: '—',
+      pinCode: '2025',
+    };
+  }, [db.users, activeUserId, activeRole]);
+
+  const pushToast = (toast: Omit<ToastItem, 'id'>) => {
+    const id = `TST-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  };
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const setActiveModule = (mod: ModuleId) => {
+    setActiveModuleState(mod);
+    setRecentModules((prev) =>
+      [mod, ...prev.filter((m) => m !== mod)].slice(0, 3)
+    );
+  };
+
+  const canAccessModule = (module: ModuleId): boolean => {
+    const allowed = db.rolePermissions[activeRole] || [];
+    return allowed.includes(module);
+  };
+
+  const switchRole = (role: UserRole) => {
+    setActiveRole(role);
+    setIsSignedOut(false);
+    setIsLocked(false);
+    const matchedUser =
+      db.users.find((u) => u.role === role && u.actif) ||
+      db.users.find((u) => u.role === role);
+    if (matchedUser) {
+      setActiveUserId(matchedUser.id);
+      if (matchedUser.entityId !== 'DREG') {
+        setActiveScope(matchedUser.entityId);
+      }
+    }
+    const allowed = db.rolePermissions[role] || ['dashboard'];
+    if (!allowed.includes(activeModule)) {
+      setActiveModule('dashboard');
+    }
+    pushToast({
+      titre: `Profil actif : ${matchedUser?.nomComplet || role}`,
+      message: 'Les menus, données visibles et droits d’action ont été adaptés.',
+      type: 'INFO',
+    });
+  };
+
+  const persistAuthSession = (
+    authenticated: boolean,
+    userId: string,
+    role: UserRole,
+    remember: boolean
+  ) => {
+    if (IS_BACKEND_API_MODE) return;
+    try {
+      if (authenticated && remember) {
+        localStorage.setItem(
+          AUTH_STORAGE_KEY,
+          JSON.stringify({ authenticated: true, userId, role, remember: true })
+        );
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+      if (authenticated) {
+        sessionStorage.setItem(TAB_SESSION_KEY, '1');
+      } else {
+        sessionStorage.removeItem(TAB_SESSION_KEY);
+      }
+    } catch {
+      // Ignorer erreurs de stockage navigateur
+    }
+  };
+
+  const finalizeSessionForUser = (user: UserAccount, remember: boolean) => {
+    setActiveUserId(user.id);
+    setActiveRole(user.role);
+    if (user.entityId !== 'DREG') {
+      setActiveScope(user.entityId);
+    } else {
+      setActiveScope('DREG');
+    }
+    setActiveModuleState('dashboard');
+    setIsAuthenticated(true);
+    setIsSignedOut(false);
+    setIsLocked(false);
+    setPublicView('app');
+    persistAuthSession(true, user.id, user.role, remember);
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === user.id ? { ...u, dernierAcces: nowStamp().slice(0, 16) } : u
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: user.nomComplet,
+          role: user.role,
+          entityId: user.entityId,
+          module: 'profile',
+          action: 'Ouverture de session GP7 Web',
+          cible: user.email,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: `Bienvenue, ${user.nomComplet}`,
+      message: 'Session ouverte avec succès.',
+      type: 'SUCCES',
+    });
+  };
+
+  const openPublicLanding = () => {
+    setPublicView('landing');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openLoginScreen = () => {
+    setPublicView('login');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const enterWorkspace = () => {
+    if (isAuthenticated) {
+      try {
+        sessionStorage.setItem(TAB_SESSION_KEY, '1');
+      } catch {
+        // Ignorer
+      }
+      setPublicView('app');
+    } else {
+      setPublicView('login');
+    }
+  };
+
+  const authenticateCredentials: GP7ContextValue['authenticateCredentials'] = async ({
+    identifier,
+    password,
+    remember,
+  }) => {
+    const cleanId = identifier.trim().toLowerCase();
+    const cleanPass = password.trim();
+
+    if (!cleanId) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir votre identifiant (code étudiant, NIF, CIN ou courriel).',
+      };
+    }
+    if (!cleanPass) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir votre mot de passe.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await loginViaApi(identifier.trim(), cleanPass);
+        if (!res.user) {
+          return { ok: false, message: 'Réponse d’authentification invalide.' };
+        }
+        const mappedUser = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mappedUser, ...prev.users.filter((u) => u.id !== mappedUser.id)],
+        }));
+        if (res.requiresPasswordChange) {
+          return { ok: true, requiresPasswordChange: true, user: mappedUser };
+        }
+        if (res.requires2FA) {
+          return { ok: true, requires2FA: true, user: mappedUser };
+        }
+        finalizeSessionForUser(mappedUser, remember);
+        void hydrateAdmissionsFromApi();
+        void hydrateInvitationsFromApi();
+        return { ok: true, requires2FA: false, user: mappedUser };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Échec de connexion au serveur Django.',
+        };
+      }
+    }
+
+    // Rechercher d'abord dans les comptes utilisateurs directs (courriel ou identifiant)
+    let matchedUser = db.users.find(
+      (u) =>
+        u.email.toLowerCase() === cleanId ||
+        u.id.toLowerCase() === cleanId
+    );
+
+    // Sinon rechercher via un dossier étudiant (code étudiant, NIF, CIN ou courriel)
+    if (!matchedUser) {
+      const matchedStudent = db.students.find(
+        (s) =>
+          s.codeEtudiant.toLowerCase() === cleanId ||
+          s.nif.toLowerCase() === cleanId ||
+          s.cin.toLowerCase() === cleanId ||
+          s.email.toLowerCase() === cleanId
+      );
+      if (matchedStudent) {
+        matchedUser =
+          db.users.find((u) => u.linkedStudentId === matchedStudent.id) ||
+          db.users.find((u) => u.role === 'ETUDIANT');
+      }
+    }
+
+    if (!matchedUser) {
+      return {
+        ok: false,
+        message:
+          'Aucun compte GP7 Web actif ne correspond à cet identifiant. Vérifiez votre saisie ou utilisez un accès de démonstration.',
+      };
+    }
+
+    if (!matchedUser.actif) {
+      return {
+        ok: false,
+        message:
+          'Ce compte est actuellement désactivé. Contactez la Direction du Bureau du Registraire.',
+      };
+    }
+
+    const expectedPin = matchedUser.pinCode || '2025';
+    const validPasswords = matchedUser.motDePassePerso
+      ? [matchedUser.motDePassePerso]
+      : [expectedPin, 'GP7@2025', 'UEH2025', 'gp7web2025'];
+    if (!validPasswords.includes(cleanPass)) {
+      return {
+        ok: false,
+        message: matchedUser.motDePassePerso
+          ? 'Mot de passe incorrect. Veuillez saisir votre mot de passe personnalisé.'
+          : 'Mot de passe incorrect. Pour la démonstration, utilisez « GP7@2025 » ou le code PIN « 2025 ».',
+      };
+    }
+
+    if (
+      matchedUser.doitChangerMotDePasse &&
+      db.platformConfig.exigerChangementMdpPremiereConnexion
+    ) {
+      return {
+        ok: true,
+        requiresPasswordChange: true,
+        user: matchedUser,
+      };
+    }
+
+    const isSensitiveRole =
+      matchedUser.role === 'ADMIN' ||
+      matchedUser.role === 'REGISTRAIRE_CENTRAL' ||
+      matchedUser.role === 'DOYEN' ||
+      matchedUser.role === 'AUDITEUR';
+
+    if (
+      (matchedUser.doubleFacteurActive || isSensitiveRole) &&
+      db.platformConfig.exiger2FAPourPersonnel
+    ) {
+      return {
+        ok: true,
+        requires2FA: true,
+        user: matchedUser,
+      };
+    }
+
+    finalizeSessionForUser(matchedUser, remember);
+    return { ok: true, requires2FA: false, user: matchedUser };
+  };
+
+  const completeFirstLoginPasswordChange: GP7ContextValue['completeFirstLoginPasswordChange'] = async (
+    userId,
+    newPassword,
+    remember
+  ) => {
+    const clean = newPassword.trim();
+    if (clean.length < 8 || !/[A-Za-z]/.test(clean) || !/\d/.test(clean)) {
+      return {
+        ok: false,
+        message:
+          'Le nouveau mot de passe doit contenir au moins 8 caractères, dont une lettre et un chiffre.',
+      };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await firstLoginPasswordViaApi(userId, clean);
+        if (!res.user) return { ok: false, message: 'Réponse serveur invalide.' };
+        const mapped = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
+        }));
+        if (res.requires2FA) return { ok: true, requires2FA: true, user: mapped };
+        finalizeSessionForUser(mapped, remember);
+        void hydrateAdmissionsFromApi();
+        void hydrateInvitationsFromApi();
+        return { ok: true, requires2FA: false, user: mapped };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+    if (['GP7@2025', 'UEH2025', 'gp7web2025', '2025'].includes(clean)) {
+      return {
+        ok: false,
+        message:
+          'Veuillez choisir un mot de passe personnel différent du mot de passe temporaire.',
+      };
+    }
+    const target = db.users.find((u) => u.id === userId && u.actif);
+    if (!target) {
+      return { ok: false, message: 'Compte introuvable ou suspendu.' };
+    }
+
+    const updatedUser: UserAccount = {
+      ...target,
+      motDePassePerso: clean,
+      doitChangerMotDePasse: false,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === userId ? updatedUser : u)),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: target.nomComplet,
+          role: target.role,
+          entityId: target.entityId,
+          module: 'profile',
+          action: 'Changement obligatoire de mot de passe (1re connexion)',
+          cible: target.email,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    const isSensitiveRole =
+      updatedUser.role === 'ADMIN' ||
+      updatedUser.role === 'REGISTRAIRE_CENTRAL' ||
+      updatedUser.role === 'DOYEN' ||
+      updatedUser.role === 'AUDITEUR';
+
+    if (
+      (updatedUser.doubleFacteurActive || isSensitiveRole) &&
+      db.platformConfig.exiger2FAPourPersonnel
+    ) {
+      return {
+        ok: true,
+        requires2FA: true,
+        user: updatedUser,
+      };
+    }
+
+    finalizeSessionForUser(updatedUser, remember);
+    return { ok: true, requires2FA: false, user: updatedUser };
+  };
+
+  const completeTwoFactorLogin: GP7ContextValue['completeTwoFactorLogin'] = async (
+    userId,
+    code,
+    remember
+  ) => {
+    const cleanCode = code.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir un code de vérification à 6 chiffres (ex. 202500).',
+      };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await verifyTwoFactorViaApi(userId, cleanCode);
+        if (!res.user) return { ok: false, message: 'Session expirée.' };
+        const mapped = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
+        }));
+        finalizeSessionForUser(mapped, remember);
+        void hydrateAdmissionsFromApi();
+        void hydrateInvitationsFromApi();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Code invalide.' };
+      }
+    }
+    const user = db.users.find((u) => u.id === userId && u.actif);
+    if (!user) {
+      return { ok: false, message: 'Session de connexion expirée.' };
+    }
+    finalizeSessionForUser(user, remember);
+    return { ok: true };
+  };
+
+  const authenticateWithGoogle: GP7ContextValue['authenticateWithGoogle'] = async ({
+    googleEmail,
+    googleName,
+    fallbackRole = 'ETUDIANT',
+    fallbackEntity,
+    remember,
+  }) => {
+    const cleanEmail = googleEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      return {
+        ok: false,
+        message: 'Veuillez saisir une adresse courriel Google valide (ex. nom@gmail.com).',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await googleAuthViaApi({
+          googleEmail: cleanEmail,
+          googleName,
+          fallbackRole,
+          fallbackEntity,
+        });
+        if (!res.user) return { ok: false, message: 'Réponse Google OAuth invalide.' };
+        const mapped = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
+        }));
+        if (res.requires2FA) return { ok: true, requires2FA: true, user: mapped };
+        finalizeSessionForUser(mapped, remember);
+        void hydrateAdmissionsFromApi();
+        void hydrateInvitationsFromApi();
+        return { ok: true, requires2FA: false, user: mapped };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur Google OAuth API.' };
+      }
+    }
+
+    let matchedUser = db.users.find(
+      (u) => u.email.toLowerCase() === cleanEmail
+    );
+
+    if (!matchedUser) {
+      const matchedStudent = db.students.find(
+        (s) => s.email.toLowerCase() === cleanEmail
+      );
+      if (matchedStudent) {
+        matchedUser = db.users.find(
+          (u) => u.linkedStudentId === matchedStudent.id
+        );
+        if (!matchedUser) {
+          const studentGoogleUser: UserAccount = {
+            id: `USR-GOOGLE-${Date.now().toString().slice(-5)}`,
+            nomComplet:
+              googleName?.trim() ||
+              `${matchedStudent.prenom} ${matchedStudent.nom}`,
+            email: cleanEmail,
+            role: 'ETUDIANT',
+            entityId: matchedStudent.entityId,
+            linkedStudentId: matchedStudent.id,
+            telephone: matchedStudent.telephone,
+            titrePoste: `Étudiant(e) · ${matchedStudent.niveauActuel}`,
+            departement: `${matchedStudent.entityId} — Compte Google lié`,
+            pinCode: '2025',
+            actif: true,
+            doubleFacteurActive: false,
+            doitChangerMotDePasse: false,
+            roleEditorial: 'LECTEUR',
+            dernierAcces: nowStamp().slice(0, 16),
+          };
+          setDb((prev) => ({
+            ...prev,
+            users: [studentGoogleUser, ...prev.users],
+          }));
+          matchedUser = studentGoogleUser;
+        }
+      }
+    }
+
+    if (!matchedUser) {
+      const targetEntity: ScopeEntity =
+        fallbackRole === 'ADMIN' ||
+        fallbackRole === 'REGISTRAIRE_CENTRAL' ||
+        fallbackRole === 'AUDITEUR'
+          ? 'DREG'
+          : fallbackEntity && fallbackEntity !== 'DREG'
+            ? fallbackEntity
+            : Object.keys(db.entityConfigs)[0] || 'FAMV';
+
+      const defaultName =
+        googleName?.trim() ||
+        cleanEmail
+          .split('@')[0]
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      const linkedStudent =
+        fallbackRole === 'ETUDIANT'
+          ? db.students.find((s) => s.entityId === targetEntity) || db.students[0]
+          : undefined;
+      const linkedProfessor =
+        fallbackRole === 'PROFESSEUR'
+          ? db.professors.find((p) => p.entityId === targetEntity) || db.professors[0]
+          : undefined;
+
+      const createdGoogleUser: UserAccount = {
+        id: `USR-GOOGLE-${Date.now().toString().slice(-5)}`,
+        nomComplet: `${defaultName} (Google)`,
+        email: cleanEmail,
+        role: fallbackRole,
+        entityId: targetEntity,
+        linkedStudentId: linkedStudent?.id,
+        linkedProfessorId: linkedProfessor?.id,
+        telephone: '+509 3700-0000',
+        titrePoste: `${FR.roles[fallbackRole]} · Connexion Google`,
+        departement:
+          targetEntity === 'DREG'
+            ? 'Direction du Bureau du Registraire (DReg)'
+            : `Entité ${targetEntity} — Session Google`,
+        pinCode: '2025',
+        actif: true,
+        doubleFacteurActive: false,
+        doitChangerMotDePasse: false,
+        roleEditorial:
+          fallbackRole === 'ADMIN' ||
+          fallbackRole === 'REGISTRAIRE_CENTRAL' ||
+          fallbackRole === 'DOYEN'
+            ? 'EDITEUR'
+            : fallbackRole === 'PROFESSEUR'
+              ? 'AUTEUR'
+              : 'LECTEUR',
+        dernierAcces: nowStamp().slice(0, 16),
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        users: [createdGoogleUser, ...prev.users],
+      }));
+      matchedUser = createdGoogleUser;
+    }
+
+    if (!matchedUser.actif) {
+      return {
+        ok: false,
+        message:
+          'Ce compte est actuellement désactivé. Contactez la Direction du Bureau du Registraire.',
+      };
+    }
+
+    setDb((prev) => ({
+      ...prev,
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}-G`,
+          horodatage: nowStamp(),
+          utilisateur: matchedUser!.nomComplet,
+          role: matchedUser!.role,
+          entityId: matchedUser!.entityId,
+          module: 'profile',
+          action: 'Authentification Google OAuth (simulée)',
+          cible: `${cleanEmail} → ${matchedUser!.email}`,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    const isSensitiveRole =
+      matchedUser.role === 'ADMIN' ||
+      matchedUser.role === 'REGISTRAIRE_CENTRAL' ||
+      matchedUser.role === 'DOYEN' ||
+      matchedUser.role === 'AUDITEUR';
+
+    if (
+      (matchedUser.doubleFacteurActive || isSensitiveRole) &&
+      db.platformConfig.exiger2FAPourPersonnel
+    ) {
+      return {
+        ok: true,
+        requires2FA: true,
+        user: matchedUser,
+      };
+    }
+
+    finalizeSessionForUser(matchedUser, remember);
+    return { ok: true, requires2FA: false, user: matchedUser };
+  };
+
+  const quickDemoLogin = (role: UserRole, remember = true) => {
+    const user =
+      db.users.find((u) => u.role === role && u.actif) ||
+      db.users.find((u) => u.role === role);
+    if (!user) return;
+    finalizeSessionForUser(user, remember);
+  };
+
+  const signOut = () => {
+    const userLabel = currentUser.nomComplet;
+    const entity = currentUser.entityId;
+    setDb((prev) => ({
+      ...prev,
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: userLabel,
+          role: activeRole,
+          entityId: entity,
+          module: 'profile',
+          action: 'Fermeture de session utilisateur',
+          cible: currentUser.email,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    clearAuthTokens();
+    setIsLocked(false);
+    setIsSignedOut(true);
+    setIsAuthenticated(false);
+    setPublicView('landing');
+    persistAuthSession(false, '', activeRole, false);
+    pushToast({
+      titre: 'Session fermée',
+      message: 'Vous avez été déconnecté en toute sécurité.',
+      type: 'INFO',
+    });
+  };
+
+  const signInAsUser = (userId: string) => {
+    const user = db.users.find((u) => u.id === userId);
+    if (!user) return;
+    if (!user.actif) {
+      pushToast({
+        titre: 'Compte suspendu',
+        message: 'Ce compte est actuellement désactivé par l’administration.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+    finalizeSessionForUser(user, true);
+  };
+
+  const updateCurrentUserProfile = (patch: Partial<UserAccount>) => {
+    const targetId = currentUser.id;
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === targetId ? { ...u, ...patch } : u
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: patch.nomComplet || currentUser.nomComplet,
+          role: activeRole,
+          entityId: currentUser.entityId,
+          module: 'profile',
+          action: 'Mise à jour du profil personnel',
+          cible: patch.email || currentUser.email,
+          apres: Object.keys(patch)
+            .map((k) => (k === 'photoDataUrl' ? 'photo' : k === 'pinCode' ? 'code PIN' : k))
+            .join(', '),
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: 'Profil mis à jour',
+      message: 'Vos informations personnelles ont été enregistrées.',
+      type: 'SUCCES',
+    });
+  };
+
+  const deleteCurrentUserAccount = () => {
+    const deleted = currentUser;
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.filter((u) => u.id !== deleted.id),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: deleted.nomComplet,
+          role: deleted.role,
+          entityId: deleted.entityId,
+          module: 'profile',
+          action: 'Suppression définitive du compte utilisateur',
+          cible: `${deleted.nomComplet} (${deleted.email})`,
+          avant: 'ACTIF',
+          apres: 'SUPPRIME',
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setIsLocked(false);
+    setIsSignedOut(true);
+    setIsAuthenticated(false);
+    setPublicView('landing');
+    persistAuthSession(false, '', activeRole, false);
+    setActiveModuleState('dashboard');
+    pushToast({
+      titre: 'Compte supprimé',
+      message: `Le compte « ${deleted.nomComplet} » a été supprimé et la session est fermée.`,
+      type: 'ALERTE',
+    });
+  };
+
+  const toggleDarkMode = () => setDarkMode((d) => !d);
+
+  const nowStamp = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+      d.getMinutes()
+    ).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  };
+
+  const logAudit = (entry: Omit<AuditLog, 'id' | 'horodatage'>) => {
+    setDb((prev) => ({
+      ...prev,
+      auditLogs: [
+        {
+          ...entry,
+          id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          horodatage: nowStamp(),
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+  };
+
+  const verifyStudentDossier = (studentId: string) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      pushToast({
+        titre: 'Action non autorisée',
+        message: 'Votre rôle ne permet pas de valider la vérification administrative d’un dossier.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    const existingTarget = db.students.find((s) => s.id === studentId);
+    if (!existingTarget) return;
+    if (activeScope !== 'DREG' && existingTarget.entityId !== activeScope) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Vous ne pouvez pas vérifier un dossier hors de votre entité active.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    setDb((prev) => {
+      const target = prev.students.find((s) => s.id === studentId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId ? { ...s, verificationDossierEffectuee: true } : s
+        ),
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: target.entityId,
+            module: 'verification',
+            action: 'Vérification réglementaire du dossier (Note 3)',
+            cible: target.codeEtudiant,
+            avant: target.verificationDossierEffectuee ? 'Vérifié' : 'Non vérifié',
+            apres: 'Vérifié',
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    pushToast({
+      titre: 'Dossier vérifié',
+      message: 'La vérification réglementaire (Note 3) a été enregistrée.',
+      type: 'SUCCES',
+    });
+  };
+
+  const validateStudentPayment = (studentId: string, montantHTG?: number) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      return {
+        ok: false,
+        message: 'Action refusée : votre profil ne permet pas de valider un paiement de scolarité.',
+      };
+    }
+    const target = db.students.find((s) => s.id === studentId);
+    if (!target) {
+      return { ok: false, message: 'Étudiant introuvable.' };
+    }
+    if (activeScope !== 'DREG' && target.entityId !== activeScope) {
+      return {
+        ok: false,
+        message: 'Action refusée : cet étudiant appartient à une autre entité académique.',
+      };
+    }
+    if (
+      montantHTG !== undefined &&
+      (!Number.isFinite(montantHTG) || montantHTG < 0)
+    ) {
+      return {
+        ok: false,
+        message: 'Le montant des frais de scolarité doit être un nombre positif.',
+      };
+    }
+    // Note 5 : impossible de valider l'acquittement avant d'avoir vérifié le dossier et les conditions de passage
+    if (
+      db.platformConfig.validationDossierNote3Obligatoire &&
+      !target.verificationDossierEffectuee
+    ) {
+      return {
+        ok: false,
+        message:
+          "Validation refusée (Note 5) : vous devez d'abord vérifier le dossier de l'étudiant (Note 3).",
+      };
+    }
+    if (!target.conditionsPassageRemplies) {
+      return {
+        ok: false,
+        message:
+          "Validation refusée (Note 5) : les conditions de passage de l'étudiant ne sont pas remplies.",
+      };
+    }
+
+    const cfg = db.entityConfigs[target.entityId];
+    const amount = montantHTG ?? cfg.fraisScolariteAnnuelHTG;
+    const currPer =
+      db.periods.find((p) => p.entityId === target.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === target.entityId)!;
+
+    setDb((prev) => {
+      const existingPay = prev.payments.find((p) => p.studentId === studentId);
+      const updatedPayments = existingPay
+        ? prev.payments.map((p) =>
+            p.studentId === studentId
+              ? {
+                  ...p,
+                  statut: 'ACQUITTE' as const,
+                  montantHTG: amount,
+                  validePar: currentUser.nomComplet,
+                  dateValidation: nowStamp().slice(0, 10),
+                }
+              : p
+          )
+        : [
+            {
+              id: `PAY-${Date.now()}`,
+              studentId,
+              entityId: target.entityId,
+              periodId: currPer.id,
+              montantHTG: amount,
+              modePaiement: 'BANQUE_BNC' as const,
+              referenceBordereau: `BNC-${target.entityId}-${Date.now().toString().slice(-6)}`,
+              datePaiement: nowStamp().slice(0, 10),
+              statut: 'ACQUITTE' as const,
+              validePar: currentUser.nomComplet,
+              dateValidation: nowStamp().slice(0, 10),
+            },
+            ...prev.payments,
+          ];
+
+      return {
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId ? { ...s, fraisAcquittes: true } : s
+        ),
+        payments: updatedPayments,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: target.entityId,
+            module: 'payments',
+            action: 'Validation acquittement frais de scolarité',
+            cible: target.codeEtudiant,
+            avant: 'EN_ATTENTE',
+            apres: `ACQUITTE (${amount} HTG)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    pushToast({
+      titre: 'Paiement validé',
+      message: `Frais de scolarité acquittés pour ${target.prenom} ${target.nom}.`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Acquittement des frais validé.' };
+  };
+
+  const saveEnrollment: GP7ContextValue['saveEnrollment'] = ({
+    studentId,
+    programId,
+    periodId,
+    coursObligatoiresIds,
+    coursOptionnelsIds,
+    creditsInscrits,
+  }) => {
+    if (activeRole === 'AUDITEUR' || activeRole === 'PROFESSEUR') {
+      return {
+        ok: false,
+        message: 'Votre rôle ne permet pas d’enregistrer une inscription pédagogique.',
+      };
+    }
+    const student = db.students.find((s) => s.id === studentId);
+    if (!student) return { ok: false, message: 'Étudiant introuvable.' };
+    if (activeRole === 'ETUDIANT') {
+      const me = resolveStudentForUser(db.students, currentUser);
+      if (!me || me.id !== student.id) {
+        return {
+          ok: false,
+          message: 'Isolation des données (Note 8) : vous ne pouvez modifier que votre propre fiche.',
+        };
+      }
+    } else if (activeScope !== 'DREG' && student.entityId !== activeScope) {
+      return {
+        ok: false,
+        message: 'Isolation par entité : cet étudiant relève d’une autre entité.',
+      };
+    }
+    if (
+      db.platformConfig.validationDossierNote3Obligatoire &&
+      !student.verificationDossierEffectuee
+    ) {
+      return {
+        ok: false,
+        message: 'Inscription bloquée (Note 3) : le dossier physique n’a pas encore été vérifié.',
+      };
+    }
+    if (
+      (db.platformConfig.controlePaiementNote5Obligatoire && !student.fraisAcquittes) ||
+      !student.conditionsPassageRemplies
+    ) {
+      return {
+        ok: false,
+        message:
+          'Inscription pédagogique bloquée (Note 1) : conditions de passage ou paiement des frais manquants.',
+      };
+    }
+
+    const cfg = db.entityConfigs[student.entityId];
+    const optCredits = coursOptionnelsIds.reduce((sum, cid) => {
+      const crs = db.courses.find((c) => c.id === cid);
+      return sum + (crs ? crs.credits : 0);
+    }, 0);
+    if (optCredits > cfg.creditsOptionnelsMaxParPeriode) {
+      return {
+        ok: false,
+        message: `Plafond dépassé : maximum ${cfg.creditsOptionnelsMaxParPeriode} crédits optionnels autorisés pour ${cfg.sigle}.`,
+      };
+    }
+
+    const period = db.periods.find((p) => p.id === periodId);
+    const existing = db.enrollments.find(
+      (e) => e.studentId === studentId && e.periodId === periodId
+    );
+    if (existing && period && !period.modificationChoixOuverte) {
+      return {
+        ok: false,
+        message:
+          'Modification refusée (Note 2) : la période de modification des choix de cours est clôturée.',
+      };
+    }
+
+    const newEnrollment: Enrollment = {
+      id: existing ? existing.id : `ENR-${Date.now()}`,
+      studentId,
+      entityId: student.entityId,
+      programId,
+      periodId,
+      dateInscription: nowStamp().slice(0, 10),
+      coursObligatoiresIds,
+      coursOptionnelsIds,
+      creditsInscrits,
+      statut: existing ? 'MODIFIEE' : 'VALIDEE',
+      numeroFiche: existing
+        ? existing.numeroFiche
+        : `FICHE-${student.entityId}-${Date.now().toString().slice(-5)}`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === studentId ? { ...s, programId, statut: 'EN_COURS' } : s
+      ),
+      enrollments: existing
+        ? prev.enrollments.map((e) => (e.id === existing.id ? newEnrollment : e))
+        : [newEnrollment, ...prev.enrollments],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: student.entityId,
+          module: 'enrollment',
+          action: existing
+            ? 'Modification inscription pédagogique (Note 2)'
+            : 'Validation inscription pédagogique',
+          cible: `${student.codeEtudiant} · ${newEnrollment.numeroFiche}`,
+          apres: `${coursObligatoiresIds.length + coursOptionnelsIds.length} cours (${creditsInscrits} crédits)`,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: existing ? 'Choix de cours mis à jour' : 'Inscription pédagogique validée',
+      message: `Fiche ${newEnrollment.numeroFiche} enregistrée pour ${student.prenom} ${student.nom}.`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      enrollment: newEnrollment,
+      message: 'Inscription enregistrée.',
+    };
+  };
+
+  const updateGradeWithAudit: GP7ContextValue['updateGradeWithAudit'] = ({
+    studentId,
+    courseId,
+    periodId,
+    noteIntra,
+    noteFinal,
+    noteReprise,
+    motif,
+  }) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      pushToast({
+        titre: 'Accès refusé',
+        message: 'Votre rôle ne permet pas de saisir ou modifier des notes.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (
+      !Number.isFinite(noteIntra) ||
+      !Number.isFinite(noteFinal) ||
+      noteIntra < 0 ||
+      noteIntra > 100 ||
+      noteFinal < 0 ||
+      noteFinal > 100 ||
+      (noteReprise !== undefined &&
+        noteReprise !== null &&
+        (!Number.isFinite(noteReprise) || noteReprise < 0 || noteReprise > 100))
+    ) {
+      pushToast({
+        titre: 'Notes invalides',
+        message: 'Les notes doivent être des valeurs numériques comprises strictement entre 0 et 100.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+
+    const student = db.students.find((s) => s.id === studentId);
+    const course = db.courses.find((c) => c.id === courseId);
+    if (!student || !course) return;
+
+    if (
+      activeRole === 'PROFESSEUR' &&
+      course.professeurId !== currentUser.linkedProfessorId
+    ) {
+      pushToast({
+        titre: 'Accès refusé (Note 6)',
+        message: 'Vous ne pouvez saisir des notes que pour vos propres cours.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (activeScope !== 'DREG' && student.entityId !== activeScope) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Impossible de modifier une note hors de votre entité active.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+
+    const moyenne = Math.round((noteIntra * 0.4 + noteFinal * 0.6) * 100) / 100;
+    const existing = db.grades.find(
+      (g) => g.studentId === studentId && g.courseId === courseId && g.periodId === periodId
+    );
+    if (
+      activeRole === 'PROFESSEUR' &&
+      existing?.statutPublication === 'PUBLIE'
+    ) {
+      pushToast({
+        titre: 'Note publiée verrouillée',
+        message: 'Une note publiée ne peut être rectifiée que par le Décanat ou le Registraire avec motif.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (
+      existing &&
+      db.platformConfig.exigerMotifModificationNote &&
+      !motif?.trim()
+    ) {
+      pushToast({
+        titre: 'Motif obligatoire (Note 7)',
+        message: 'La plateforme exige un motif écrit pour toute modification d’une note existante.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+
+    setDb((prev) => {
+      let updatedGrades: GradeRecord[];
+      if (existing) {
+        const auditEntry = {
+          id: `HIST-${Date.now()}`,
+          date: nowStamp(),
+          auteur: currentUser.nomComplet,
+          role: activeRole,
+          ancienneNote: existing.moyenneCours,
+          nouvelleNote: moyenne,
+          motif: motif?.trim() || 'Mise à jour de note',
+        };
+        updatedGrades = prev.grades.map((g) =>
+          g.id === existing.id
+            ? {
+                ...g,
+                noteIntra,
+                noteFinal,
+                noteReprise: noteReprise ?? g.noteReprise,
+                moyenneCours: moyenne,
+                tentatives:
+                  noteReprise !== undefined && noteReprise !== null
+                    ? g.tentatives + 1
+                    : g.tentatives,
+                historiqueModifications: [auditEntry, ...g.historiqueModifications],
+              }
+            : g
+        );
+      } else {
+        updatedGrades = [
+          {
+            id: `GRD-${Date.now()}-${studentId}`,
+            studentId,
+            courseId,
+            entityId: student.entityId,
+            programId: student.programId,
+            periodId,
+            noteIntra,
+            noteFinal,
+            noteReprise: noteReprise ?? null,
+            moyenneCours: moyenne,
+            tentatives: 1,
+            statutPublication: 'BROUILLON',
+            dateSaisie: nowStamp().slice(0, 10),
+            saisiPar: currentUser.nomComplet,
+            historiqueModifications: [],
+          },
+          ...prev.grades,
+        ];
+      }
+
+      return {
+        ...prev,
+        grades: updatedGrades,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: student.entityId,
+            module: 'grades',
+            action: existing
+              ? 'Modification de note (Note 7)'
+              : 'Saisie nouvelle note d’examen',
+            cible: `${student.codeEtudiant} · ${course.code}`,
+            avant: existing ? String(existing.moyenneCours) : 'Aucune',
+            apres: `${moyenne.toFixed(2)}${motif ? ` (Motif : ${motif})` : ''}`,
+            niveau: existing ? 'CRITIQUE' : 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    pushToast({
+      titre: existing ? 'Note modifiée et tracée' : 'Note enregistrée',
+      message: `${course.code} — Moyenne : ${moyenne.toFixed(2)}/100`,
+      type: 'SUCCES',
+    });
+  };
+
+  const bulkImportGrades: GP7ContextValue['bulkImportGrades'] = (rows) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      pushToast({
+        titre: 'Importation refusée',
+        message: 'Votre rôle ne permet pas d’importer des notes.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+
+    const validRows = rows.filter((r) => {
+      if (
+        !Number.isFinite(r.noteIntra) ||
+        !Number.isFinite(r.noteFinal) ||
+        r.noteIntra < 0 ||
+        r.noteIntra > 100 ||
+        r.noteFinal < 0 ||
+        r.noteFinal > 100
+      ) {
+        return false;
+      }
+      const stu = db.students.find((s) => s.id === r.studentId);
+      const crs = db.courses.find((c) => c.id === r.courseId);
+      if (!stu || !crs || stu.entityId !== crs.entityId) return false;
+      if (activeScope !== 'DREG' && stu.entityId !== activeScope) return false;
+      if (activeRole === 'PROFESSEUR') {
+        if (crs.professeurId !== currentUser.linkedProfessorId) return false;
+        const existing = db.grades.find(
+          (g) =>
+            g.studentId === r.studentId &&
+            g.courseId === r.courseId &&
+            g.periodId === r.periodId
+        );
+        if (existing?.statutPublication === 'PUBLIE') return false;
+      }
+      return true;
+    });
+
+    if (validRows.length === 0) {
+      pushToast({
+        titre: 'Aucune ligne autorisée à importer',
+        message: 'Vérifiez vos droits sur les cours concernés, les bornes [0–100] et l’entité active.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+
+    setDb((prev) => {
+      const nextGrades = [...prev.grades];
+      validRows.forEach((r) => {
+        const stu = prev.students.find((s) => s.id === r.studentId);
+        if (!stu) return;
+        const moyenne = Math.round((r.noteIntra * 0.4 + r.noteFinal * 0.6) * 100) / 100;
+        const idx = nextGrades.findIndex(
+          (g) =>
+            g.studentId === r.studentId &&
+            g.courseId === r.courseId &&
+            g.periodId === r.periodId
+        );
+        if (idx >= 0) {
+          nextGrades[idx] = {
+            ...nextGrades[idx],
+            noteIntra: r.noteIntra,
+            noteFinal: r.noteFinal,
+            moyenneCours: moyenne,
+            historiqueModifications: [
+              {
+                id: `HIST-${Date.now()}-${idx}`,
+                date: nowStamp(),
+                auteur: currentUser.nomComplet,
+                role: activeRole,
+                ancienneNote: nextGrades[idx].moyenneCours,
+                nouvelleNote: moyenne,
+                motif: 'Importation batch Excel',
+              },
+              ...nextGrades[idx].historiqueModifications,
+            ],
+          };
+        } else {
+          nextGrades.unshift({
+            id: `GRD-${Date.now()}-${r.studentId}-${r.courseId}`,
+            studentId: r.studentId,
+            courseId: r.courseId,
+            entityId: stu.entityId,
+            programId: stu.programId,
+            periodId: r.periodId,
+            noteIntra: r.noteIntra,
+            noteFinal: r.noteFinal,
+            noteReprise: null,
+            moyenneCours: moyenne,
+            tentatives: 1,
+            statutPublication: 'BROUILLON',
+            dateSaisie: nowStamp().slice(0, 10),
+            saisiPar: currentUser.nomComplet,
+            historiqueModifications: [],
+          });
+        }
+      });
+
+      return {
+        ...prev,
+        grades: nextGrades,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: activeScope,
+            module: 'grades',
+            action: 'Importation Excel des notes',
+            cible: `${validRows.length} ligne(s) importée(s)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    const skipped = rows.length - validRows.length;
+    pushToast({
+      titre: 'Importation Excel réussie',
+      message:
+        skipped > 0
+          ? `${validRows.length} note(s) intégrée(s), ${skipped} ligne(s) ignorée(s) (hors périmètre ou publiées).`
+          : `${validRows.length} note(s) intégrée(s) dans le registre.`,
+      type: 'SUCCES',
+    });
+  };
+
+  const publishPeriodGrades: GP7ContextValue['publishPeriodGrades'] = (
+    periodId,
+    statut
+  ) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      pushToast({
+        titre: 'Action non autorisée',
+        message: 'Votre rôle ne permet pas de valider ou publier les résultats.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (
+      statut === 'PUBLIE' &&
+      db.platformConfig.verrouillagePublicationNotesParDoyen &&
+      activeRole === 'SECRETARIAT'
+    ) {
+      pushToast({
+        titre: 'Approbation du Doyen requise',
+        message:
+          'La gouvernance globale impose la validation du Doyen, du Registraire central ou du Superuser pour publier les notes.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+    const targetPeriod = db.periods.find((p) => p.id === periodId);
+    if (
+      targetPeriod &&
+      activeScope !== 'DREG' &&
+      targetPeriod.entityId !== activeScope
+    ) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Vous ne pouvez pas publier les notes d’une autre entité.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      grades: prev.grades.map((g) =>
+        g.periodId === periodId ? { ...g, statutPublication: statut } : g
+      ),
+      periods: prev.periods.map((p) =>
+        p.id === periodId ? { ...p, notesPubliees: statut === 'PUBLIE' } : p
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: activeScope,
+          module: 'grades',
+          action: `Changement statut diffusion des résultats (${statut})`,
+          cible: periodId,
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: `Résultats passés au statut « ${statut} »`,
+      type: 'SUCCES',
+    });
+  };
+
+  const issueAcademicAct: GP7ContextValue['issueAcademicAct'] = ({
+    studentId,
+    type,
+    periodId,
+    moyenneGenerale,
+    mention,
+  }) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      pushToast({
+        titre: 'Émission non autorisée',
+        message: 'Votre rôle ne permet pas d’émettre un acte académique officiel.',
+        type: 'ERREUR',
+      });
+      return null;
+    }
+    const stu = db.students.find((s) => s.id === studentId);
+    if (!stu) {
+      pushToast({
+        titre: 'Étudiant introuvable',
+        message: 'Impossible d’émettre un acte pour un dossier inexistant.',
+        type: 'ERREUR',
+      });
+      return null;
+    }
+    if (activeScope !== 'DREG' && stu.entityId !== activeScope) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Impossible d’émettre un acte pour une autre entité.',
+        type: 'ERREUR',
+      });
+      return null;
+    }
+    const seq = db.acts.length + 101;
+    const numeroSerie = `UEH-DREG-${stu.entityId}-2025-${String(seq).padStart(5, '0')}`;
+    const newAct: AcademicAct = {
+      id: `ACT-${Date.now()}`,
+      numeroSerie,
+      codeVerificationQR: `VERIF-${stu.entityId}-${String(seq).padStart(5, '0')}-UEH`,
+      type,
+      studentId,
+      entityId: stu.entityId,
+      programId: stu.programId,
+      periodId,
+      dateEmission: nowStamp().slice(0, 10),
+      emisPar: currentUser.nomComplet,
+      signataire: `Direction du Bureau du Registraire & Décanat ${stu.entityId}`,
+      mention,
+      moyenneGenerale,
+      statut: 'VALIDE',
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      acts: [newAct, ...prev.acts],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: stu.entityId,
+          module: 'acts_generator',
+          action: `Émission acte académique (${type})`,
+          cible: `${stu.codeEtudiant} · ${numeroSerie}`,
+          apres: 'VALIDE · QR généré',
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: 'Acte officiel émis et enregistré',
+      message: `Numéro de série : ${numeroSerie}`,
+      type: 'SUCCES',
+    });
+    return newAct;
+  };
+
+  const revokeAcademicAct = (actId: string) => {
+    if (activeRole !== 'ADMIN' && activeRole !== 'REGISTRAIRE_CENTRAL') {
+      pushToast({
+        titre: 'Révocation refusée',
+        message: 'Seuls le Registraire central et le Superuser peuvent révoquer un acte officiel.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      acts: prev.acts.map((a) =>
+        a.id === actId ? { ...a, statut: 'REVOQUE' } : a
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: activeScope,
+          module: 'acts_registry',
+          action: 'Révocation d’acte académique',
+          cible: actId,
+          avant: 'VALIDE',
+          apres: 'REVOQUE',
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: 'Acte révoqué',
+      message: 'Le QR code de vérification signalera désormais cet acte comme révoqué.',
+      type: 'ALERTE',
+    });
+  };
+
+  const updateStudentStatus = (
+    studentId: string,
+    newStatus: StudentStatus,
+    motif: string
+  ) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      pushToast({
+        titre: 'Action non autorisée',
+        message: 'Votre rôle ne permet pas de modifier le statut académique d’un étudiant.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (!motif.trim()) {
+      pushToast({
+        titre: 'Motif obligatoire',
+        message: 'Veuillez saisir le motif réglementaire du changement de statut.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+    const existingTarget = db.students.find((s) => s.id === studentId);
+    if (!existingTarget) return;
+    if (activeScope !== 'DREG' && existingTarget.entityId !== activeScope) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Impossible de modifier le statut d’un étudiant hors de votre entité.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    setDb((prev) => {
+      const stu = prev.students.find((s) => s.id === studentId);
+      if (!stu) return prev;
+      return {
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId
+            ? {
+                ...s,
+                statut: newStatus,
+                conditionsPassageRemplies:
+                  newStatus === 'EN_COURS' ||
+                  newStatus === 'DOSSIER_OUVERT' ||
+                  newStatus === 'DIPLOME',
+              }
+            : s
+        ),
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: stu.entityId,
+            module: 'statuses',
+            action: 'Changement de statut étudiant',
+            cible: stu.codeEtudiant,
+            avant: stu.statut,
+            apres: `${newStatus} (${motif.trim()})`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    pushToast({
+      titre: 'Statut mis à jour',
+      message: `Nouveau statut appliqué avec traçabilité.`,
+      type: 'SUCCES',
+    });
+  };
+
+  const promoteStudentsBulk = (studentIds: string[], newLevel: string) => {
+    if (
+      activeRole === 'ETUDIANT' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'AUDITEUR'
+    ) {
+      pushToast({
+        titre: 'Promotion refusée',
+        message: 'Votre rôle ne permet pas d’effectuer une promotion collective.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    const allowedIds = studentIds.filter((id) => {
+      const stu = db.students.find((s) => s.id === id);
+      if (!stu) return false;
+      if (activeScope !== 'DREG' && stu.entityId !== activeScope) return false;
+      return true;
+    });
+    if (allowedIds.length === 0) return;
+
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        allowedIds.includes(s.id)
+          ? {
+              ...s,
+              niveauActuel: newLevel,
+              statut: 'EN_COURS',
+              conditionsPassageRemplies: true,
+            }
+          : s
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: activeScope,
+          module: 'deliberations',
+          action: 'Passage en masse au niveau supérieur',
+          cible: `${allowedIds.length} étudiant(s) -> ${newLevel}`,
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: 'Promotion en masse effectuée',
+      message: `${allowedIds.length} étudiant(s) promu(s) vers « ${newLevel} ».`,
+      type: 'SUCCES',
+    });
+  };
+
+  const addMovement = (movement: Omit<AcademicMovement, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      movements: [
+        { ...movement, id: `MOV-${Date.now()}` },
+        ...prev.movements,
+      ],
+    }));
+    pushToast({ titre: 'Mouvement académique enregistré', type: 'SUCCES' });
+  };
+
+  const processMovement = (
+    movementId: string,
+    statut: 'APPROUVE' | 'REFUSE'
+  ) => {
+    setDb((prev) => {
+      const mov = prev.movements.find((m) => m.id === movementId);
+      if (!mov) return prev;
+      let nextStudents = prev.students;
+      if (statut === 'APPROUVE') {
+        nextStudents = prev.students.map((s) => {
+          if (s.id !== mov.studentId) return s;
+          if (mov.type === 'CONGE') return { ...s, statut: 'CONGE' };
+          if (mov.type === 'ABANDON') return { ...s, statut: 'ABANDON' };
+          if (mov.type === 'REPRISE_DOSSIER')
+            return { ...s, statut: 'DOSSIER_OUVERT', conditionsPassageRemplies: true };
+          if (mov.type === 'TRANSFERT' && mov.entiteCible)
+            return { ...s, entityId: mov.entiteCible };
+          return s;
+        });
+      }
+      return {
+        ...prev,
+        students: nextStudents,
+        movements: prev.movements.map((m) =>
+          m.id === movementId
+            ? { ...m, statut, traitePar: currentUser.nomComplet }
+            : m
+        ),
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: mov.entityId,
+            module: 'movements',
+            action: `Décision mouvement (${mov.type})`,
+            cible: mov.studentId,
+            apres: statut,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    pushToast({ titre: `Demande ${statut === 'APPROUVE' ? 'approuvée' : 'refusée'}`, type: 'SUCCES' });
+  };
+
+  const updateEntityConfig = (
+    entityId: EntityCode,
+    patch: Partial<EntityConfig>
+  ) => {
+    if (
+      activeRole === 'AUDITEUR' ||
+      activeRole === 'PROFESSEUR' ||
+      activeRole === 'ETUDIANT'
+    ) {
+      pushToast({
+        titre: 'Accès refusé',
+        message: 'Votre rôle ne permet pas de modifier la configuration d’une entité.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    if (
+      (activeRole === 'DOYEN' || activeRole === 'SECRETARIAT') &&
+      currentUser.entityId !== 'DREG' &&
+      currentUser.entityId !== entityId
+    ) {
+      pushToast({
+        titre: 'Isolation par entité',
+        message: 'Vous ne pouvez modifier que les paramètres de votre propre entité.',
+        type: 'ERREUR',
+      });
+      return;
+    }
+    const merged: EntityConfig = {
+      ...db.entityConfigs[entityId],
+      ...patch,
+    };
+    if (patch.seuilSucces !== undefined && patch.seuilRepriseMax === undefined) {
+      merged.seuilRepriseMax = merged.seuilSucces;
+    }
+    if (patch.seuilRepriseMin !== undefined && patch.seuilEchec === undefined) {
+      merged.seuilEchec = merged.seuilRepriseMin;
+    }
+    const validationErr = validateEntityConfig(merged);
+    if (validationErr) {
+      pushToast({
+        titre: 'Configuration invalide',
+        message: validationErr,
+        type: 'ERREUR',
+      });
+      return;
+    }
+
+    setDb((prev) => ({
+      ...prev,
+      entityConfigs: {
+        ...prev.entityConfigs,
+        [entityId]: merged,
+      },
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId,
+          module: 'constants',
+          action: 'Mise à jour des constantes réglementaires',
+          cible: entityId,
+          apres: Object.keys(patch).join(', '),
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: `Règlement ${entityId} mis à jour`,
+      message: 'Le moteur de règles applique immédiatement les nouveaux seuils.',
+      type: 'SUCCES',
+    });
+  };
+
+  const createEntity: GP7ContextValue['createEntity'] = (input) => {
+    if (activeRole !== 'ADMIN' && activeRole !== 'REGISTRAIRE_CENTRAL') {
+      return {
+        ok: false,
+        message:
+          'Seul l’Administrateur ou le Registraire central peut créer une nouvelle entité UEH.',
+      };
+    }
+
+    const code = input.code
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+    if (code.length < 2 || code.length > 12) {
+      return {
+        ok: false,
+        message:
+          'Le code d’entité doit comporter entre 2 et 12 caractères alphanumériques (ex. FDSE, FMP, INAGHEI).',
+      };
+    }
+    if (code === 'DREG') {
+      return {
+        ok: false,
+        message: 'Le code DREG est réservé à la Direction centrale du Registraire.',
+      };
+    }
+    if (db.entityConfigs[code]) {
+      return {
+        ok: false,
+        message: `Une entité portant le code « ${code} » existe déjà.`,
+      };
+    }
+
+    const sigle = input.sigle.trim() || code;
+    const isCohorte = input.systeme === 'COHORTE';
+    const seuilSucces = Number(input.seuilSucces);
+    const seuilRepriseMin = Number(input.seuilRepriseMin);
+    const noteEliminatoire = Number(input.noteEliminatoire);
+    const passableMax = Math.max(seuilSucces, 67.99);
+
+    const newConfig: EntityConfig = {
+      id: code,
+      sigle,
+      nomComplet: input.nomComplet.trim(),
+      systeme: input.systeme,
+      adresse: input.adresse.trim() || 'Port-au-Prince, Haïti',
+      telephone: input.telephone.trim() || '+509 2222-4000',
+      email:
+        input.email.trim() || `registrariat.${code.toLowerCase()}@ueh.edu.ht`,
+      doyen: input.doyen.trim(),
+      registraireEntite: input.registraireEntite.trim(),
+      propedeutiqueDuree: isCohorte ? '2 ans' : '1 an',
+      specialiteOptionsCount: 2,
+      specialiteDuree: isCohorte ? '2 ans' : '3 ans',
+      periodesDescription: isCohorte
+        ? '2 quadrimestres (Octobre – Juin)'
+        : '2 sessions (Octobre – Juillet)',
+      periodeRepriseDescription: 'Session de reprise (Juillet – Septembre)',
+      seuilSucces,
+      seuilRepriseMin,
+      seuilRepriseMax: seuilSucces,
+      seuilEchec: seuilRepriseMin,
+      noteEliminatoire,
+      creditsRequisNiveau: Number(input.creditsRequisNiveau) || 30,
+      coursMinSpecialite: 5,
+      coursMaxSpecialite: 8,
+      coursReussisNiveau1: 8,
+      maxReprisesParCours: Number(input.maxReprisesParCours) || 2,
+      tauxReussiteApresRepriseMin: 50,
+      creditsOptionnelsMaxParPeriode: 6,
+      formatCodeEtudiant:
+        db.platformConfig.formatMatriculeGlobal || 'UEH-AAAA-ENT-NNNNN',
+      fraisScolariteAnnuelHTG: Number(input.fraisScolariteAnnuelHTG) || 1250,
+      couleurAccent: input.couleurAccent || '#14307A',
+      siteWeb: `https://${code.toLowerCase()}.ueh.edu.ht`,
+      deviseEntite:
+        input.deviseEntite?.trim() ||
+        'Excellence académique et service à la nation',
+      boitePostale: 'Port-au-Prince, Haïti',
+      piedPageActes: `Acte officiel visé par le Décanat de ${sigle} et la Direction du Bureau du Registraire (UEH).`,
+      inscriptionAdmissionOuverte: true,
+      horairesAdmission: ['AM', 'PM'],
+      reglementResume: isCohorte
+        ? `Cohorte · Succès M ≥ ${seuilSucces} · Reprise ${seuilRepriseMin} ≤ M < ${seuilSucces} · Échec M < ${seuilRepriseMin}`
+        : `Crédit · Succès M ≥ ${seuilSucces} · Reprise ${seuilRepriseMin} ≤ M < ${seuilSucces} · ≥ ${Number(input.creditsRequisNiveau) || 30} crédits`,
+      mentions: [
+        { code: 'TRES_BIEN', label: 'Très Bien', minScore: 85, maxScore: 100 },
+        { code: 'BIEN', label: 'Bien', minScore: 75, maxScore: 84.99 },
+        {
+          code: 'ASSEZ_BIEN',
+          label: 'Assez Bien',
+          minScore: Math.min(74.99, passableMax + 0.01),
+          maxScore: 74.99,
+        },
+        {
+          code: 'PASSABLE',
+          label: 'Passable',
+          minScore: seuilSucces,
+          maxScore: Math.min(74.98, passableMax),
+        },
+        {
+          code: 'AJOURNE',
+          label: 'Ajourné',
+          minScore: 0,
+          maxScore: Math.max(0, seuilSucces - 0.01),
+        },
+      ],
+    };
+
+    const validationErr = validateEntityConfig(newConfig);
+    if (validationErr) {
+      return { ok: false, message: validationErr };
+    }
+
+    const activeYear = db.platformConfig.anneeAcademiqueActive || '2025-2026';
+    const initialPeriod: AcademicPeriod = {
+      id: `PER-${code}-${Date.now().toString().slice(-4)}`,
+      entityId: code,
+      anneeAcademique: activeYear,
+      code: `${code}-${activeYear}-1`,
+      nom: isCohorte
+        ? `Quadrimestre 1 (${activeYear})`
+        : `Session 1 (${activeYear})`,
+      type: isCohorte ? 'QUADRIMESTRE' : 'SESSION',
+      dateDebut: `${activeYear.slice(0, 4)}-10-01`,
+      dateFin: `${Number(activeYear.slice(0, 4)) + 1}-03-15`,
+      inscriptionOuverte: true,
+      modificationChoixOuverte: true,
+      notesPubliees: false,
+      statut: 'EN_COURS',
+    };
+
+    const prgCode =
+      input.programmeInitialCode?.trim().toUpperCase() || `${code}-PROP`;
+    const prgNom =
+      input.programmeInitialNom?.trim() ||
+      `Tronc commun / Programme initial (${sigle})`;
+    const initialProgram: Program = {
+      id: `PRG-${code}-${Date.now().toString().slice(-4)}`,
+      entityId: code,
+      departement: `Décanat — ${sigle}`,
+      code: prgCode,
+      nom: prgNom,
+      type: 'PROPEDEUTIQUE',
+      niveau: 'Niveau 1',
+      dureeAnnees: isCohorte ? 2 : 1,
+      creditsTotalRequis: newConfig.creditsRequisNiveau,
+      actif: true,
+    };
+
+    const cleanDeanName = newConfig.doyen
+      .replace(/^Prof\.\s*/i, '')
+      .replace(/,.*$/, '')
+      .trim();
+    const parts = cleanDeanName.split(/\s+/);
+    const deanPrenom = parts[0] || 'Direction';
+    const deanNom = parts.slice(1).join(' ') || sigle;
+    const initialProfessor: Professor = {
+      id: `PRF-${code}-${Date.now().toString().slice(-4)}`,
+      entityId: code,
+      matricule: `PROF-${code}-001`,
+      nom: deanNom,
+      prenom: deanPrenom,
+      sexe: 'M',
+      grade: 'Prof.',
+      specialite: prgNom,
+      email: newConfig.email,
+      telephone: newConfig.telephone,
+      statut: 'TITULAIRE',
+    };
+
+    const defaultRooms: AdmissionRoom[] = [
+      {
+        id: `SAL-ADM-${code}-AM1`,
+        entityId: code,
+        nom: `Salle Concours ${sigle}-A (Matin)`,
+        capacite: 45,
+        horaire: 'AM',
+      },
+      {
+        id: `SAL-ADM-${code}-PM1`,
+        entityId: code,
+        nom: `Salle Concours ${sigle}-B (Après-midi)`,
+        capacite: 40,
+        horaire: 'PM',
+      },
+    ];
+
+    setDb((prev) => ({
+      ...prev,
+      entityConfigs: {
+        ...prev.entityConfigs,
+        [code]: newConfig,
+      },
+      periods: [initialPeriod, ...prev.periods],
+      programs: [initialProgram, ...prev.programs],
+      professors: [initialProfessor, ...prev.professors],
+      admissionRooms: [...prev.admissionRooms, ...defaultRooms],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: code,
+          module: 'constants',
+          action: 'Création d’une nouvelle entité universitaire UEH',
+          cible: `${code} — ${newConfig.nomComplet}`,
+          apres: `Régime ${newConfig.systeme} · Programme ${prgCode}`,
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: `Entité ${sigle} créée`,
+      message: `Calendrier, programme initial (${prgCode}) et direction enregistrés.`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      entityId: code,
+      message: `Entité ${sigle} ajoutée au système.`,
+    };
+  };
+
+  const updatePlatformConfig = (patch: Partial<PlatformConfig>): boolean => {
+    if (activeRole !== 'ADMIN') {
+      pushToast({
+        titre: 'Accès refusé — Superuser requis',
+        message: 'Seul le profil Superuser (ADMIN) peut modifier la configuration générale de la plateforme.',
+        type: 'ERREUR',
+      });
+      return false;
+    }
+    setDb((prev) => {
+      const nextConfig: PlatformConfig = {
+        ...prev.platformConfig,
+        ...patch,
+      };
+      return {
+        ...prev,
+        platformConfig: nextConfig,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: 'DREG',
+            module: 'platform_config',
+            action: 'Mise à jour de la configuration générale de la plateforme',
+            cible: Object.keys(patch).join(', '),
+            niveau: patch.modeMaintenance !== undefined ? 'CRITIQUE' : 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    if (patch.anneeAcademiqueActive) {
+      setActivePeriodCode(patch.anneeAcademiqueActive);
+    }
+    pushToast({
+      titre: 'Configuration générale enregistrée',
+      message: 'Les paramètres globaux de la plateforme GP7 Web ont été appliqués.',
+      type: 'SUCCES',
+    });
+    return true;
+  };
+
+  const resetPlatformConfig = (): boolean => {
+    if (activeRole !== 'ADMIN') {
+      pushToast({
+        titre: 'Accès refusé — Superuser requis',
+        message: 'Seul le profil Superuser (ADMIN) peut réinitialiser la configuration générale.',
+        type: 'ERREUR',
+      });
+      return false;
+    }
+    setDb((prev) => ({
+      ...prev,
+      platformConfig: { ...DEFAULT_PLATFORM_CONFIG },
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: 'DREG',
+          module: 'platform_config',
+          action: 'Réinitialisation de la configuration générale de la plateforme',
+          cible: 'Paramètres globaux UEH',
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setActivePeriodCode(DEFAULT_PLATFORM_CONFIG.anneeAcademiqueActive);
+    pushToast({
+      titre: 'Configuration générale restaurée',
+      message: 'Les paramètres globaux UEH par défaut ont été rétablis.',
+      type: 'INFO',
+    });
+    return true;
+  };
+
+  const togglePeriodFlags: GP7ContextValue['togglePeriodFlags'] = (
+    periodId,
+    patch
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      periods: prev.periods.map((p) =>
+        p.id === periodId ? { ...p, ...patch } : p
+      ),
+    }));
+    pushToast({ titre: 'Période académique mise à jour', type: 'SUCCES' });
+  };
+
+  const addCourse = (course: Omit<Course, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      courses: [{ ...course, id: `CRS-${course.entityId}-${course.code}` }, ...prev.courses],
+    }));
+    pushToast({ titre: `Cours ${course.code} ajouté`, type: 'SUCCES' });
+  };
+
+  const addProgram = (program: Omit<Program, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      programs: [{ ...program, id: `PRG-${program.entityId}-${Date.now().toString().slice(-4)}` }, ...prev.programs],
+    }));
+    pushToast({ titre: `Programme « ${program.nom} » créé`, type: 'SUCCES' });
+  };
+
+  const addExam = (exam: Omit<ExamSchedule, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      exams: [{ ...exam, id: `EXM-${Date.now()}` }, ...prev.exams],
+    }));
+    pushToast({ titre: 'Épreuve programmée', type: 'SUCCES' });
+  };
+
+  const addTimetableEntry = (entry: Omit<RoomTimetableEntry, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      timetables: [{ ...entry, id: `TT-${Date.now()}` }, ...prev.timetables],
+    }));
+    pushToast({ titre: 'Séance ajoutée à l’emploi du temps', type: 'SUCCES' });
+  };
+
+  const addThesis = (thesis: Omit<ThesisDefense, 'id'>) => {
+    setDb((prev) => ({
+      ...prev,
+      theses: [{ ...thesis, id: `THS-${Date.now()}` }, ...prev.theses],
+    }));
+    pushToast({ titre: `Procès-verbal ${thesis.numeroPV} enregistré`, type: 'SUCCES' });
+  };
+
+  const assignProfessorToCourse = (courseId: string, professorId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) =>
+        c.id === courseId ? { ...c, professeurId: professorId } : c
+      ),
+    }));
+    pushToast({ titre: 'Affectation professorale enregistrée', type: 'SUCCES' });
+  };
+
+  const importAdmissionAsStudent = (admissionId: string): Student | null => {
+    const adm = db.admissions.find((a) => a.id === admissionId);
+    if (!adm || adm.statutImport === 'IMMATRICULE') return null;
+    const entStudents = db.students.filter((s) => s.entityId === adm.entityId);
+    const seq = 100 + entStudents.length + 1;
+    const codeEtudiant = `UEH-2025-${adm.entityId}-${String(seq).padStart(5, '0')}`;
+    const prg = db.programs.find((p) => p.id === adm.programId);
+
+    const newStudent: Student = {
+      id: `STU-${adm.entityId}-${Date.now().toString().slice(-4)}`,
+      codeEtudiant,
+      nif: adm.nif,
+      cin: adm.cin,
+      nom: adm.nom,
+      prenom: adm.prenom,
+      sexe: adm.sexe,
+      dateNaissance: adm.dateNaissance,
+      lieuNaissance: adm.lieuNaissance,
+      email: `${adm.prenom.toLowerCase()}.${adm.nom.toLowerCase()}@etu.ueh.edu.ht`,
+      telephone: '+509 4800-0000',
+      adresse: 'Port-au-Prince, Haïti',
+      entityId: adm.entityId,
+      programId: adm.programId,
+      niveauActuel: prg?.niveau || 'Niveau 1',
+      promotion: 'Promo 2025',
+      statut: 'DOSSIER_OUVERT',
+      fraisAcquittes: adm.fraisAdmissionPayes,
+      conditionsPassageRemplies: true,
+      verificationDossierEffectuee: true,
+      sourceAdmission: 'admission.ueh.edu.ht',
+      avatarCouleur: '#14307A',
+      dateEntree: nowStamp().slice(0, 10),
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      students: [newStudent, ...prev.students],
+      admissions: prev.admissions.map((a) =>
+        a.id === admissionId ? { ...a, statutImport: 'IMMATRICULE' } : a
+      ),
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: adm.entityId,
+          module: 'imports_exports',
+          action: 'Immatriculation depuis admission.ueh.edu.ht',
+          cible: `${adm.referenceAdmission} -> ${codeEtudiant}`,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: 'Étudiant immatriculé',
+      message: `Code attribué : ${codeEtudiant}`,
+      type: 'SUCCES',
+    });
+    return newStudent;
+  };
+
+  // ==================== ACTIONS MODULE ADMISSION UEH ====================
+  const canManageAdmissionForEntity = (entityId: EntityCode): boolean => {
+    if (activeRole === 'ADMIN' || activeRole === 'REGISTRAIRE_CENTRAL') {
+      return activeScope === 'DREG' || activeScope === entityId;
+    }
+    if (activeRole === 'DOYEN' || activeRole === 'SECRETARIAT') {
+      return (
+        (currentUser.entityId === 'DREG' || currentUser.entityId === entityId) &&
+        (activeScope === 'DREG' || activeScope === entityId)
+      );
+    }
+    return false;
+  };
+
+  const upsertAdmissionProfile: GP7ContextValue['upsertAdmissionProfile'] = async (
+    profile
+  ) => {
+    if (activeRole === 'AUDITEUR' || activeRole === 'PROFESSEUR') {
+      return {
+        ok: false,
+        message: 'Votre rôle est en lecture seule pour les dossiers candidats.',
+      };
+    }
+    if (!profile.nom.trim() || !profile.prenom.trim()) {
+      return { ok: false, message: 'Le nom et le prénom du candidat sont requis.' };
+    }
+    if (profile.telephone.trim() && !isValidPhone(profile.telephone)) {
+      return { ok: false, message: 'Numéro de téléphone haïtien invalide.' };
+    }
+    if (profile.nif?.trim() && !isValidHaitiNif(profile.nif)) {
+      return {
+        ok: false,
+        message: 'Le NIF doit contenir exactement 10 chiffres (ex. 123-456-789-0).',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const savedProfile = await upsertAdmissionProfileApi(profile);
+        setDb((prev) => ({
+          ...prev,
+          admissionProfiles: prev.admissionProfiles.some((p) => p.id === savedProfile.id)
+            ? prev.admissionProfiles.map((p) => (p.id === savedProfile.id ? savedProfile : p))
+            : [savedProfile, ...prev.admissionProfiles],
+        }));
+        pushToast({
+          titre: 'Dossier candidat enregistré (API)',
+          message: `${savedProfile.prenom} ${savedProfile.nom}`,
+          type: 'SUCCES',
+        });
+        return { ok: true, profile: savedProfile, message: 'Profil candidat enregistré.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const exists = db.admissionProfiles.some((p) => p.id === profile.id);
+    const savedProfile: AdmissionCandidateProfile = {
+      ...profile,
+      id: profile.id || `CAND-${Date.now()}`,
+      nif: profile.nif?.trim() ? formatHaitiNif(profile.nif) : '',
+    };
+
+    const auditEntry: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: activeScope,
+      action: 'MODIFICATION_DOSSIER',
+      details: `${exists ? 'Mise à jour' : 'Création'} du profil candidat ${savedProfile.prenom} ${savedProfile.nom}.`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionProfiles: exists
+        ? prev.admissionProfiles.map((p) =>
+            p.id === savedProfile.id ? savedProfile : p
+          )
+        : [savedProfile, ...prev.admissionProfiles],
+      admissionAuditLogs: [auditEntry, ...prev.admissionAuditLogs],
+    }));
+
+    pushToast({
+      titre: 'Dossier candidat enregistré',
+      message: `${savedProfile.prenom} ${savedProfile.nom}`,
+      type: 'SUCCES',
+    });
+    return { ok: true, profile: savedProfile, message: 'Profil candidat enregistré.' };
+  };
+
+  const saveAdmissionDraft: GP7ContextValue['saveAdmissionDraft'] = async (input) => {
+    if (activeRole === 'AUDITEUR' || activeRole === 'PROFESSEUR') {
+      return { ok: false, message: 'Accès non autorisé.' };
+    }
+    const entityCfg = db.entityConfigs[input.entityId];
+    if (!entityCfg) {
+      return { ok: false, message: 'Entité UEH introuvable.' };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const draft = await saveAdmissionDraftApi(input);
+        setDb((prev) => ({
+          ...prev,
+          admissionDrafts: prev.admissionDrafts.some((d) => d.id === draft.id)
+            ? prev.admissionDrafts.map((d) => (d.id === draft.id ? draft : d))
+            : [draft, ...prev.admissionDrafts],
+        }));
+        pushToast({
+          titre: 'Brouillon sauvegardé (API)',
+          message: `Candidature ${input.entityId} (${input.optionNom}) mise en attente.`,
+          type: 'INFO',
+        });
+        return { ok: true, draft, message: 'Brouillon enregistré.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const existing = db.admissionDrafts.find(
+      (d) =>
+        d.candidatId === input.candidatId &&
+        d.entityId === input.entityId &&
+        d.anneeAcademique === input.anneeAcademique
+    );
+    const draft: AdmissionDraft = {
+      id: existing?.id || `DRF-${Date.now()}`,
+      candidatId: input.candidatId,
+      entityId: input.entityId,
+      optionNom: input.optionNom,
+      anneeAcademique: input.anneeAcademique,
+      horaire: input.horaire,
+      seq: input.seq.replace(/\D/g, ''),
+      till: input.till.replace(/\D/g, ''),
+      dateDepot: input.dateDepot,
+      dateModification: nowStamp(),
+    };
+    setDb((prev) => ({
+      ...prev,
+      admissionDrafts: existing
+        ? prev.admissionDrafts.map((d) => (d.id === existing.id ? draft : d))
+        : [draft, ...prev.admissionDrafts],
+    }));
+    pushToast({
+      titre: 'Brouillon sauvegardé',
+      message: `Candidature ${input.entityId} (${input.optionNom}) mise en attente.`,
+      type: 'INFO',
+    });
+    return { ok: true, draft, message: 'Brouillon enregistré.' };
+  };
+
+  const deleteAdmissionDraft: GP7ContextValue['deleteAdmissionDraft'] = async (draftId) => {
+    if (IS_BACKEND_API_MODE) {
+      await deleteAdmissionDraftApi(draftId).catch(() => undefined);
+    }
+    setDb((prev) => ({
+      ...prev,
+      admissionDrafts: prev.admissionDrafts.filter((d) => d.id !== draftId),
+    }));
+    pushToast({ titre: 'Brouillon supprimé', type: 'INFO' });
+  };
+
+  const submitAdmissionApplication: GP7ContextValue['submitAdmissionApplication'] = async (
+    input
+  ) => {
+    if (activeRole === 'AUDITEUR' || activeRole === 'PROFESSEUR') {
+      return { ok: false, message: 'Votre rôle ne permet pas de soumettre une candidature.' };
+    }
+    const entityCfg = db.entityConfigs[input.entityId];
+    if (!entityCfg) {
+      return { ok: false, message: 'Entité UEH invalide.' };
+    }
+    if (entityCfg.inscriptionAdmissionOuverte === false) {
+      return {
+        ok: false,
+        message: `Les inscriptions au concours pour ${entityCfg.sigle} sont actuellement fermées.`,
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const app = await submitAdmissionApplicationApi(input);
+        setDb((prev) => ({
+          ...prev,
+          admissionApplications: [app, ...prev.admissionApplications],
+          admissionDrafts: input.draftId
+            ? prev.admissionDrafts.filter((d) => d.id !== input.draftId)
+            : prev.admissionDrafts,
+        }));
+        pushToast({
+          titre: `Dossier #${app.numeroDossier} soumis`,
+          message: `${entityCfg.sigle} · ${input.optionNom} (${input.horaire})`,
+          type: 'SUCCES',
+        });
+        return { ok: true, application: app, message: 'Candidature soumise avec succès.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const candApps = db.admissionApplications.filter(
+      (a) => a.candidatId === input.candidatId
+    );
+    if (candApps.length >= ADMISSION_MAX_CANDIDATURES) {
+      return {
+        ok: false,
+        message: `Limite réglementaire atteinte : un candidat ne peut soumettre au maximum que ${ADMISSION_MAX_CANDIDATURES} candidatures.`,
+      };
+    }
+
+    const seqDigits = input.seq.replace(/\D/g, '');
+    const tillDigits = input.till.replace(/\D/g, '');
+    if (!seqDigits || seqDigits.length < 4) {
+      return {
+        ok: false,
+        message: 'Le numéro SEQ du reçu bancaire doit contenir uniquement des chiffres (min. 4).',
+      };
+    }
+    if (!tillDigits || tillDigits.length < 2) {
+      return {
+        ok: false,
+        message: 'Le numéro TILL doit contenir uniquement des chiffres (min. 2).',
+      };
+    }
+    if (!input.optionNom.trim()) {
+      return { ok: false, message: 'Veuillez sélectionner une option ou filière.' };
+    }
+
+    const usedRanks = new Set(candApps.map((a) => a.rang));
+    const rang = [0, 1, 2].find((r) => !usedRanks.has(r)) ?? candApps.length;
+    const baseNum = 300 + db.admissionApplications.length + 1;
+    const numeroDossier = String(baseNum * 100 + rang);
+    const app: AdmissionApplication = {
+      id: `APP-${Date.now()}`,
+      numeroDossier,
+      rang,
+      candidatId: input.candidatId,
+      entityId: input.entityId,
+      optionNom: input.optionNom,
+      anneeAcademique: input.anneeAcademique,
+      horaire: input.horaire,
+      seq: seqDigits,
+      till: tillDigits,
+      dateDepot: input.dateDepot,
+      recuPaiementNom:
+        input.recuPaiementNom?.trim() || `Recu_Paiement_${numeroDossier}.pdf`,
+      recuPaiementDataUrl: input.recuPaiementDataUrl,
+      statut: 'EN_ATTENTE',
+      dateInscription: nowStamp(),
+      importeDansGP7: false,
+    };
+
+    const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
+    const auditEntry: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: input.entityId,
+      numeroDossier,
+      action: 'SOUMISSION',
+      details: `Soumission dossier #${numeroDossier} — ${cand ? `${cand.prenom} ${cand.nom}` : input.candidatId} (${input.optionNom} · ${input.horaire}).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionApplications: [app, ...prev.admissionApplications],
+      admissionDrafts: input.draftId
+        ? prev.admissionDrafts.filter((d) => d.id !== input.draftId)
+        : prev.admissionDrafts,
+      admissionAuditLogs: [auditEntry, ...prev.admissionAuditLogs],
+    }));
+
+    pushToast({
+      titre: `Dossier #${numeroDossier} soumis`,
+      message: `${entityCfg.sigle} · ${input.optionNom} (${input.horaire})`,
+      type: 'SUCCES',
+    });
+    return { ok: true, application: app, message: 'Candidature soumise avec succès.' };
+  };
+
+  const validateOrRejectAdmission: GP7ContextValue['validateOrRejectAdmission'] = async (
+    applicationId,
+    statut,
+    motifRejet
+  ) => {
+    const app = db.admissionApplications.find((a) => a.id === applicationId);
+    if (!app) return { ok: false, message: 'Dossier introuvable.' };
+    if (!canManageAdmissionForEntity(app.entityId)) {
+      return {
+        ok: false,
+        message: `Action non autorisée pour le périmètre ${app.entityId}.`,
+      };
+    }
+    if (statut === 'REJETE' && (!motifRejet || !motifRejet.trim())) {
+      return {
+        ok: false,
+        message: 'Un motif explicite est obligatoire pour rejeter un dossier.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await validateOrRejectAdmissionApi(applicationId, statut, motifRejet);
+        setDb((prev) => ({
+          ...prev,
+          admissionApplications: prev.admissionApplications.map((a) =>
+            a.id === applicationId ? updated : a
+          ),
+        }));
+        pushToast({
+          titre: statut === 'VALIDE' ? 'Dossier validé (API)' : 'Dossier rejeté (API)',
+          message: `Dossier #${updated.numeroDossier} mis à jour.`,
+          type: statut === 'VALIDE' ? 'SUCCES' : 'ALERTE',
+        });
+        return { ok: true, message: 'Statut mis à jour.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const cand = db.admissionProfiles.find((c) => c.id === app.candidatId);
+    const entPrograms = db.programs.filter((p) => p.entityId === app.entityId);
+    const matchedProgram =
+      entPrograms.find((p) =>
+        p.nom.toLowerCase().includes(app.optionNom.toLowerCase())
+      ) || entPrograms[0];
+
+    const bridgeRef = `ADM-${app.anneeAcademique.slice(0, 4)}-${app.entityId}-${app.numeroDossier}`;
+    const alreadyInImport = db.admissions.some(
+      (adm) => adm.referenceAdmission === bridgeRef
+    );
+
+    const hasRealNifAndCin =
+      cand &&
+      cand.nif &&
+      isValidHaitiNif(cand.nif) &&
+      cand.ninu?.trim() &&
+      isValidHaitiCin(cand.ninu.trim());
+
+    const newImportRecord =
+      statut === 'VALIDE' && !alreadyInImport && cand && matchedProgram && hasRealNifAndCin
+        ? {
+            id: `ADM-BRIDGE-${app.id}`,
+            referenceAdmission: bridgeRef,
+            nom: cand.nom,
+            prenom: cand.prenom,
+            sexe: (cand.sexe === 'FEMININ' ? 'F' : 'M') as 'M' | 'F',
+            dateNaissance: cand.dateNaissance,
+            lieuNaissance: cand.lieuNaissance || cand.ville || 'Port-au-Prince',
+            nif: formatHaitiNif(cand.nif!),
+            cin: cand.ninu!.trim(),
+            entityId: app.entityId,
+            programId: matchedProgram.id,
+            fraisAdmissionPayes: true,
+            dateImport: nowStamp().slice(0, 10),
+            statutImport: 'PRET_IMMATRICULATION' as const,
+          }
+        : null;
+
+    const actionType = statut === 'VALIDE' ? 'VALIDATION' : 'REJET';
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: app.entityId,
+      numeroDossier: app.numeroDossier,
+      action: actionType,
+      details:
+        statut === 'VALIDE'
+          ? `Dossier #${app.numeroDossier} validé pour le concours (${app.optionNom}).`
+          : `Dossier #${app.numeroDossier} rejeté — Motif : ${motifRejet?.trim()}`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionApplications: prev.admissionApplications.map((a) =>
+        a.id === applicationId
+          ? {
+              ...a,
+              statut,
+              motifRejet: statut === 'REJETE' ? motifRejet?.trim() : undefined,
+            }
+          : a
+      ),
+      admissions: newImportRecord
+        ? [newImportRecord, ...prev.admissions]
+        : prev.admissions,
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: app.entityId,
+          module: 'admissions',
+          action:
+            statut === 'VALIDE'
+              ? 'Validation dossier concours admission'
+              : 'Rejet dossier concours admission',
+          cible: `#${app.numeroDossier}`,
+          apres: statut === 'VALIDE' ? 'VALIDE' : `REJETE (${motifRejet?.trim()})`,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: statut === 'VALIDE' ? 'Dossier validé' : 'Dossier rejeté',
+      message: `Dossier #${app.numeroDossier} mis à jour.`,
+      type: statut === 'VALIDE' ? 'SUCCES' : 'ALERTE',
+    });
+    return { ok: true, message: 'Statut mis à jour.' };
+  };
+
+  const assignAdmissionRoom: GP7ContextValue['assignAdmissionRoom'] = async (
+    applicationId,
+    salleId
+  ) => {
+    const app = db.admissionApplications.find((a) => a.id === applicationId);
+    if (!app) return { ok: false, message: 'Dossier introuvable.' };
+    if (!canManageAdmissionForEntity(app.entityId)) {
+      return { ok: false, message: 'Isolation par entité : action non autorisée.' };
+    }
+    const room = db.admissionRooms.find((r) => r.id === salleId);
+    if (!room || room.entityId !== app.entityId) {
+      return { ok: false, message: 'Salle invalide pour cette entité.' };
+    }
+    if (room.horaire !== app.horaire) {
+      return {
+        ok: false,
+        message: `Incompatibilité d'horaire : le candidat est en vacation ${app.horaire}, la salle est prévue pour ${room.horaire}.`,
+      };
+    }
+    const occupiedCount = db.admissionApplications.filter(
+      (a) => a.salleId === room.id && a.id !== app.id
+    ).length;
+    if (occupiedCount >= room.capacite) {
+      return {
+        ok: false,
+        message: `Capacité atteinte pour ${room.nom} (${occupiedCount}/${room.capacite} places).`,
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await assignAdmissionRoomApi(applicationId, salleId);
+        setDb((prev) => ({
+          ...prev,
+          admissionApplications: prev.admissionApplications.map((a) =>
+            a.id === applicationId ? updated : a
+          ),
+        }));
+        pushToast({
+          titre: 'Salle d’examen affectée',
+          message: `#${app.numeroDossier} -> ${room.nom}`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Salle affectée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: app.entityId,
+      numeroDossier: app.numeroDossier,
+      action: 'AFFECTATION_SALLE',
+      details: `Dossier #${app.numeroDossier} affecté à ${room.nom} (${room.horaire}).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionApplications: prev.admissionApplications.map((a) =>
+        a.id === applicationId ? { ...a, salleId: room.id, salleNom: room.nom } : a
+      ),
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+    }));
+
+    pushToast({
+      titre: 'Salle d’examen affectée',
+      message: `#${app.numeroDossier} -> ${room.nom}`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Salle affectée.' };
+  };
+
+  const createAdmissionRoom: GP7ContextValue['createAdmissionRoom'] = async (input) => {
+    if (!canManageAdmissionForEntity(input.entityId)) {
+      return { ok: false, message: 'Isolation par entité : action non autorisée.' };
+    }
+    if (!input.nom.trim()) {
+      return { ok: false, message: 'Le nom de la salle est requis.' };
+    }
+    if (!Number.isFinite(input.capacite) || input.capacite < 5 || input.capacite > 1000) {
+      return { ok: false, message: 'La capacité doit être comprise entre 5 et 1000 places.' };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const newRoom = await createAdmissionRoomApi(input);
+        setDb((prev) => ({
+          ...prev,
+          admissionRooms: [newRoom, ...prev.admissionRooms],
+        }));
+        pushToast({
+          titre: 'Salle concours ajoutée (API)',
+          message: `${newRoom.nom} (${newRoom.capacite} places · ${newRoom.horaire})`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Salle créée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+    const newRoom: AdmissionRoom = {
+      id: `SAL-ADM-${input.entityId}-${Date.now().toString().slice(-5)}`,
+      entityId: input.entityId,
+      nom: input.nom.trim(),
+      capacite: Math.round(input.capacite),
+      horaire: input.horaire,
+    };
+    setDb((prev) => ({
+      ...prev,
+      admissionRooms: [newRoom, ...prev.admissionRooms],
+    }));
+    pushToast({
+      titre: 'Salle concours ajoutée',
+      message: `${newRoom.nom} (${newRoom.capacite} places · ${newRoom.horaire})`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Salle créée.' };
+  };
+
+  const deleteAdmissionRoom: GP7ContextValue['deleteAdmissionRoom'] = async (roomId) => {
+    const room = db.admissionRooms.find((r) => r.id === roomId);
+    if (!room) return { ok: false, message: 'Salle introuvable.' };
+    if (!canManageAdmissionForEntity(room.entityId)) {
+      return { ok: false, message: 'Action non autorisée.' };
+    }
+    const used = db.admissionApplications.some((a) => a.salleId === roomId);
+    if (used) {
+      return {
+        ok: false,
+        message: 'Impossible de supprimer une salle déjà affectée à des candidats.',
+      };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await deleteAdmissionRoomApi(roomId);
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+    setDb((prev) => ({
+      ...prev,
+      admissionRooms: prev.admissionRooms.filter((r) => r.id !== roomId),
+    }));
+    pushToast({ titre: 'Salle supprimée', type: 'INFO' });
+    return { ok: true, message: 'Salle supprimée.' };
+  };
+
+  const toggleEntityAdmissionOpen: GP7ContextValue['toggleEntityAdmissionOpen'] = async (
+    entityId,
+    open,
+    horaires
+  ) => {
+    if (!canManageAdmissionForEntity(entityId)) {
+      return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
+    }
+    const cfg = db.entityConfigs[entityId];
+    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
+    const nextHoraires =
+      horaires && horaires.length > 0 ? horaires : cfg.horairesAdmission || ['AM', 'PM'];
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await toggleEntityAdmissionOpenApi(entityId, open, nextHoraires);
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId,
+      action: 'OUVERTURE_ADMISSION',
+      details: `${cfg.sigle} : concours ${open ? 'OUVERT' : 'FERMÉ'} (horaires ${nextHoraires.join('/')}).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      entityConfigs: {
+        ...prev.entityConfigs,
+        [entityId]: {
+          ...prev.entityConfigs[entityId],
+          inscriptionAdmissionOuverte: open,
+          horairesAdmission: nextHoraires,
+        },
+      },
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+    }));
+    pushToast({
+      titre: open ? `Admissions ouvertes (${cfg.sigle})` : `Admissions fermées (${cfg.sigle})`,
+      message: `Horaires actifs : ${nextHoraires.join(' / ')}`,
+      type: open ? 'SUCCES' : 'ALERTE',
+    });
+    return { ok: true, message: 'Paramètre concours mis à jour.' };
+  };
+
+  const updateEntityAdmissionOptions: GP7ContextValue['updateEntityAdmissionOptions'] = async (
+    entityId,
+    options
+  ) => {
+    if (!canManageAdmissionForEntity(entityId)) {
+      return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
+    }
+    const cfg = db.entityConfigs[entityId];
+    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
+
+    const seen = new Set<string>();
+    const cleaned: string[] = [];
+    for (const raw of options) {
+      const label = raw.trim();
+      if (label && !seen.has(label.toLowerCase())) {
+        seen.add(label.toLowerCase());
+        cleaned.push(label);
+      }
+    }
+    if (cleaned.length === 0) {
+      return { ok: false, message: 'Au moins une option ou filière doit rester configurée.' };
+    }
+
+    const isOpen = cfg.inscriptionAdmissionOuverte !== false;
+    const shifts = cfg.horairesAdmission || ['AM', 'PM'];
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await toggleEntityAdmissionOpenApi(entityId, isOpen, shifts, cleaned);
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId,
+      action: 'OUVERTURE_ADMISSION',
+      details: `${cfg.sigle} : ${cleaned.length} option(s) / filière(s) de concours enregistrée(s).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      entityConfigs: {
+        ...prev.entityConfigs,
+        [entityId]: {
+          ...prev.entityConfigs[entityId],
+          optionsAdmission: cleaned,
+        },
+      },
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+    }));
+
+    pushToast({
+      titre: `Options concours mises à jour (${cfg.sigle})`,
+      message: `${cleaned.length} filière(s) active(s) pour l’inscription en ligne.`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Options concours mises à jour.' };
+  };
+
+  const deleteAdmissionApplication: GP7ContextValue['deleteAdmissionApplication'] = async (
+    applicationId
+  ) => {
+    const app = db.admissionApplications.find((a) => a.id === applicationId);
+    if (!app) return { ok: false, message: 'Dossier introuvable.' };
+    if (!canManageAdmissionForEntity(app.entityId)) {
+      return { ok: false, message: `Action non autorisée pour le périmètre ${app.entityId}.` };
+    }
+    if (app.importeDansGP7 || app.studentIdGP7) {
+      return {
+        ok: false,
+        message: 'Impossible de supprimer un dossier déjà immatriculé dans GP7 Web.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await deleteAdmissionApplicationApi(applicationId);
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: app.entityId,
+      numeroDossier: app.numeroDossier,
+      action: 'SUPPRESSION',
+      details: `Suppression du dossier #${app.numeroDossier} (${app.optionNom}).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionApplications: prev.admissionApplications.filter((a) => a.id !== applicationId),
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: app.entityId,
+          module: 'admissions',
+          action: 'Suppression dossier concours admission',
+          cible: `#${app.numeroDossier}`,
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: `Dossier #${app.numeroDossier} supprimé`,
+      message: 'Le dossier a été retiré de la liste du concours et consigné au journal.',
+      type: 'INFO',
+    });
+    return { ok: true, message: 'Dossier supprimé.' };
+  };
+
+  const saveAdmissionResult: GP7ContextValue['saveAdmissionResult'] = async (
+    applicationId,
+    epreuves,
+    publie
+  ) => {
+    const app = db.admissionApplications.find((a) => a.id === applicationId);
+    if (!app) return { ok: false, message: 'Dossier introuvable.' };
+    if (!canManageAdmissionForEntity(app.entityId)) {
+      return { ok: false, message: 'Action non autorisée pour cette entité.' };
+    }
+    if (epreuves.length === 0) {
+      return { ok: false, message: 'Ajoutez au moins une épreuve avec une note.' };
+    }
+    for (const e of epreuves) {
+      if (!Number.isFinite(e.note) || e.note < 0 || e.note > e.bareme || e.bareme <= 0 || e.coefficient <= 0) {
+        return {
+          ok: false,
+          message: `Note ou barème invalide pour l’épreuve « ${e.matiere} ».`,
+        };
+      }
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await saveAdmissionResultApi(applicationId, epreuves, publie);
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const totalCoef = epreuves.reduce((acc, e) => acc + e.coefficient, 0);
+    const weighted = epreuves.reduce(
+      (acc, e) => acc + (e.note / e.bareme) * 100 * e.coefficient,
+      0
+    );
+    const moyenne = Math.round((weighted / totalCoef) * 100) / 100;
+    const admis = moyenne >= ADMISSION_PASS_THRESHOLD;
+    const isUpdate = Boolean(app.resultat);
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: app.entityId,
+      numeroDossier: app.numeroDossier,
+      action: isUpdate ? 'MODIF_RESULTAT' : 'CREATION_RESULTAT',
+      details: `Moyenne ${moyenne.toFixed(2)}/100 · ${admis ? 'ADMIS' : 'AJOURNÉ'} · ${publie ? 'Publié' : 'Brouillon'}.`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      admissionApplications: prev.admissionApplications.map((a) =>
+        a.id === applicationId
+          ? {
+              ...a,
+              resultat: {
+                moyenne,
+                admis,
+                publie,
+                datePublication: publie ? nowStamp() : undefined,
+                epreuves,
+              },
+            }
+          : a
+      ),
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+    }));
+
+    pushToast({
+      titre: publie ? 'Résultat de concours publié' : 'Notes concours enregistrées',
+      message: `#${app.numeroDossier} — Moyenne ${moyenne.toFixed(2)}/100 (${admis ? 'Admis' : 'Non admis'})`,
+      type: admis ? 'SUCCES' : 'INFO',
+    });
+    return { ok: true, message: 'Résultat enregistré.' };
+  };
+
+  const immatriculateFromAdmission: GP7ContextValue['immatriculateFromAdmission'] = async (
+    applicationId
+  ) => {
+    const app = db.admissionApplications.find((a) => a.id === applicationId);
+    if (!app) return { ok: false, message: 'Dossier introuvable.' };
+    if (!canManageAdmissionForEntity(app.entityId)) {
+      return { ok: false, message: 'Action non autorisée pour cette entité.' };
+    }
+    if (app.importeDansGP7) {
+      return { ok: false, message: 'Ce candidat a déjà été immatriculé dans GP7.' };
+    }
+    if (app.statut !== 'VALIDE') {
+      return {
+        ok: false,
+        message: 'Le dossier doit d’abord être validé avant immatriculation.',
+      };
+    }
+
+    const cand = db.admissionProfiles.find((c) => c.id === app.candidatId);
+    if (!cand) return { ok: false, message: 'Profil candidat introuvable.' };
+
+    if (!cand.nif || !isValidHaitiNif(cand.nif) || !cand.ninu?.trim() || !isValidHaitiCin(cand.ninu.trim())) {
+      return {
+        ok: false,
+        message:
+          'Immatriculation impossible : un NIF (10 chiffres) et un NINU/CIN (10 chiffres) valides doivent être renseignés sur le profil candidat.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await immatriculateFromAdmissionApi(applicationId);
+        setDb((prev) => ({
+          ...prev,
+          admissionApplications: prev.admissionApplications.map((a) =>
+            a.id === applicationId
+              ? { ...a, importeDansGP7: true, studentIdGP7: res.student_id }
+              : a
+          ),
+        }));
+        pushToast({
+          titre: 'Candidat immatriculé dans GP7 (API)',
+          message: `Code attribué : ${res.code_etudiant}`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: `Immatriculé : ${res.code_etudiant}` };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const entPrograms = db.programs.filter((p) => p.entityId === app.entityId);
+    const matchedProgram =
+      entPrograms.find((p) =>
+        p.nom.toLowerCase().includes(app.optionNom.toLowerCase())
+      ) || entPrograms[0];
+    if (!matchedProgram) {
+      return { ok: false, message: 'Aucun programme actif trouvé dans cette entité.' };
+    }
+
+    const entStudents = db.students.filter((s) => s.entityId === app.entityId);
+    const seqNum = 100 + entStudents.length + 1;
+    const yearPrefix = app.anneeAcademique.slice(0, 4) || '2025';
+    const codeEtudiant = `UEH-${yearPrefix}-${app.entityId}-${String(seqNum).padStart(5, '0')}`;
+    const newStudent: Student = {
+      id: `STU-${app.entityId}-${Date.now().toString().slice(-5)}`,
+      codeEtudiant,
+      nif: formatHaitiNif(cand.nif),
+      cin: cand.ninu.trim(),
+      nom: cand.nom,
+      prenom: cand.prenom,
+      sexe: cand.sexe === 'FEMININ' ? 'F' : 'M',
+      dateNaissance: cand.dateNaissance,
+      lieuNaissance: cand.lieuNaissance || cand.ville || 'Port-au-Prince',
+      email: cand.email,
+      telephone: cand.telephone,
+      adresse: `${cand.adresse}, ${cand.ville}`,
+      entityId: app.entityId,
+      programId: matchedProgram.id,
+      niveauActuel: matchedProgram.niveau || 'Niveau 1',
+      promotion: `Promo ${yearPrefix}`,
+      statut: 'DOSSIER_OUVERT',
+      fraisAcquittes: true,
+      conditionsPassageRemplies: true,
+      verificationDossierEffectuee: true,
+      sourceAdmission: 'admission.ueh.edu.ht',
+      avatarCouleur: '#14307A',
+      dateEntree: nowStamp().slice(0, 10),
+    };
+
+    const bridgeRef = `ADM-${yearPrefix}-${app.entityId}-${app.numeroDossier}`;
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId: app.entityId,
+      numeroDossier: app.numeroDossier,
+      action: 'IMMATRICULATION',
+      details: `Immatriculé dans GP7 sous le code ${codeEtudiant} (${matchedProgram.nom}).`,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      students: [newStudent, ...prev.students],
+      admissionApplications: prev.admissionApplications.map((a) =>
+        a.id === applicationId
+          ? { ...a, importeDansGP7: true, studentIdGP7: newStudent.id }
+          : a
+      ),
+      admissions: prev.admissions.some((x) => x.referenceAdmission === bridgeRef)
+        ? prev.admissions.map((x) =>
+            x.referenceAdmission === bridgeRef
+              ? { ...x, statutImport: 'IMMATRICULE' }
+              : x
+          )
+        : [
+            {
+              id: `ADM-BRIDGE-${app.id}`,
+              referenceAdmission: bridgeRef,
+              nom: cand.nom,
+              prenom: cand.prenom,
+              sexe: newStudent.sexe,
+              dateNaissance: newStudent.dateNaissance,
+              lieuNaissance: newStudent.lieuNaissance,
+              nif: newStudent.nif,
+              cin: newStudent.cin,
+              entityId: app.entityId,
+              programId: matchedProgram.id,
+              fraisAdmissionPayes: true,
+              dateImport: nowStamp().slice(0, 10),
+              statutImport: 'IMMATRICULE',
+            },
+            ...prev.admissions,
+          ],
+      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: app.entityId,
+          module: 'admissions',
+          action: 'Immatriculation officielle depuis le module Admission',
+          cible: `#${app.numeroDossier} -> ${codeEtudiant}`,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: 'Candidat immatriculé dans GP7',
+      message: `Code attribué : ${codeEtudiant}`,
+      type: 'SUCCES',
+    });
+    return { ok: true, student: newStudent, message: `Immatriculé : ${codeEtudiant}` };
+  };
+
+  const addManualStudent: GP7ContextValue['addManualStudent'] = (input) => {
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      activeRole !== 'SECRETARIAT'
+    ) {
+      return {
+        ok: false,
+        message: 'Votre rôle ne permet pas d’ajouter manuellement un étudiant.',
+      };
+    }
+    if (activeScope !== 'DREG' && input.entityId !== activeScope) {
+      return {
+        ok: false,
+        message: `Isolation par entité : vous ne pouvez immatriculer un étudiant que dans ${activeScope}.`,
+      };
+    }
+
+    const nom = input.nom.trim();
+    const prenom = input.prenom.trim();
+    const nifRaw = input.nif.trim();
+    const cin = input.cin.trim();
+    const lieuNaissance = input.lieuNaissance.trim();
+
+    if (!nom || !prenom || !nifRaw || !cin) {
+      return {
+        ok: false,
+        message: 'Le nom, le prénom, le NIF et le CIN sont obligatoires.',
+      };
+    }
+    if (!isValidPersonName(prenom) || !isValidPersonName(nom)) {
+      return {
+        ok: false,
+        message: 'Le nom et le prénom ne doivent contenir que des lettres (sans chiffres ni caractères spéciaux).',
+      };
+    }
+    if (!isValidHaitiNif(nifRaw)) {
+      return {
+        ok: false,
+        message: 'Le NIF doit contenir exactement 10 chiffres (format attendu : XXX-XXX-XXX-X).',
+      };
+    }
+    if (!isValidHaitiCin(cin)) {
+      return {
+        ok: false,
+        message: 'Le CIN / NINU doit contenir uniquement des chiffres et tirets (10 à 17 chiffres).',
+      };
+    }
+    const birthCheck = isValidBirthDate(input.dateNaissance);
+    if (!birthCheck.ok) {
+      return {
+        ok: false,
+        message: birthCheck.message || 'Date de naissance invalide.',
+      };
+    }
+    if (!isValidPersonName(lieuNaissance, true)) {
+      return {
+        ok: false,
+        message: 'Le lieu de naissance doit être un nom de localité valide (sans chiffres).',
+      };
+    }
+
+    const nif = formatHaitiNif(nifRaw);
+    const nifDigits = normalizeNifDigits(nif);
+    const cinDigits = normalizeCinDigits(cin);
+
+    const existingNif = db.students.find(
+      (s) => normalizeNifDigits(s.nif) === nifDigits
+    );
+    if (existingNif) {
+      return {
+        ok: false,
+        message: `Un étudiant possède déjà ce NIF (${existingNif.codeEtudiant} — ${existingNif.prenom} ${existingNif.nom}).`,
+      };
+    }
+
+    const existingCin = db.students.find(
+      (s) => normalizeCinDigits(s.cin) === cinDigits
+    );
+    if (existingCin) {
+      return {
+        ok: false,
+        message: `Un étudiant possède déjà ce CIN (${existingCin.codeEtudiant} — ${existingCin.prenom} ${existingCin.nom}).`,
+      };
+    }
+
+    const rawEmail = input.email?.trim() || '';
+    if (rawEmail && !isValidEmail(rawEmail)) {
+      return {
+        ok: false,
+        message: 'L’adresse courriel saisie n’est pas dans un format valide.',
+      };
+    }
+    const rawPhone = input.telephone?.trim() || '';
+    if (rawPhone && rawPhone !== '+509' && !isValidPhone(rawPhone)) {
+      return {
+        ok: false,
+        message: 'Le numéro de téléphone saisi est invalide (au moins 8 chiffres attendus).',
+      };
+    }
+
+    const selectedProgram = db.programs.find(
+      (p) => p.id === input.programId && p.entityId === input.entityId
+    );
+    if (!selectedProgram) {
+      return {
+        ok: false,
+        message: 'Le programme sélectionné n’appartient pas à l’entité choisie.',
+      };
+    }
+
+    const entStudents = db.students.filter((s) => s.entityId === input.entityId);
+    const maxSeq = entStudents.reduce((acc, s) => {
+      const m = s.codeEtudiant.match(/(\d+)$/);
+      const n = m ? Number(m[1]) : 0;
+      return n > acc ? n : acc;
+    }, 100);
+    const seq = Math.max(101, maxSeq + 1);
+    const codeEtudiant = `UEH-2025-${input.entityId}-${String(seq).padStart(5, '0')}`;
+
+    const slug = `${prenom}.${nom}`
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9.]/g, '');
+    const email = rawEmail || `${slug || 'etudiant'}.${seq}@etu.ueh.edu.ht`;
+
+    if (db.students.some((s) => s.email.toLowerCase() === email.toLowerCase())) {
+      return {
+        ok: false,
+        message: `Un dossier étudiant utilise déjà le courriel ${email}.`,
+      };
+    }
+
+    const palette = ['#14307A', '#0E9F6E', '#926B0B', '#1D4ED8', '#0F766E'];
+    const avatarCouleur = palette[db.students.length % palette.length];
+    const studentId = `STU-${input.entityId}-${Date.now().toString().slice(-5)}`;
+    const today = nowStamp().slice(0, 10);
+
+    const newStudent: Student = {
+      id: studentId,
+      codeEtudiant,
+      nif,
+      cin,
+      nom: nom.toUpperCase(),
+      prenom,
+      sexe: input.sexe,
+      dateNaissance: input.dateNaissance,
+      lieuNaissance,
+      email,
+      telephone: rawPhone && rawPhone !== '+509' ? rawPhone : '+509 4000-0000',
+      adresse: input.adresse?.trim() || 'Port-au-Prince, Haïti',
+      entityId: input.entityId,
+      programId: input.programId,
+      niveauActuel: input.niveauActuel.trim() || selectedProgram.niveau || 'Niveau 1',
+      promotion: input.promotion.trim() || 'Promo 2025',
+      statut: input.statut,
+      fraisAcquittes: input.fraisAcquittes,
+      conditionsPassageRemplies: true,
+      verificationDossierEffectuee: input.verificationDossierEffectuee,
+      sourceAdmission: input.sourceAdmission?.trim() || 'Saisie manuelle DReg',
+      avatarCouleur,
+      dateEntree: today,
+    };
+
+    const cfg = db.entityConfigs[input.entityId];
+    const activePer =
+      db.periods.find((p) => p.entityId === input.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === input.entityId);
+
+    const initialPayment: PaymentRecord | null = input.fraisAcquittes
+      ? {
+          id: `PAY-${Date.now()}`,
+          studentId,
+          entityId: input.entityId,
+          periodId: activePer?.id || 'PER-2025',
+          montantHTG: cfg.fraisScolariteAnnuelHTG,
+          modePaiement: 'BANQUE_BNC',
+          statut: 'ACQUITTE',
+          datePaiement: today,
+          dateValidation: today,
+          referenceBordereau: `BNC-${input.entityId}-${Date.now().toString().slice(-5)}`,
+          validePar: currentUser.nomComplet,
+        }
+      : null;
+
+    setDb((prev) => ({
+      ...prev,
+      students: [newStudent, ...prev.students],
+      payments: initialPayment ? [initialPayment, ...prev.payments] : prev.payments,
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: input.entityId,
+          module: 'students',
+          action: 'Création manuelle d’un dossier étudiant',
+          cible: `${codeEtudiant} — ${prenom} ${nom.toUpperCase()}`,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre: 'Dossier étudiant créé',
+      message: `${prenom} ${nom.toUpperCase()} immatriculé sous ${codeEtudiant}`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      student: newStudent,
+      message: `Étudiant créé avec le code ${codeEtudiant}.`,
+    };
+  };
+
+  const addAnnouncement = (
+    ann: Omit<Announcement, 'id' | 'datePublication'>
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      announcements: [
+        {
+          ...ann,
+          id: `ANN-${Date.now()}`,
+          datePublication: nowStamp().slice(0, 10),
+        },
+        ...prev.announcements,
+      ],
+    }));
+    pushToast({ titre: 'Annonce publiée', type: 'SUCCES' });
+  };
+
+  const markAllNotificationsRead = () => {
+    setDb((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, lue: true })),
+    }));
+  };
+
+  const updateUserRolePermissions = (role: UserRole, modules: ModuleId[]) => {
+    setDb((prev) => ({
+      ...prev,
+      rolePermissions: {
+        ...prev.rolePermissions,
+        [role]: modules,
+      },
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: 'DREG',
+          module: 'users',
+          action: `Mise à jour matrice de permissions (${role})`,
+          cible: `${modules.length} module(s) autorisé(s)`,
+          niveau: 'CRITIQUE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({ titre: `Permissions mises à jour pour ${role}`, type: 'SUCCES' });
+  };
+
+  const toggleUserActive = (userId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === userId ? { ...u, actif: !u.actif } : u
+      ),
+    }));
+    pushToast({ titre: 'Statut du compte modifié', type: 'INFO' });
+  };
+
+  const toggleUserForcePasswordChange = (userId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === userId
+          ? { ...u, doitChangerMotDePasse: !u.doitChangerMotDePasse }
+          : u
+      ),
+    }));
+    pushToast({
+      titre: 'Politique de première connexion mise à jour',
+      type: 'INFO',
+    });
+  };
+
+  const updateUserEditorialRole = (
+    userId: string,
+    roleEditorial: EditorialRole
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === userId ? { ...u, roleEditorial } : u
+      ),
+    }));
+    pushToast({
+      titre: `Rôle éditorial défini sur ${roleEditorial}`,
+      type: 'SUCCES',
+    });
+  };
+
+  const createUser = (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => {
+    setDb((prev) => ({
+      ...prev,
+      users: [
+        {
+          ...user,
+          id: `USR-${Date.now()}`,
+          dernierAcces: 'Jamais connecté',
+        },
+        ...prev.users,
+      ],
+    }));
+    pushToast({ titre: `Compte créé pour ${user.nomComplet}`, type: 'SUCCES' });
+  };
+
+  const openInviteActivation = (token: string) => {
+    const clean = token.trim();
+    if (!clean) return;
+    setActiveInviteToken(clean);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('invite', clean);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignorer
+    }
+    setIsAuthenticated(false);
+    setPublicView('login');
+  };
+
+  const clearInviteToken = () => {
+    setActiveInviteToken(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('invite');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignorer
+    }
+  };
+
+  const validateLocalInviteAuthority = (
+    targetRole: UserRole,
+    requestedEntity?: ScopeEntity
+  ): { ok: true; entityId: ScopeEntity } | { ok: false; message: string } => {
+    const centralRoles: UserRole[] = ['ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR'];
+    let targetEntity: ScopeEntity = requestedEntity || currentUser.entityId || 'FAMV';
+    if (centralRoles.includes(targetRole)) {
+      targetEntity = 'DREG';
+    } else if (targetEntity === 'DREG') {
+      return {
+        ok: false,
+        message: 'Une fonction facultaire doit être rattachée à une entité spécifique.',
+      };
+    }
+
+    if (activeRole === 'ADMIN') return { ok: true, entityId: targetEntity };
+    if (activeRole === 'REGISTRAIRE_CENTRAL') {
+      if (targetRole === 'ADMIN') {
+        return {
+          ok: false,
+          message: 'Seul un administrateur système peut inviter un Administrateur.',
+        };
+      }
+      return { ok: true, entityId: targetEntity };
+    }
+    if (activeRole === 'DOYEN') {
+      if (!['SECRETARIAT', 'PROFESSEUR', 'ETUDIANT'].includes(targetRole)) {
+        return {
+          ok: false,
+          message: 'Un Doyen ne peut inviter que des secrétaires, professeurs ou étudiants.',
+        };
+      }
+      if (currentUser.entityId !== 'DREG' && targetEntity !== currentUser.entityId) {
+        return {
+          ok: false,
+          message: `Isolation par entité : vous ne pouvez inviter que pour ${currentUser.entityId}.`,
+        };
+      }
+      return { ok: true, entityId: targetEntity };
+    }
+    if (activeRole === 'SECRETARIAT') {
+      if (!['PROFESSEUR', 'ETUDIANT'].includes(targetRole)) {
+        return {
+          ok: false,
+          message: 'Le Secrétariat ne peut inviter que des professeurs ou des étudiants.',
+        };
+      }
+      if (currentUser.entityId !== 'DREG' && targetEntity !== currentUser.entityId) {
+        return {
+          ok: false,
+          message: `Isolation par entité : vous ne pouvez inviter que pour ${currentUser.entityId}.`,
+        };
+      }
+      return { ok: true, entityId: targetEntity };
+    }
+    return {
+      ok: false,
+      message: 'Votre profil ne permet pas d’envoyer des invitations.',
+    };
+  };
+
+  const createLocalInvitationRecord = (input: {
+    email: string;
+    role: UserRole;
+    entityId?: ScopeEntity;
+    nomComplet?: string;
+    titrePoste?: string;
+    roleEditorial?: EditorialRole;
+    expiresInDays?: number;
+  }): {
+    ok: boolean;
+    invitation?: UserInvitation;
+    user?: UserAccount;
+    activationLink?: string;
+    message: string;
+  } => {
+    const cleanEmail = input.email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return { ok: false, message: `Courriel invalide : ${input.email}` };
+    }
+    const authCheck = validateLocalInviteAuthority(input.role, input.entityId);
+    if (!authCheck.ok) {
+      return { ok: false, message: authCheck.message };
+    }
+    const cleanName = (input.nomComplet || '').trim();
+    if (cleanName && !isValidPersonName(cleanName, true)) {
+      return { ok: false, message: `Nom complet invalide pour ${cleanEmail}.` };
+    }
+
+    const existingUser = db.users.find(
+      (u) => u.email.trim().toLowerCase() === cleanEmail
+    );
+    const hasPendingInvite = db.invitations.some(
+      (inv) => inv.email.toLowerCase() === cleanEmail && inv.status === 'EN_ATTENTE'
+    );
+    if (existingUser && !existingUser.doitChangerMotDePasse && !hasPendingInvite) {
+      return {
+        ok: false,
+        message: `Un compte utilisateur actif existe déjà pour ${cleanEmail}.`,
+      };
+    }
+
+    const derivedName =
+      cleanName ||
+      cleanEmail
+        .split('@')[0]
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const editorial: EditorialRole =
+      input.roleEditorial ||
+      (input.role === 'ADMIN' ||
+      input.role === 'REGISTRAIRE_CENTRAL' ||
+      input.role === 'DOYEN'
+        ? 'EDITEUR'
+        : input.role === 'PROFESSEUR'
+          ? 'AUTEUR'
+          : 'LECTEUR');
+
+    const userId = existingUser?.id || `USR-INV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    const newUser: UserAccount = {
+      ...(existingUser || {}),
+      id: userId,
+      nomComplet: derivedName,
+      email: cleanEmail,
+      role: input.role,
+      entityId: authCheck.entityId,
+      titrePoste: (input.titrePoste || '').trim() || existingUser?.titrePoste || FR.roles[input.role],
+      actif: true,
+      doubleFacteurActive:
+        input.role === 'ADMIN' ||
+        input.role === 'REGISTRAIRE_CENTRAL' ||
+        input.role === 'DOYEN' ||
+        input.role === 'AUDITEUR',
+      dernierAcces: existingUser?.dernierAcces || 'En attente d’activation',
+      pinCode: `INV-${generateSecureInviteToken().slice(0, 8)}`,
+      motDePassePerso: undefined,
+      doitChangerMotDePasse: true,
+      roleEditorial: editorial,
+    };
+
+    const rawToken = generateSecureInviteToken();
+    const expiryDays = Math.max(1, Math.min(90, input.expiresInDays || 14));
+    const expiresAt = new Date(Date.now() + expiryDays * 86400_000).toISOString();
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const activationLink = `${origin}/?invite=${rawToken}`;
+
+    const invitation: UserInvitation = {
+      id: `INV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      userId,
+      email: cleanEmail,
+      nomComplet: derivedName,
+      role: input.role,
+      entityId: authCheck.entityId,
+      titrePoste: (input.titrePoste || '').trim(),
+      roleEditorial: editorial,
+      status: 'EN_ATTENTE',
+      invitedByName: currentUser.nomComplet,
+      expiresAt,
+      emailSent: true,
+      createdAt: new Date().toISOString(),
+      previewToken: rawToken,
+      activationLink,
+    };
+
+    return {
+      ok: true,
+      invitation,
+      user: newUser,
+      activationLink,
+      message: `Invitation préparée et notifiée par courriel à ${cleanEmail}.`,
+    };
+  };
+
+  const inviteUser: GP7ContextValue['inviteUser'] = async (input) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const payload: ApiInvitePayload = {
+          email: input.email.trim().toLowerCase(),
+          role: input.role,
+          entity_id: input.entityId,
+          nom_complet: input.nomComplet?.trim() || '',
+          titre_poste: input.titrePoste?.trim() || '',
+          role_editorial: input.roleEditorial || '',
+          expires_in_days: input.expiresInDays || 14,
+        };
+        const res = await inviteUserViaApi(payload);
+        const mapped = mapApiInvitation(res.invitation, res.activation_link);
+        setDb((prev) => ({
+          ...prev,
+          invitations: [
+            mapped,
+            ...prev.invitations.map((i) =>
+              i.email.toLowerCase() === mapped.email.toLowerCase() && i.status === 'EN_ATTENTE'
+                ? { ...i, status: 'REVOQUEE' as const }
+                : i
+            ),
+          ],
+        }));
+        pushToast({
+          titre: mapped.emailSent ? 'Invitation envoyée par courriel' : 'Invitation créée (SMTP non configuré)',
+          message: mapped.emailSent
+            ? `Un lien d’activation a été transmis à ${mapped.email}.`
+            : 'Lien d’activation généré ; utilisez « Copier le lien » pour le transmettre.',
+          type: mapped.emailSent ? 'SUCCES' : 'ALERTE',
+        });
+        return {
+          ok: true,
+          invitation: mapped,
+          activationLink: res.activation_link,
+          message: mapped.emailSent
+            ? `Invitation envoyée par courriel à ${mapped.email}.`
+            : 'Invitation créée avec lien copiable.',
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur lors de l’envoi de l’invitation.';
+        pushToast({ titre: 'Invitation refusée', message: msg, type: 'ERREUR' });
+        return { ok: false, message: msg };
+      }
+    }
+
+    const res = createLocalInvitationRecord(input);
+    if (!res.ok || !res.invitation || !res.user) {
+      pushToast({ titre: 'Invitation impossible', message: res.message, type: 'ERREUR' });
+      return { ok: false, message: res.message };
+    }
+
+    const inv = res.invitation;
+    const usr = res.user;
+    setDb((prev) => ({
+      ...prev,
+      users: [usr, ...prev.users.filter((u) => u.id !== usr.id)],
+      invitations: [
+        inv,
+        ...prev.invitations.map((existing) =>
+          existing.email.toLowerCase() === inv.email.toLowerCase() &&
+          existing.status === 'EN_ATTENTE'
+            ? { ...existing, status: 'REVOQUEE' as const, revokedAt: nowStamp() }
+            : existing
+        ),
+      ],
+      notifications: [
+        {
+          id: `NOTIF-INV-${Date.now()}`,
+          titre: `Courriel d’invitation envoyé à ${inv.email}`,
+          message: `Fonction : ${FR.roles[inv.role]} (${inv.entityId}). Lien de création de mot de passe généré.`,
+          date: nowStamp(),
+          lue: false,
+          entityId: inv.entityId,
+          moduleCible: 'users',
+          type: 'SUCCES',
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: `AUD-INV-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: inv.entityId,
+          module: 'users',
+          action: `Invitation individuelle envoyée (${FR.roles[inv.role]})`,
+          cible: inv.email,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: 'Invitation envoyée par courriel',
+      message: `Notification préparée pour ${inv.email} (${FR.roles[inv.role]}).`,
+      type: 'SUCCES',
+    });
+    return {
+      ok: true,
+      invitation: inv,
+      activationLink: res.activationLink,
+      message: res.message,
+    };
+  };
+
+  const bulkInviteUsers: GP7ContextValue['bulkInviteUsers'] = async (items) => {
+    if (items.length === 0) {
+      return {
+        ok: false,
+        sentCount: 0,
+        errorCount: 0,
+        errors: [],
+        message: 'Aucun destinataire valide à inviter.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const payload: ApiInvitePayload[] = items.map((it) => ({
+          email: it.email.trim().toLowerCase(),
+          role: it.role,
+          entity_id: it.entityId,
+          nom_complet: it.nomComplet?.trim() || '',
+          titre_poste: it.titrePoste?.trim() || '',
+          role_editorial: it.roleEditorial || '',
+          expires_in_days: it.expiresInDays || 14,
+        }));
+        const res = await bulkInviteUsersViaApi(payload);
+        const mappedList = res.created.map((c) =>
+          mapApiInvitation(c.invitation, c.activation_link)
+        );
+        const createdEmails = new Set(mappedList.map((m) => m.email.toLowerCase()));
+        setDb((prev) => ({
+          ...prev,
+          invitations: [
+            ...mappedList,
+            ...prev.invitations.map((existing) =>
+              createdEmails.has(existing.email.toLowerCase()) &&
+              existing.status === 'EN_ATTENTE'
+                ? { ...existing, status: 'REVOQUEE' as const }
+                : existing
+            ),
+          ],
+        }));
+        const msg = `${res.sent_count} invitation(s) envoyée(s), ${res.error_count} ignorée(s).`;
+        pushToast({
+          titre: 'Envoi groupé d’invitations',
+          message: msg,
+          type: res.error_count > 0 ? 'ALERTE' : 'SUCCES',
+        });
+        return {
+          ok: res.sent_count > 0,
+          sentCount: res.sent_count,
+          errorCount: res.error_count,
+          errors: res.errors.map((e) => ({ email: e.email, detail: e.detail })),
+          message: msg,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur lors de l’envoi groupé.';
+        pushToast({ titre: 'Échec envoi groupé', message: msg, type: 'ERREUR' });
+        return {
+          ok: false,
+          sentCount: 0,
+          errorCount: items.length,
+          errors: items.map((i) => ({ email: i.email, detail: msg })),
+          message: msg,
+        };
+      }
+    }
+
+    const createdInvitations: UserInvitation[] = [];
+    const createdUsers: UserAccount[] = [];
+    const errors: Array<{ email: string; detail: string }> = [];
+    const seenEmails = new Set<string>();
+
+    for (const item of items) {
+      const cleanEmail = item.email.trim().toLowerCase();
+      if (seenEmails.has(cleanEmail)) {
+        errors.push({ email: cleanEmail, detail: 'Doublon dans la liste.' });
+        continue;
+      }
+      seenEmails.add(cleanEmail);
+      const res = createLocalInvitationRecord(item);
+      if (res.ok && res.invitation && res.user) {
+        createdInvitations.push(res.invitation);
+        createdUsers.push(res.user);
+      } else {
+        errors.push({ email: cleanEmail || item.email, detail: res.message });
+      }
+    }
+
+    if (createdInvitations.length > 0) {
+      const createdUserIds = new Set(createdUsers.map((u) => u.id));
+      const createdEmails = new Set(createdInvitations.map((i) => i.email.toLowerCase()));
+      setDb((prev) => ({
+        ...prev,
+        users: [
+          ...createdUsers,
+          ...prev.users.filter((u) => !createdUserIds.has(u.id)),
+        ],
+        invitations: [
+          ...createdInvitations,
+          ...prev.invitations.map((existing) =>
+            createdEmails.has(existing.email.toLowerCase()) &&
+            existing.status === 'EN_ATTENTE'
+              ? { ...existing, status: 'REVOQUEE' as const, revokedAt: nowStamp() }
+              : existing
+          ),
+        ],
+        auditLogs: [
+          {
+            id: `AUD-BINV-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: activeScope,
+            module: 'users',
+            action: 'Envoi groupé d’invitations utilisateurs',
+            cible: `${createdInvitations.length} envoyée(s), ${errors.length} erreur(s)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+    }
+
+    const msg = `${createdInvitations.length} invitation(s) envoyée(s), ${errors.length} erreur(s).`;
+    pushToast({
+      titre: 'Envoi groupé d’invitations',
+      message: msg,
+      type: errors.length > 0 ? 'ALERTE' : 'SUCCES',
+    });
+    return {
+      ok: createdInvitations.length > 0,
+      sentCount: createdInvitations.length,
+      errorCount: errors.length,
+      errors,
+      message: msg,
+    };
+  };
+
+  const resendUserInvitation: GP7ContextValue['resendUserInvitation'] = async (
+    invitationId
+  ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await resendInvitationViaApi(invitationId);
+        const mapped = mapApiInvitation(res.invitation, res.activation_link);
+        setDb((prev) => ({
+          ...prev,
+          invitations: prev.invitations.map((i) => (i.id === invitationId ? mapped : i)),
+        }));
+        pushToast({
+          titre: 'Invitation renvoyée',
+          message: `Nouveau lien généré pour ${mapped.email}.`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          activationLink: res.activation_link,
+          message: `Nouveau lien envoyé à ${mapped.email}.`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur lors du renvoi.';
+        pushToast({ titre: 'Renvoi refusé', message: msg, type: 'ERREUR' });
+        return { ok: false, message: msg };
+      }
+    }
+
+    const target = db.invitations.find((i) => i.id === invitationId);
+    if (!target) return { ok: false, message: 'Invitation introuvable.' };
+    if (target.status === 'ACCEPTEE') {
+      return { ok: false, message: 'Ce compte a déjà été activé.' };
+    }
+
+    const rawToken = generateSecureInviteToken();
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const activationLink = `${origin}/?invite=${rawToken}`;
+    const expiresAt = new Date(Date.now() + 14 * 86400_000).toISOString();
+
+    setDb((prev) => ({
+      ...prev,
+      invitations: prev.invitations.map((i) =>
+        i.id === invitationId
+          ? {
+              ...i,
+              status: 'EN_ATTENTE',
+              revokedAt: undefined,
+              expiresAt,
+              emailSent: true,
+              previewToken: rawToken,
+              activationLink,
+            }
+          : i
+      ),
+    }));
+    pushToast({
+      titre: 'Nouveau lien envoyé',
+      message: `Notification renouvelée pour ${target.email}.`,
+      type: 'SUCCES',
+    });
+    return {
+      ok: true,
+      activationLink,
+      message: `Nouveau lien envoyé à ${target.email}.`,
+    };
+  };
+
+  const revokeUserInvitation: GP7ContextValue['revokeUserInvitation'] = async (
+    invitationId
+  ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await revokeInvitationViaApi(invitationId);
+        const mapped = mapApiInvitation(updated);
+        setDb((prev) => ({
+          ...prev,
+          invitations: prev.invitations.map((i) => (i.id === invitationId ? mapped : i)),
+        }));
+        pushToast({
+          titre: 'Invitation révoquée',
+          message: `Le lien envoyé à ${mapped.email} a été invalidé.`,
+          type: 'INFO',
+        });
+        return { ok: true, message: 'Invitation révoquée.' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur lors de la révocation.';
+        pushToast({ titre: 'Révocation impossible', message: msg, type: 'ERREUR' });
+        return { ok: false, message: msg };
+      }
+    }
+
+    const target = db.invitations.find((i) => i.id === invitationId);
+    if (!target) return { ok: false, message: 'Invitation introuvable.' };
+    if (target.status === 'ACCEPTEE') {
+      return { ok: false, message: 'Impossible de révoquer une invitation déjà acceptée.' };
+    }
+    setDb((prev) => ({
+      ...prev,
+      invitations: prev.invitations.map((i) =>
+        i.id === invitationId
+          ? { ...i, status: 'REVOQUEE', revokedAt: new Date().toISOString() }
+          : i
+      ),
+    }));
+    pushToast({
+      titre: 'Invitation révoquée',
+      message: `Le lien pour ${target.email} n’est plus valide.`,
+      type: 'INFO',
+    });
+    return { ok: true, message: 'Invitation révoquée.' };
+  };
+
+  const verifyInviteToken: GP7ContextValue['verifyInviteToken'] = async (token) => {
+    const clean = token.trim();
+    if (clean.length < 12) {
+      return { valid: false, detail: 'Lien d’invitation invalide ou incomplet.' };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await verifyInvitationTokenViaApi(clean);
+        if (!res.valid || !res.invitation) {
+          return { valid: false, detail: res.detail || 'Invitation non valide.' };
+        }
+        return {
+          valid: true,
+          invitation: {
+            id: res.invitation.id,
+            email: res.invitation.email,
+            nomComplet: res.invitation.nom_complet,
+            role: res.invitation.role as UserRole,
+            entityId: res.invitation.entity_id as ScopeEntity,
+            titrePoste: res.invitation.titre_poste,
+            expiresAt: res.invitation.expires_at,
+          },
+        };
+      } catch (err) {
+        return {
+          valid: false,
+          detail: err instanceof Error ? err.message : 'Lien d’invitation expiré ou introuvable.',
+        };
+      }
+    }
+
+    const match = db.invitations.find((i) => i.previewToken === clean);
+    if (!match) {
+      return {
+        valid: false,
+        detail: 'Ce lien d’invitation est introuvable ou invalide dans cet espace.',
+      };
+    }
+    if (match.status === 'ACCEPTEE') {
+      return {
+        valid: false,
+        detail: 'Ce lien a déjà été utilisé pour créer votre mot de passe. Connectez-vous normalement.',
+      };
+    }
+    if (match.status === 'REVOQUEE') {
+      return {
+        valid: false,
+        detail: 'Cette invitation a été révoquée par l’administration.',
+      };
+    }
+    if (match.status === 'EXPIREE' || new Date(match.expiresAt).getTime() <= Date.now()) {
+      return {
+        valid: false,
+        detail: 'Ce lien d’invitation a expiré. Demandez un nouvel envoi à votre secrétariat.',
+      };
+    }
+    return {
+      valid: true,
+      invitation: {
+        id: match.id,
+        email: match.email,
+        nomComplet: match.nomComplet || match.email.split('@')[0],
+        role: match.role,
+        entityId: match.entityId,
+        titrePoste: match.titrePoste,
+        expiresAt: match.expiresAt,
+      },
+    };
+  };
+
+  const acceptInviteToken: GP7ContextValue['acceptInviteToken'] = async ({
+    token,
+    newPassword,
+    nomComplet,
+    remember = true,
+  }) => {
+    const cleanPass = newPassword.trim();
+    if (cleanPass.length < 8 || !/[A-Za-z]/.test(cleanPass) || !/\d/.test(cleanPass)) {
+      return {
+        ok: false,
+        message:
+          'Le mot de passe doit contenir au moins 8 caractères, dont une lettre et un chiffre.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await acceptInvitationViaApi({
+          token: token.trim(),
+          newPassword: cleanPass,
+          nomComplet: nomComplet?.trim(),
+        });
+        if (!res.user) {
+          return { ok: false, message: 'Réponse serveur invalide.' };
+        }
+        const mapped = mapApiUserToAccount(res.user);
+        setDb((prev) => ({
+          ...prev,
+          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
+        }));
+        clearInviteToken();
+        if (res.requires2FA) {
+          return { ok: true, requires2FA: true, user: mapped };
+        }
+        finalizeSessionForUser(mapped, remember);
+        void hydrateAdmissionsFromApi();
+        void hydrateInvitationsFromApi();
+        return { ok: true, requires2FA: false, user: mapped };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Activation impossible.',
+        };
+      }
+    }
+
+    const match = db.invitations.find((i) => i.previewToken === token.trim());
+    if (!match || match.status !== 'EN_ATTENTE' || new Date(match.expiresAt).getTime() <= Date.now()) {
+      return {
+        ok: false,
+        message: 'Ce lien d’invitation n’est plus valide ou a expiré.',
+      };
+    }
+
+    const cleanName = (nomComplet || '').trim();
+    if (cleanName && !isValidPersonName(cleanName, true)) {
+      return {
+        ok: false,
+        message: 'Nom complet invalide (lettres uniquement, 2 à 80 caractères).',
+      };
+    }
+
+    const targetUser = db.users.find(
+      (u) => u.id === match.userId || u.email.toLowerCase() === match.email.toLowerCase()
+    );
+    if (!targetUser) {
+      return { ok: false, message: 'Compte associé introuvable.' };
+    }
+
+    const activatedUser: UserAccount = {
+      ...targetUser,
+      nomComplet: cleanName || targetUser.nomComplet,
+      motDePassePerso: cleanPass,
+      doitChangerMotDePasse: false,
+      actif: true,
+    };
+
+    const nowIso = new Date().toISOString();
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === activatedUser.id ? activatedUser : u)),
+      invitations: prev.invitations.map((i) =>
+        i.id === match.id
+          ? {
+              ...i,
+              nomComplet: activatedUser.nomComplet,
+              status: 'ACCEPTEE',
+              acceptedAt: nowIso,
+            }
+          : i
+      ),
+      auditLogs: [
+        {
+          id: `AUD-ACT-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: activatedUser.nomComplet,
+          role: activatedUser.role,
+          entityId: activatedUser.entityId,
+          module: 'users',
+          action: 'Activation de compte par lien d’invitation',
+          cible: activatedUser.email,
+          niveau: 'SENSIBLE',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    clearInviteToken();
+
+    const isSensitiveRole =
+      activatedUser.role === 'ADMIN' ||
+      activatedUser.role === 'REGISTRAIRE_CENTRAL' ||
+      activatedUser.role === 'DOYEN' ||
+      activatedUser.role === 'AUDITEUR';
+
+    if (
+      (activatedUser.doubleFacteurActive || isSensitiveRole) &&
+      db.platformConfig.exiger2FAPourPersonnel
+    ) {
+      return { ok: true, requires2FA: true, user: activatedUser };
+    }
+
+    finalizeSessionForUser(activatedUser, remember);
+    return { ok: true, requires2FA: false, user: activatedUser };
+  };
+
+  const processDigitalPayment: GP7ContextValue['processDigitalPayment'] = ({
+    studentId,
+    modePaiement,
+    numeroTelephone,
+    montantHTG,
+  }) => {
+    if (activeRole === 'PROFESSEUR' || activeRole === 'AUDITEUR') {
+      return {
+        ok: false,
+        message: 'Votre profil ne permet pas d’initier un paiement de scolarité.',
+      };
+    }
+    const target = db.students.find((s) => s.id === studentId);
+    if (!target) {
+      return { ok: false, message: 'Dossier étudiant introuvable.' };
+    }
+    if (activeRole === 'ETUDIANT') {
+      const me = resolveStudentForUser(db.students, currentUser);
+      if (!me || me.id !== target.id) {
+        return {
+          ok: false,
+          message: 'Isolation des données (Note 8) : vous ne pouvez régler que vos propres frais.',
+        };
+      }
+    } else if (activeScope !== 'DREG' && target.entityId !== activeScope) {
+      return {
+        ok: false,
+        message: 'Isolation par entité : étudiant hors de votre entité active.',
+      };
+    }
+
+    if (
+      db.platformConfig.validationDossierNote3Obligatoire &&
+      !target.verificationDossierEffectuee
+    ) {
+      return {
+        ok: false,
+        message:
+          "Paiement bloqué (Note 5) : votre dossier doit d'abord être vérifié par le registrariat (Note 3).",
+      };
+    }
+    if (!target.conditionsPassageRemplies) {
+      return {
+        ok: false,
+        message:
+          'Paiement bloqué (Note 5) : les conditions de passage ne sont pas encore remplies.',
+      };
+    }
+    if (!isValidPhone(numeroTelephone)) {
+      return {
+        ok: false,
+        message:
+          'Veuillez saisir un numéro haïtien valide (ex. +509 3710-0000).',
+      };
+    }
+
+    const cfg = db.entityConfigs[target.entityId];
+    const amount = montantHTG ?? cfg.fraisScolariteAnnuelHTG;
+    const prefix = modePaiement === 'MONCASH' ? 'MNC' : 'NAT';
+    const ref = `${prefix}-${target.entityId}-${Date.now().toString().slice(-6)}`;
+    const today = nowStamp().slice(0, 10);
+    const currPer =
+      db.periods.find((p) => p.entityId === target.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === target.entityId)!;
+
+    setDb((prev) => {
+      const existingPay = prev.payments.find((p) => p.studentId === studentId);
+      const updatedPayments = existingPay
+        ? prev.payments.map((p) =>
+            p.studentId === studentId
+              ? {
+                  ...p,
+                  modePaiement,
+                  referenceBordereau: ref,
+                  montantHTG: amount,
+                  datePaiement: today,
+                  statut: 'ACQUITTE' as const,
+                  validePar: `${modePaiement === 'MONCASH' ? 'MonCash' : 'NatCash'} (${numeroTelephone.trim()})`,
+                  dateValidation: today,
+                }
+              : p
+          )
+        : [
+            {
+              id: `PAY-${Date.now()}`,
+              studentId,
+              entityId: target.entityId,
+              periodId: currPer.id,
+              montantHTG: amount,
+              modePaiement,
+              referenceBordereau: ref,
+              datePaiement: today,
+              statut: 'ACQUITTE' as const,
+              validePar: `${modePaiement === 'MONCASH' ? 'MonCash' : 'NatCash'} (${numeroTelephone.trim()})`,
+              dateValidation: today,
+            },
+            ...prev.payments,
+          ];
+
+      return {
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === studentId ? { ...s, fraisAcquittes: true } : s
+        ),
+        payments: updatedPayments,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: target.entityId,
+            module: 'payments',
+            action: `Paiement numérique ${modePaiement} confirmé`,
+            cible: `${target.codeEtudiant} · Réf ${ref}`,
+            apres: `ACQUITTE (${amount} HTG)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    pushToast({
+      titre: `Paiement ${modePaiement === 'MONCASH' ? 'MonCash' : 'NatCash'} confirmé`,
+      message: `Reçu ${ref} enregistré (${amount.toLocaleString('fr-FR')} HTG).`,
+      type: 'SUCCES',
+    });
+    return {
+      ok: true,
+      referenceBordereau: ref,
+      message: `Transaction confirmée sous la référence ${ref}.`,
+    };
+  };
+
+  const createAssignment: GP7ContextValue['createAssignment'] = ({
+    courseId,
+    titre,
+    theme,
+    typeTravail,
+    description,
+    consignes,
+    dateLimite,
+    heureLimite,
+    baremeMax,
+    autoriserRemiseTardive,
+    ressourceNom,
+    attachments,
+    rubric,
+  }) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Votre rôle ne permet pas de créer un devoir.' };
+    }
+    const course = db.courses.find((c) => c.id === courseId);
+    if (!course) return { ok: false, message: 'Cours introuvable.' };
+    if (
+      activeRole === 'PROFESSEUR' &&
+      currentUser.linkedProfessorId &&
+      course.professeurId !== currentUser.linkedProfessorId
+    ) {
+      return {
+        ok: false,
+        message: 'Note 6 : vous ne pouvez créer un devoir que pour vos cours attribués.',
+      };
+    }
+    if (titre.trim().length < 4 || consignes.trim().length < 5) {
+      return {
+        ok: false,
+        message: 'Le titre et les consignes du devoir doivent être renseignés.',
+      };
+    }
+    const per =
+      db.periods.find((p) => p.entityId === course.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === course.entityId)!;
+
+    const cleanAttachments = (attachments || []).filter((f) => f.nom.trim().length > 0);
+    const cleanRubric = (rubric || []).filter((r) => r.titre.trim().length > 0 && r.pointsMax > 0);
+
+    const newAssignment: Assignment = {
+      id: `DEV-${course.entityId}-${Date.now().toString().slice(-4)}`,
+      entityId: course.entityId,
+      programId: course.programId,
+      courseId: course.id,
+      periodId: per.id,
+      professeurId: course.professeurId,
+      titre: titre.trim(),
+      theme: theme?.trim() || 'Travaux généraux',
+      typeTravail: typeTravail || 'DEVOIR',
+      description: description.trim() || titre.trim(),
+      consignes: consignes.trim(),
+      datePublication: nowStamp().slice(0, 10),
+      dateLimite,
+      heureLimite: heureLimite || '23:59',
+      baremeMax: Math.max(10, Math.min(100, baremeMax || 100)),
+      statut: 'OUVERT',
+      autoriserRemiseTardive: autoriserRemiseTardive ?? true,
+      ressourceNom:
+        cleanAttachments[0]?.nom || ressourceNom?.trim() || undefined,
+      attachments: cleanAttachments,
+      rubric: cleanRubric,
+      classComments: [],
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      assignments: [newAssignment, ...prev.assignments],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: course.entityId,
+          module: 'assignments',
+          action: `Publication devoir (${course.code})`,
+          cible: newAssignment.titre,
+          apres: `${cleanAttachments.length} pièce(s) jointe(s)`,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({ titre: 'Devoir publié aux étudiants', type: 'SUCCES' });
+    return {
+      ok: true,
+      assignmentId: newAssignment.id,
+      message: 'Devoir créé avec succès.',
+    };
+  };
+
+  const updateAssignment: GP7ContextValue['updateAssignment'] = ({
+    assignmentId,
+    titre,
+    theme,
+    typeTravail,
+    description,
+    consignes,
+    dateLimite,
+    heureLimite,
+    baremeMax,
+    autoriserRemiseTardive,
+    attachments,
+    rubric,
+  }) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Action non autorisée pour votre profil.' };
+    }
+    const existing = db.assignments.find((a) => a.id === assignmentId);
+    if (!existing) return { ok: false, message: 'Devoir introuvable.' };
+    if (
+      activeRole === 'PROFESSEUR' &&
+      currentUser.linkedProfessorId &&
+      existing.professeurId !== currentUser.linkedProfessorId
+    ) {
+      return {
+        ok: false,
+        message: 'Note 6 : vous ne pouvez modifier que les devoirs de vos cours.',
+      };
+    }
+    if (titre.trim().length < 4 || consignes.trim().length < 5) {
+      return {
+        ok: false,
+        message: 'Le titre et les consignes doivent être renseignés.',
+      };
+    }
+    const cleanAttachments = attachments
+      ? attachments.filter((f) => f.nom.trim().length > 0)
+      : existing.attachments;
+    const cleanRubric = rubric
+      ? rubric.filter((r) => r.titre.trim().length > 0 && r.pointsMax > 0)
+      : existing.rubric;
+
+    setDb((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) =>
+        a.id === assignmentId
+          ? {
+              ...a,
+              titre: titre.trim(),
+              theme: theme?.trim() || a.theme,
+              typeTravail: typeTravail || a.typeTravail,
+              description: description.trim() || titre.trim(),
+              consignes: consignes.trim(),
+              dateLimite,
+              heureLimite: heureLimite || a.heureLimite || '23:59',
+              baremeMax: Math.max(10, Math.min(100, baremeMax || a.baremeMax)),
+              autoriserRemiseTardive:
+                autoriserRemiseTardive !== undefined
+                  ? autoriserRemiseTardive
+                  : a.autoriserRemiseTardive,
+              attachments: cleanAttachments,
+              ressourceNom: cleanAttachments?.[0]?.nom || a.ressourceNom,
+              rubric: cleanRubric,
+            }
+          : a
+      ),
+    }));
+    pushToast({ titre: 'Devoir mis à jour', type: 'SUCCES' });
+    return { ok: true, message: 'Modifications enregistrées.' };
+  };
+
+  const submitAssignment: GP7ContextValue['submitAssignment'] = ({
+    assignmentId,
+    studentId,
+    contenuReponse,
+    fichierNom,
+    files,
+  }) => {
+    if (activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Profil auditeur en lecture seule.' };
+    }
+    const assignment = db.assignments.find((a) => a.id === assignmentId);
+    if (!assignment) return { ok: false, message: 'Devoir introuvable.' };
+    if (assignment.statut === 'CLOTURE') {
+      return { ok: false, message: 'Ce devoir est clôturé par l’enseignant.' };
+    }
+
+    const cleanFiles = (files || []).filter((f) => f.nom.trim().length > 0);
+    const hasText = contenuReponse.trim().length >= 5;
+    if (cleanFiles.length === 0 && !hasText) {
+      return {
+        ok: false,
+        message:
+          'Téléversez au moins un fichier (ou lien) ou rédigez une réponse d’au moins 5 caractères.',
+      };
+    }
+
+    const existing = db.assignmentSubmissions.find(
+      (s) => s.assignmentId === assignmentId && s.studentId === studentId
+    );
+    if (existing?.statut === 'RENDU_ETUDIANT') {
+      return {
+        ok: false,
+        message: 'Ce devoir a déjà reçu une note finale rendue par l’enseignant.',
+      };
+    }
+
+    const stamp = nowStamp().slice(0, 16);
+    const deadlineIso = `${assignment.dateLimite} ${assignment.heureLimite || '23:59'}`;
+    const isLate = stamp > deadlineIso;
+    if (isLate && assignment.autoriserRemiseTardive === false) {
+      return {
+        ok: false,
+        message: 'La date limite est dépassée et les remises tardives ne sont pas autorisées pour ce devoir.',
+      };
+    }
+
+    const primaryFileName = cleanFiles[0]?.nom || fichierNom?.trim() || undefined;
+
+    const sub: AssignmentSubmission = {
+      id: existing?.id || `REM-${Date.now()}`,
+      assignmentId,
+      studentId,
+      entityId: assignment.entityId,
+      contenuReponse: contenuReponse.trim(),
+      fichierNom: primaryFileName,
+      files: cleanFiles,
+      dateRemise: stamp,
+      enRetard: isLate,
+      note: existing?.note ?? null,
+      rubricScores: existing?.rubricScores,
+      commentaireProf: existing?.commentaireProf,
+      statut: 'SOUMIS',
+      privateComments: existing?.privateComments,
+    };
+
+    setDb((prev) => {
+      const nextSubs = existing
+        ? prev.assignmentSubmissions.map((s) =>
+            s.id === existing.id ? sub : s
+          )
+        : [sub, ...prev.assignmentSubmissions];
+      return {
+        ...prev,
+        assignmentSubmissions: nextSubs,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: assignment.entityId,
+            module: 'assignments',
+            action: existing ? 'Nouvelle remise de devoir' : 'Remise de devoir',
+            cible: `${assignment.titre} (${cleanFiles.length} fichier(s))`,
+            apres: isLate ? 'REMIS EN RETARD' : 'REMIS',
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    pushToast({
+      titre: isLate ? 'Devoir remis (en retard)' : 'Devoir remis avec succès',
+      message:
+        cleanFiles.length > 0
+          ? `${cleanFiles.length} pièce(s) jointe(s) transmise(s) à l’enseignant.`
+          : 'Votre réponse écrite a été transmise.',
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Votre remise a bien été enregistrée.' };
+  };
+
+  const unsubmitAssignment: GP7ContextValue['unsubmitAssignment'] = (
+    assignmentId,
+    studentId
+  ) => {
+    if (activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Profil auditeur en lecture seule.' };
+    }
+    const assignment = db.assignments.find((a) => a.id === assignmentId);
+    if (!assignment) return { ok: false, message: 'Devoir introuvable.' };
+    if (assignment.statut === 'CLOTURE') {
+      return {
+        ok: false,
+        message: 'Impossible d’annuler la remise : ce devoir est clôturé.',
+      };
+    }
+    const existing = db.assignmentSubmissions.find(
+      (s) => s.assignmentId === assignmentId && s.studentId === studentId
+    );
+    if (!existing) {
+      return { ok: false, message: 'Aucune remise enregistrée à annuler.' };
+    }
+    if (existing.statut === 'RENDU_ETUDIANT' || existing.statut === 'CORRIGE') {
+      return {
+        ok: false,
+        message: 'La copie est déjà en cours de correction ou notée par l’enseignant.',
+      };
+    }
+    setDb((prev) => ({
+      ...prev,
+      assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+        s.id === existing.id ? { ...s, statut: 'ATTRIBUE' } : s
+      ),
+    }));
+    pushToast({
+      titre: 'Remise annulée',
+      message: 'Vous pouvez modifier ou remplacer vos fichiers avant de remettre à nouveau.',
+      type: 'INFO',
+    });
+    return { ok: true, message: 'Remise annulée.' };
+  };
+
+  const gradeAssignmentSubmission: GP7ContextValue['gradeAssignmentSubmission'] = ({
+    submissionId,
+    note,
+    commentaireProf,
+    rubricScores,
+    returnToStudent = true,
+  }) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Action réservée aux enseignants et à l’administration.' };
+    }
+    const existing = db.assignmentSubmissions.find((s) => s.id === submissionId);
+    if (!existing) return { ok: false, message: 'Copie introuvable.' };
+    const assignment = db.assignments.find((a) => a.id === existing.assignmentId);
+    const maxBareme = assignment?.baremeMax || 100;
+    if (!Number.isFinite(note) || note < 0 || note > maxBareme) {
+      return {
+        ok: false,
+        message: `La note doit être comprise entre 0 et ${maxBareme}.`,
+      };
+    }
+    const stamp = nowStamp();
+    const nextStatus: AssignmentSubmission['statut'] = returnToStudent
+      ? 'RENDU_ETUDIANT'
+      : 'CORRIGE';
+
+    setDb((prev) => ({
+      ...prev,
+      assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+        s.id === submissionId
+          ? {
+              ...s,
+              note,
+              rubricScores: rubricScores ?? s.rubricScores,
+              commentaireProf: commentaireProf.trim(),
+              statut: nextStatus,
+              corrigePar: currentUser.nomComplet,
+              dateCorrection: stamp.slice(0, 10),
+              renduLe: returnToStudent ? stamp.slice(0, 16) : s.renduLe,
+            }
+          : s
+      ),
+      notifications: returnToStudent
+        ? [
+            {
+              id: `NTF-DEV-${Date.now()}`,
+              entityId: existing.entityId,
+              moduleCible: 'assignments',
+              titre: `Note rendue : ${assignment?.titre || 'Devoir'}`,
+              message: `Votre copie a été évaluée : ${note}/${maxBareme}.`,
+              date: stamp.slice(0, 10),
+              lue: false,
+              type: 'SUCCES',
+            },
+            ...prev.notifications,
+          ]
+        : prev.notifications,
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: stamp,
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId: existing.entityId,
+          module: 'assignments',
+          action: returnToStudent
+            ? 'Correction et restitution de copie à l’étudiant'
+            : 'Notation enregistrée (brouillon enseignant)',
+          cible: `${submissionId} · ${assignment?.titre || ''}`,
+          apres: `${note}/${maxBareme}`,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    pushToast({
+      titre: returnToStudent
+        ? `Copie rendue : ${note}/${maxBareme}`
+        : `Note enregistrée (brouillon) : ${note}/${maxBareme}`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Correction enregistrée.' };
+  };
+
+  const returnAssignmentGradesBulk: GP7ContextValue['returnAssignmentGradesBulk'] = (
+    assignmentId,
+    submissionIds
+  ) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      return { ok: false, count: 0, message: 'Action non autorisée.' };
+    }
+    const assignment = db.assignments.find((a) => a.id === assignmentId);
+    if (!assignment) return { ok: false, count: 0, message: 'Devoir introuvable.' };
+
+    const targets = db.assignmentSubmissions.filter((s) => {
+      if (s.assignmentId !== assignmentId) return false;
+      if (submissionIds && !submissionIds.includes(s.id)) return false;
+      return s.note !== null && s.note !== undefined && s.statut !== 'RENDU_ETUDIANT';
+    });
+
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        count: 0,
+        message: 'Aucune copie notée en attente de restitution aux étudiants.',
+      };
+    }
+
+    const targetIds = new Set(targets.map((t) => t.id));
+    const stamp = nowStamp();
+
+    setDb((prev) => ({
+      ...prev,
+      assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+        targetIds.has(s.id)
+          ? {
+              ...s,
+              statut: 'RENDU_ETUDIANT',
+              renduLe: stamp.slice(0, 16),
+              corrigePar: s.corrigePar || currentUser.nomComplet,
+              dateCorrection: s.dateCorrection || stamp.slice(0, 10),
+            }
+          : s
+      ),
+      notifications: [
+        {
+          id: `NTF-BULK-${Date.now()}`,
+          entityId: assignment.entityId,
+          moduleCible: 'assignments',
+          titre: `Notes publiées — ${assignment.titre}`,
+          message: `${targets.length} copie(s) corrigée(s) ont été rendues aux étudiants.`,
+          date: stamp.slice(0, 10),
+          lue: false,
+          type: 'SUCCES',
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    pushToast({
+      titre: `${targets.length} copie(s) rendue(s) aux étudiants`,
+      type: 'SUCCES',
+    });
+    return {
+      ok: true,
+      count: targets.length,
+      message: `${targets.length} copie(s) rendue(s).`,
+    };
+  };
+
+  const addAssignmentComment: GP7ContextValue['addAssignmentComment'] = ({
+    assignmentId,
+    scope,
+    studentId,
+    contenu,
+  }) => {
+    if (activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Profil auditeur en lecture seule.' };
+    }
+    const cleanText = contenu.trim();
+    if (cleanText.length < 2) {
+      return { ok: false, message: 'Le commentaire ne peut pas être vide.' };
+    }
+    const assignment = db.assignments.find((a) => a.id === assignmentId);
+    if (!assignment) return { ok: false, message: 'Devoir introuvable.' };
+
+    const newComment: AssignmentComment = {
+      id: `CMT-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      assignmentId,
+      studentId: scope === 'PRIVE' ? studentId : undefined,
+      scope,
+      auteurId: currentUser.id,
+      auteurNom: currentUser.nomComplet,
+      auteurRole: activeRole,
+      contenu: cleanText,
+      horodatage: nowStamp().slice(0, 16),
+    };
+
+    if (scope === 'CLASSE') {
+      setDb((prev) => ({
+        ...prev,
+        assignments: prev.assignments.map((a) =>
+          a.id === assignmentId
+            ? { ...a, classComments: [...(a.classComments || []), newComment] }
+            : a
+        ),
+      }));
+      return { ok: true, message: 'Commentaire publié dans le flux du devoir.' };
+    }
+
+    if (!studentId) {
+      return { ok: false, message: 'Étudiant cible requis pour un commentaire privé.' };
+    }
+
+    setDb((prev) => {
+      const existing = prev.assignmentSubmissions.find(
+        (s) => s.assignmentId === assignmentId && s.studentId === studentId
+      );
+      if (existing) {
+        return {
+          ...prev,
+          assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+            s.id === existing.id
+              ? {
+                  ...s,
+                  privateComments: [...(s.privateComments || []), newComment],
+                }
+              : s
+          ),
+        };
+      }
+      const placeholderSub: AssignmentSubmission = {
+        id: `REM-${Date.now()}`,
+        assignmentId,
+        studentId,
+        entityId: assignment.entityId,
+        contenuReponse: '',
+        files: [],
+        dateRemise: '',
+        note: null,
+        statut: 'ATTRIBUE',
+        privateComments: [newComment],
+      };
+      return {
+        ...prev,
+        assignmentSubmissions: [placeholderSub, ...prev.assignmentSubmissions],
+      };
+    });
+
+    return { ok: true, message: 'Commentaire privé envoyé.' };
+  };
+
+  const toggleAssignmentStatus = (assignmentId: string) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') return;
+    setDb((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) =>
+        a.id === assignmentId
+          ? { ...a, statut: a.statut === 'OUVERT' ? 'CLOTURE' : 'OUVERT' }
+          : a
+      ),
+    }));
+    pushToast({ titre: 'Statut du devoir mis à jour', type: 'INFO' });
+  };
+
+  const addLibraryResource: GP7ContextValue['addLibraryResource'] = (input) => {
+    if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Ajout réservé au personnel et aux enseignants.' };
+    }
+    if (!input.titre.trim() || !input.auteur.trim()) {
+      return { ok: false, message: 'Le titre et l’auteur sont obligatoires.' };
+    }
+    const newRes: LibraryResource = {
+      ...input,
+      id: `BIB-${input.entityId}-${Date.now().toString().slice(-4)}`,
+      exemplairesDisponibles: Math.max(1, input.exemplairesTotal || 1),
+    };
+    setDb((prev) => ({
+      ...prev,
+      libraryResources: [newRes, ...prev.libraryResources],
+    }));
+    pushToast({ titre: 'Ressource ajoutée au catalogue', type: 'SUCCES' });
+    return { ok: true, message: 'Ressource cataloguée.' };
+  };
+
+  const borrowLibraryResource: GP7ContextValue['borrowLibraryResource'] = (
+    resourceId,
+    studentId
+  ) => {
+    if (activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Profil auditeur en lecture seule.' };
+    }
+    const res = db.libraryResources.find((r) => r.id === resourceId);
+    if (!res) return { ok: false, message: 'Ouvrage introuvable.' };
+    if (res.exemplairesDisponibles <= 0) {
+      return { ok: false, message: 'Aucun exemplaire disponible actuellement.' };
+    }
+    const alreadyActive = db.bookLoans.some(
+      (l) =>
+        l.resourceId === resourceId &&
+        l.studentId === studentId &&
+        l.statut === 'EMPRUNTE'
+    );
+    if (alreadyActive) {
+      return { ok: false, message: 'Cet ouvrage est déjà emprunté par cet étudiant.' };
+    }
+
+    const today = new Date();
+    const due = new Date(today.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const loan: BookLoan = {
+      id: `EMP-${Date.now()}`,
+      resourceId,
+      studentId,
+      entityId: res.entityId,
+      dateEmprunt: today.toISOString().slice(0, 10),
+      dateRetourPrevue: due.toISOString().slice(0, 10),
+      statut: 'EMPRUNTE',
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      bookLoans: [loan, ...prev.bookLoans],
+      libraryResources: prev.libraryResources.map((r) =>
+        r.id === resourceId
+          ? { ...r, exemplairesDisponibles: Math.max(0, r.exemplairesDisponibles - 1) }
+          : r
+      ),
+    }));
+    pushToast({
+      titre: 'Emprunt enregistré',
+      message: `Retour prévu le ${loan.dateRetourPrevue}.`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Emprunt validé.' };
+  };
+
+  const returnBookLoan = (loanId: string) => {
+    const loan = db.bookLoans.find((l) => l.id === loanId);
+    if (!loan || loan.statut === 'RENDU') return;
+    setDb((prev) => ({
+      ...prev,
+      bookLoans: prev.bookLoans.map((l) =>
+        l.id === loanId
+          ? { ...l, statut: 'RENDU', dateRetourEffectif: nowStamp().slice(0, 10) }
+          : l
+      ),
+      libraryResources: prev.libraryResources.map((r) =>
+        r.id === loan.resourceId
+          ? {
+              ...r,
+              exemplairesDisponibles: Math.min(
+                r.exemplairesTotal,
+                r.exemplairesDisponibles + 1
+              ),
+            }
+          : r
+      ),
+    }));
+    pushToast({ titre: 'Retour enregistré', type: 'SUCCES' });
+  };
+
+  const createAcademicArticle: GP7ContextValue['createAcademicArticle'] = ({
+    entityId,
+    titre,
+    categorie,
+    resume,
+    contenu,
+    statut,
+  }) => {
+    const edRole = currentUser.roleEditorial || 'LECTEUR';
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      edRole === 'LECTEUR'
+    ) {
+      return {
+        ok: false,
+        message: 'Votre rôle éditorial (Lecteur) ne permet pas de rédiger un article.',
+      };
+    }
+    if (titre.trim().length < 6 || contenu.trim().length < 20) {
+      return {
+        ok: false,
+        message: 'Le titre et le corps de l’article sont trop courts.',
+      };
+    }
+    const finalStatus =
+      statut === 'PUBLIE' && edRole === 'AUTEUR' && activeRole === 'PROFESSEUR'
+        ? 'BROUILLON'
+        : statut;
+
+    const art: AcademicArticle = {
+      id: `ART-${Date.now()}`,
+      entityId,
+      titre: titre.trim(),
+      categorie,
+      resume: resume.trim() || contenu.trim().slice(0, 140),
+      contenu: contenu.trim(),
+      auteurId: currentUser.id,
+      auteurNom: currentUser.nomComplet,
+      datePublication: nowStamp().slice(0, 10),
+      statut: finalStatus,
+      vues: 1,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      academicArticles: [art, ...prev.academicArticles],
+      auditLogs: [
+        {
+          id: `AUD-${Date.now()}`,
+          horodatage: nowStamp(),
+          utilisateur: currentUser.nomComplet,
+          role: activeRole,
+          entityId,
+          module: 'articles',
+          action:
+            finalStatus === 'PUBLIE'
+              ? 'Publication article revue académique'
+              : 'Soumission brouillon revue académique',
+          cible: art.titre,
+          niveau: 'INFO',
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    pushToast({
+      titre:
+        finalStatus === 'PUBLIE'
+          ? 'Article publié dans la revue'
+          : 'Brouillon soumis pour relecture éditoriale',
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Article enregistré.' };
+  };
+
+  const toggleArticleStatus = (articleId: string) => {
+    const edRole = currentUser.roleEditorial || 'LECTEUR';
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      edRole !== 'EDITEUR'
+    ) {
+      pushToast({
+        titre: 'Rôle Éditeur requis',
+        message: 'Seul un Éditeur ou Doyen peut publier ou dépublier un article.',
+        type: 'ALERTE',
+      });
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      academicArticles: prev.academicArticles.map((a) =>
+        a.id === articleId
+          ? { ...a, statut: a.statut === 'PUBLIE' ? 'BROUILLON' : 'PUBLIE' }
+          : a
+      ),
+    }));
+    pushToast({ titre: 'Statut éditorial modifié', type: 'SUCCES' });
+  };
+
+  const addArticleComment: GP7ContextValue['addArticleComment'] = (
+    articleId,
+    contenu
+  ) => {
+    if (activeRole === 'AUDITEUR') {
+      return { ok: false, message: 'Profil auditeur en lecture seule.' };
+    }
+    if (contenu.trim().length < 3) {
+      return { ok: false, message: 'Le commentaire est trop court.' };
+    }
+    const comment: ArticleComment = {
+      id: `COM-${Date.now()}`,
+      articleId,
+      auteurId: currentUser.id,
+      auteurNom: currentUser.nomComplet,
+      auteurRole: activeRole,
+      contenu: contenu.trim(),
+      dateCreation: nowStamp().slice(0, 16),
+    };
+    setDb((prev) => ({
+      ...prev,
+      articleComments: [comment, ...prev.articleComments],
+    }));
+    pushToast({ titre: 'Commentaire publié', type: 'SUCCES' });
+    return { ok: true, message: 'Commentaire ajouté.' };
+  };
+
+  const bulkImportStudents: GP7ContextValue['bulkImportStudents'] = (rows) => {
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      activeRole !== 'SECRETARIAT'
+    ) {
+      return { added: 0, skipped: rows.length, message: 'Rôle non autorisé.' };
+    }
+    const validRows = rows.filter((r) => r.valide);
+    const existingNifs = new Set(db.students.map((s) => normalizeNifDigits(s.nif)));
+    const existingCins = new Set(db.students.map((s) => normalizeCinDigits(s.cin)));
+    const newStudents: Student[] = [];
+    let skipped = rows.length - validRows.length;
+    const today = nowStamp().slice(0, 10);
+
+    validRows.forEach((r, idx) => {
+      if (activeScope !== 'DREG' && r.entityId !== activeScope) {
+        skipped += 1;
+        return;
+      }
+      const nifD = normalizeNifDigits(r.nif);
+      const cinD = normalizeCinDigits(r.cin);
+      if (existingNifs.has(nifD) || existingCins.has(cinD)) {
+        skipped += 1;
+        return;
+      }
+      const prg =
+        db.programs.find(
+          (p) => p.entityId === r.entityId && p.code.toUpperCase() === r.programCode
+        ) || db.programs.find((p) => p.entityId === r.entityId);
+      if (!prg) {
+        skipped += 1;
+        return;
+      }
+      existingNifs.add(nifD);
+      existingCins.add(cinD);
+      const seq = 200 + db.students.length + newStudents.length + idx;
+      const codeEtudiant = `UEH-2025-${r.entityId}-${String(seq).padStart(5, '0')}`;
+      const slug = `${r.prenom}.${r.nom}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9.]/g, '');
+
+      newStudents.push({
+        id: `STU-IMP-${Date.now()}-${idx}`,
+        codeEtudiant,
+        nif: r.nif,
+        cin: r.cin,
+        nom: r.nom,
+        prenom: r.prenom,
+        sexe: r.sexe,
+        dateNaissance: r.dateNaissance,
+        lieuNaissance: r.lieuNaissance,
+        email: `${slug}.${seq}@etu.ueh.edu.ht`,
+        telephone: '+509 4000-0000',
+        adresse: 'Port-au-Prince, Haïti',
+        entityId: r.entityId,
+        programId: prg.id,
+        niveauActuel: r.niveauActuel,
+        promotion: 'Promo 2025',
+        statut: 'DOSSIER_OUVERT',
+        fraisAcquittes: false,
+        conditionsPassageRemplies: true,
+        verificationDossierEffectuee: true,
+        sourceAdmission: 'Import Excel GP7',
+        avatarCouleur: '#14307A',
+        dateEntree: today,
+      });
+    });
+
+    if (newStudents.length > 0) {
+      setDb((prev) => ({
+        ...prev,
+        students: [...newStudents, ...prev.students],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: activeScope,
+            module: 'imports_exports',
+            action: 'Import en masse Excel — Étudiants',
+            cible: `${newStudents.length} immatriculé(s) · ${skipped} ignoré(s)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+    }
+
+    const message = `${newStudents.length} étudiant(s) importé(s), ${skipped} ligne(s) ignorée(s) (erreurs ou doublons NIF/CIN).`;
+    pushToast({
+      titre: 'Import Excel étudiants terminé',
+      message,
+      type: newStudents.length > 0 ? 'SUCCES' : 'ALERTE',
+    });
+    return { added: newStudents.length, skipped, message };
+  };
+
+  const bulkImportCourses: GP7ContextValue['bulkImportCourses'] = (rows) => {
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      activeRole !== 'SECRETARIAT'
+    ) {
+      return { added: 0, skipped: rows.length, message: 'Rôle non autorisé.' };
+    }
+    const existingCodes = new Set(db.courses.map((c) => `${c.entityId}:${c.code.toUpperCase()}`));
+    const newCourses: Course[] = [];
+    let skipped = 0;
+
+    rows.forEach((r, idx) => {
+      if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
+        skipped += 1;
+        return;
+      }
+      const key = `${r.entityId}:${r.code}`;
+      if (existingCodes.has(key)) {
+        skipped += 1;
+        return;
+      }
+      const prg =
+        db.programs.find(
+          (p) => p.entityId === r.entityId && p.code.toUpperCase() === r.programCode
+        ) || db.programs.find((p) => p.entityId === r.entityId);
+      const prof =
+        db.professors.find((p) => p.entityId === r.entityId) || db.professors[0];
+      if (!prg || !prof) {
+        skipped += 1;
+        return;
+      }
+      existingCodes.add(key);
+      newCourses.push({
+        id: `CRS-${r.entityId}-${r.code}-${idx}`,
+        entityId: r.entityId,
+        programId: prg.id,
+        code: r.code,
+        titre: r.titre,
+        type: r.type,
+        credits: r.credits,
+        coefficient: r.coefficient,
+        niveau: r.niveau,
+        periodeType: db.entityConfigs[r.entityId]?.periodesDescription
+          ?.toLowerCase()
+          .includes('quadrimestre')
+          ? 'QUADRIMESTRE'
+          : 'SESSION',
+        prerequisCodes: [],
+        professeurId: prof.id,
+        heuresTotal: r.heuresTotal,
+        actif: true,
+      });
+    });
+
+    if (newCourses.length > 0) {
+      setDb((prev) => ({
+        ...prev,
+        courses: [...newCourses, ...prev.courses],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: activeScope,
+            module: 'imports_exports',
+            action: 'Import en masse Excel — Cours',
+            cible: `${newCourses.length} cours ajouté(s)`,
+            niveau: 'SENSIBLE',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+    }
+
+    const message = `${newCourses.length} cours importé(s), ${skipped} ligne(s) ignorée(s).`;
+    pushToast({
+      titre: 'Import Excel cours terminé',
+      message,
+      type: newCourses.length > 0 ? 'SUCCES' : 'ALERTE',
+    });
+    return { added: newCourses.length, skipped, message };
+  };
+
+  const bulkImportTimetables: GP7ContextValue['bulkImportTimetables'] = (rows) => {
+    if (
+      activeRole !== 'ADMIN' &&
+      activeRole !== 'REGISTRAIRE_CENTRAL' &&
+      activeRole !== 'DOYEN' &&
+      activeRole !== 'SECRETARIAT'
+    ) {
+      return { added: 0, skipped: rows.length, message: 'Rôle non autorisé.' };
+    }
+    const entries: RoomTimetableEntry[] = [];
+    let skipped = 0;
+
+    rows.forEach((r, idx) => {
+      if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
+        skipped += 1;
+        return;
+      }
+      const course = db.courses.find(
+        (c) => c.entityId === r.entityId && c.code.toUpperCase() === r.courseCode
+      );
+      if (!course) {
+        skipped += 1;
+        return;
+      }
+      entries.push({
+        id: `TT-IMP-${Date.now()}-${idx}`,
+        entityId: r.entityId,
+        programId: course.programId,
+        courseId: course.id,
+        jour: r.jour,
+        heureDebut: r.heureDebut,
+        heureFin: r.heureFin,
+        salle: r.salle,
+        capacite: r.capacite,
+      });
+    });
+
+    if (entries.length > 0) {
+      setDb((prev) => ({
+        ...prev,
+        timetables: [...entries, ...prev.timetables],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: activeScope,
+            module: 'imports_exports',
+            action: 'Import en masse Excel — Emplois du temps',
+            cible: `${entries.length} créneau(x) ajouté(s)`,
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+    }
+
+    const message = `${entries.length} créneau(x) importé(s), ${skipped} ligne(s) ignorée(s).`;
+    pushToast({
+      titre: 'Import Excel emplois du temps terminé',
+      message,
+      type: entries.length > 0 ? 'SUCCES' : 'ALERTE',
+    });
+    return { added: entries.length, skipped, message };
+  };
+
+  const resetDemoData = () => {
+    if (IS_BACKEND_API_MODE) {
+      void hydrateAdmissionsFromApi();
+      return;
+    }
+    const fresh = createSeedData();
+    setDb(fresh);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+    setActiveRole('ADMIN');
+    setActiveUserId('USR-ADMIN');
+    setActiveScope('FAMV');
+    setActiveModuleState('dashboard');
+    setIsSignedOut(false);
+    setIsLocked(false);
+    pushToast({
+      titre: 'Base de démonstration réinitialisée',
+      message: 'Toutes les données pilotes UEH ont été restaurées.',
+      type: 'INFO',
+    });
+  };
+
+  const terminologyContext = useMemo<TerminologyContext>(() => {
+    const entityCfg =
+      activeScope !== 'DREG'
+        ? db.entityConfigs[activeScope as EntityCode]
+        : undefined;
+    return {
+      role: activeRole,
+      scope: activeScope,
+      entitySystem: entityCfg?.systeme,
+      entitySigle: entityCfg?.sigle,
+      entityCount: Object.keys(db.entityConfigs).length,
+    };
+  }, [activeRole, activeScope, db.entityConfigs]);
+
+  const getModuleMeta = (
+    moduleId: ModuleId,
+    overrideRole?: UserRole
+  ): ContextualModuleMeta =>
+    getContextualModuleMeta(
+      moduleId,
+      overrideRole
+        ? { ...terminologyContext, role: overrideRole }
+        : terminologyContext
+    );
+
+  const getGroupLabel = (groupKey: NavGroupKey): string =>
+    getContextualGroupLabel(groupKey, terminologyContext);
+
+  const terms = useMemo(
+    () => getContextualVocabulary(terminologyContext),
+    [terminologyContext]
+  );
+
+  return (
+    <GP7Context.Provider
+      value={{
+        db,
+        activeScope,
+        setActiveScope,
+        activePeriodCode,
+        setActivePeriodCode,
+        activeModule,
+        setActiveModule,
+        recentModules,
+        activeRole,
+        switchRole,
+        currentUser,
+        isSignedOut,
+        isAuthenticated,
+        publicView,
+        openPublicLanding,
+        openLoginScreen,
+        enterWorkspace,
+        authenticateCredentials,
+        completeFirstLoginPasswordChange,
+        completeTwoFactorLogin,
+        authenticateWithGoogle,
+        quickDemoLogin,
+        activeInviteToken,
+        openInviteActivation,
+        clearInviteToken,
+        verifyInviteToken,
+        acceptInviteToken,
+        signOut,
+        signInAsUser,
+        updateCurrentUserProfile,
+        deleteCurrentUserAccount,
+        darkMode,
+        toggleDarkMode,
+        isLocked,
+        setIsLocked,
+        isCommandOpen,
+        setIsCommandOpen,
+        isTourOpen,
+        setIsTourOpen,
+        selectedStudentIdForDrawer,
+        setSelectedStudentIdForDrawer,
+        toasts,
+        pushToast,
+        dismissToast,
+        canAccessModule,
+        terminologyContext,
+        getModuleMeta,
+        getGroupLabel,
+        terms,
+        verifyStudentDossier,
+        validateStudentPayment,
+        saveEnrollment,
+        updateGradeWithAudit,
+        bulkImportGrades,
+        publishPeriodGrades,
+        issueAcademicAct,
+        revokeAcademicAct,
+        updateStudentStatus,
+        promoteStudentsBulk,
+        addMovement,
+        processMovement,
+        updateEntityConfig,
+        createEntity,
+        updatePlatformConfig,
+        resetPlatformConfig,
+        togglePeriodFlags,
+        addCourse,
+        addProgram,
+        addExam,
+        addTimetableEntry,
+        addThesis,
+        assignProfessorToCourse,
+        importAdmissionAsStudent,
+        upsertAdmissionProfile,
+        saveAdmissionDraft,
+        deleteAdmissionDraft,
+        submitAdmissionApplication,
+        deleteAdmissionApplication,
+        validateOrRejectAdmission,
+        assignAdmissionRoom,
+        createAdmissionRoom,
+        deleteAdmissionRoom,
+        toggleEntityAdmissionOpen,
+        updateEntityAdmissionOptions,
+        saveAdmissionResult,
+        immatriculateFromAdmission,
+        addManualStudent,
+        addAnnouncement,
+        markAllNotificationsRead,
+        updateUserRolePermissions,
+        toggleUserActive,
+        toggleUserForcePasswordChange,
+        updateUserEditorialRole,
+        createUser,
+        hydrateInvitationsFromApi,
+        inviteUser,
+        bulkInviteUsers,
+        resendUserInvitation,
+        revokeUserInvitation,
+        processDigitalPayment,
+        createAssignment,
+        updateAssignment,
+        submitAssignment,
+        unsubmitAssignment,
+        gradeAssignmentSubmission,
+        returnAssignmentGradesBulk,
+        addAssignmentComment,
+        toggleAssignmentStatus,
+        addLibraryResource,
+        borrowLibraryResource,
+        returnBookLoan,
+        createAcademicArticle,
+        toggleArticleStatus,
+        addArticleComment,
+        bulkImportStudents,
+        bulkImportCourses,
+        bulkImportTimetables,
+        logAudit,
+        resetDemoData,
+      }}
+    >
+      {children}
+    </GP7Context.Provider>
+  );
+};
+
+export function useGP7(): GP7ContextValue {
+  const ctx = useContext(GP7Context);
+  if (!ctx) throw new Error('useGP7 doit être utilisé dans GP7Provider');
+  return ctx;
+}

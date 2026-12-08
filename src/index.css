@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --ueh-primary: #14307A;
+  --ueh-primary-hover: #0F2561;
+  --ueh-primary-light: #E8EEFB;
+  --ueh-red: #C8102E;
+  --ueh-gold: #C9971C;
+  --ueh-success: #0E9F6E;
+  --ueh-warning: #D97706;
+  --ueh-danger: #DC2626;
+  --ueh-info: #2563EB;
+  --ueh-bg: #F6F8FB;
+  --ueh-surface: #FFFFFF;
+  --ueh-border: #E3E8EF;
+  --ueh-text: #0F172A;
+  --ueh-text-secondary: #475569;
+  --ueh-text-muted: #94A3B8;
+  --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-sans: 'DM Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+}
+
+.dark {
+  --ueh-bg: #0B1120;
+  --ueh-surface: #11192C;
+  --ueh-border: #1E293B;
+  --ueh-text: #F1F5F9;
+  --ueh-text-secondary: #CBD5E1;
+  --ueh-text-muted: #64748B;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--ueh-bg);
+    color: var(--ueh-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-serif-official {
+    font-family: var(--font-serif);
+  }
+}
+
+/* Barre de défilement sobre */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.65);
+}
+
+/* Styles d'impression pour les actes officiels A4 */
+#gp7-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+  }
+
+  body.gp7-printing-isolated #root {
+    display: none !important;
+  }
+
+  body.gp7-printing-isolated #gp7-print-root {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .print-modal-shell {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .print-modal-card {
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    max-width: none !important;
+  }
+
+  .print-modal-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}
