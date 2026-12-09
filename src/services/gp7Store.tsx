@@ -13,9 +13,13 @@ import {
   LocaleDictionary,
 } from '../i18n/translations';
 import {
+  buildCarriedOverGradeRecords,
   buildHaitiFullPhone,
   CLOSED_STUDENT_STATUSES,
+  computeCohortAdmissionRanking,
+  computeExamWeightedAverage,
   findCampaignAdmissionConflicts,
+  findEligiblePreparatoryCarryoverGrades,
   findStudentTracksForIdentity,
   formatHaitiNif,
   formatStudentTracksSummary,
@@ -96,7 +100,6 @@ import {
 } from '../data/seedData';
 import {
   ADMISSION_MAX_CANDIDATURES,
-  ADMISSION_PASS_THRESHOLD,
 } from '../data/admissionRefData';
 import {
   ParsedCourseImportRow,
@@ -134,10 +137,12 @@ import {
   deleteAdmissionRoomApi,
   fetchAllAdmissionData,
   immatriculateFromAdmissionApi,
+  publishAdmissionRankingListApi,
   saveAdmissionDraftApi,
   saveAdmissionResultApi,
   submitAdmissionApplicationApi,
   toggleEntityAdmissionOpenApi,
+  updateEntityAdmissionCriteriaApi,
   upsertAdmissionProfileApi,
   validateOrRejectAdmissionApi,
 } from './admissionApi';
@@ -565,6 +570,27 @@ interface GP7ContextValue {
     entityId: EntityCode,
     options: string[]
   ) => Promise<{ ok: boolean; message: string }>;
+  updateEntityAdmissionCriteria: (
+    entityId: EntityCode,
+    criteria: {
+      quotaPlacesAdmission: number;
+      seuilMinimalAdmission: number;
+      notePlancherEpreuveAdmission: number;
+      quotasOptionsAdmission?: Record<string, number>;
+    }
+  ) => Promise<{ ok: boolean; message: string }>;
+  publishAdmissionRankingList: (
+    entityId: EntityCode,
+    anneeAcademique: string,
+    optionNom?: string
+  ) => Promise<{
+    ok: boolean;
+    message: string;
+    publishedCount?: number;
+    admittedCount?: number;
+    exAequoCount?: number;
+    barreAdmission?: number | null;
+  }>;
   saveAdmissionResult: (
     applicationId: string,
     epreuves: AdmissionExamSubjectScore[],
@@ -857,6 +883,18 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               inscriptionAdmissionOuverte:
                 parsed.entityConfigs[code].inscriptionAdmissionOuverte ?? true,
               horairesAdmission: parsed.entityConfigs[code].horairesAdmission || ['AM', 'PM'],
+              quotaPlacesAdmission:
+                Number(parsed.entityConfigs[code].quotaPlacesAdmission) ||
+                baseDefault.quotaPlacesAdmission ||
+                60,
+              seuilMinimalAdmission:
+                parsed.entityConfigs[code].seuilMinimalAdmission ??
+                baseDefault.seuilMinimalAdmission ??
+                0,
+              notePlancherEpreuveAdmission:
+                parsed.entityConfigs[code].notePlancherEpreuveAdmission ??
+                baseDefault.notePlancherEpreuveAdmission ??
+                0,
             };
           });
         }
@@ -1027,6 +1065,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               inscriptionAdmissionOuverte: s.inscriptionAdmissionOuverte,
               horairesAdmission: s.horairesAdmission,
               optionsAdmission: s.optionsAdmission,
+              quotaPlacesAdmission: s.quotaPlacesAdmission,
+              seuilMinimalAdmission: s.seuilMinimalAdmission,
+              notePlancherEpreuveAdmission: s.notePlancherEpreuveAdmission,
+              quotasOptionsAdmission: s.quotasOptionsAdmission,
             };
           }
         });
@@ -3454,13 +3496,68 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       dateEntree: nowStamp().slice(0, 10),
     };
 
+    const targetPeriod =
+      db.periods.find(
+        (p) =>
+          p.entityId === adm.entityId &&
+          p.statut === 'EN_COURS' &&
+          normalizeCampaignYear(p.anneeAcademique) === admCampaign
+      ) ||
+      db.periods.find((p) => p.entityId === adm.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === adm.entityId);
+
+    const carryoverItems = findEligiblePreparatoryCarryoverGrades({
+      students: db.students,
+      grades: db.grades,
+      courses: db.courses,
+      programs: db.programs,
+      identity: {
+        nif: adm.nif,
+        cin: adm.cin,
+        email: matchedProfile?.email,
+        linkedStudentIds,
+        excludeStudentId: newStudent.id,
+        entityId: adm.entityId,
+        targetCampaign: admCampaign,
+        seuilSucces: db.entityConfigs[adm.entityId]?.seuilSucces,
+      },
+    });
+    const carriedOverGrades = buildCarriedOverGradeRecords({
+      items: carryoverItems,
+      newStudent,
+      targetPeriodId: targetPeriod?.id,
+      dateSaisie: nowStamp().slice(0, 10),
+      timestamp: nowStamp(),
+      saisiPar: currentUser.nomComplet,
+      actorRole: activeRole,
+    });
+
     setDb((prev) => ({
       ...prev,
       students: [newStudent, ...prev.students],
+      grades: [...carriedOverGrades, ...prev.grades],
       admissions: prev.admissions.map((a) =>
         a.id === admissionId ? { ...a, statutImport: 'IMMATRICULE' } : a
       ),
       auditLogs: [
+        ...(carriedOverGrades.length > 0
+          ? [
+              {
+                id: `AUD-REP-${Date.now()}`,
+                horodatage: nowStamp(),
+                utilisateur: currentUser.nomComplet,
+                role: activeRole,
+                entityId: adm.entityId,
+                module: 'imports_exports' as const,
+                action: 'Report automatique des notes propédeutiques (UEH)',
+                cible: `${codeEtudiant} · ${carriedOverGrades.length} matière(s) conservée(s)`,
+                apres: carryoverItems
+                  .map((x) => `${x.course.code} (${x.sourceGrade.moyenneCours.toFixed(2)})`)
+                  .join(', '),
+                niveau: 'SENSIBLE' as const,
+              },
+            ]
+          : []),
         {
           id: `AUD-${Date.now()}`,
           horodatage: nowStamp(),
@@ -3478,7 +3575,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     pushToast({
       titre: 'Étudiant immatriculé',
-      message: `Code attribué : ${codeEtudiant}`,
+      message:
+        carriedOverGrades.length > 0
+          ? `Code attribué : ${codeEtudiant} · ${carriedOverGrades.length} note(s) propédeutique(s) réussie(s) reportée(s) automatiquement.`
+          : `Code attribué : ${codeEtudiant}`,
       type: 'SUCCES',
     });
     return newStudent;
@@ -3754,6 +3854,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       input.anneeAcademique.trim() ||
       db.platformConfig.anneeAcademiqueActive ||
       '2025-2026';
+    const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
     const candCampaignApps = db.admissionApplications.filter(
       (a) =>
         a.candidatId === input.candidatId &&
@@ -3763,6 +3864,22 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return {
         ok: false,
         message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityCfg.sigle} pour ${campaignYear}.`,
+      };
+    }
+    const existingStudentCollision = findCampaignAdmissionConflicts(db.students, {
+      nif: cand?.nif,
+      ninu: cand?.ninu,
+      email: cand?.email,
+      linkedStudentIds: db.admissionApplications
+        .filter((a) => a.candidatId === input.candidatId && a.studentIdGP7)
+        .map((a) => a.studentIdGP7!),
+      targetEntityId: input.entityId,
+      targetCampaign: campaignYear,
+    });
+    if (existingStudentCollision.sameEntitySameCampaignTracks.length > 0) {
+      return {
+        ok: false,
+        message: `Inscription refusée : ce candidat possède déjà une immatriculation dans l'entité ${entityCfg.sigle} pour la campagne ${campaignYear} (${formatStudentTracksSummary(existingStudentCollision.sameEntitySameCampaignTracks)}).`,
       };
     }
     if (candCampaignApps.length >= ADMISSION_MAX_CANDIDATURES) {
@@ -3790,7 +3907,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, message: 'Veuillez sélectionner une option ou filière.' };
     }
 
-    const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
     const campaignDossierNums = candCampaignApps
       .map((a) => a.numeroDossier)
       .filter((n) => /^\d{5}$/.test(n));
@@ -3999,7 +4115,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       const linkedStudentIds = db.admissionApplications
         .filter((a) => a.candidatId === app.candidatId && a.studentIdGP7)
         .map((a) => a.studentIdGP7!);
-      const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+      const { blockingTracks, sameEntitySameCampaignTracks } = findCampaignAdmissionConflicts(db.students, {
         nif: cand.nif,
         ninu: cand.ninu,
         email: cand.email,
@@ -4010,7 +4126,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       });
       if (blockingTracks.length > 0) {
         const activeSummary = formatStudentTracksSummary(blockingTracks);
-        const blockedMsg = `Examen / validation impossible : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Une nouvelle admission pour ${app.anneeAcademique} ne peut être examinée qu'après clôture du parcours précédent (Dossier fermé, Abandon ou Diplômé).`;
+        const blockedMsg =
+          sameEntitySameCampaignTracks.length > 0
+            ? `Examen / validation impossible : un candidat ne peut pas avoir deux immatriculations dans la même entité (${app.entityId}) pour la même campagne (${app.anneeAcademique}) — dossier existant : ${formatStudentTracksSummary(sameEntitySameCampaignTracks)}.`
+            : `Examen / validation impossible : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Une nouvelle admission pour ${app.anneeAcademique} ne peut être examinée qu'après clôture du parcours précédent (Dossier fermé, Abandon ou Diplômé).`;
         setDb((prev) => ({
           ...prev,
           admissionAuditLogs: [
@@ -4092,9 +4211,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           : `Dossier #${app.numeroDossier} rejeté — Motif : ${motifRejet?.trim()}`,
     };
 
-    setDb((prev) => ({
-      ...prev,
-      admissionApplications: prev.admissionApplications.map((a) =>
+    setDb((prev) => {
+      const updatedApps = prev.admissionApplications.map((a) =>
         a.id === applicationId
           ? {
               ...a,
@@ -4102,11 +4220,20 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
               motifRejet: statut === 'REJETE' ? motifRejet?.trim() : undefined,
             }
           : a
-      ),
-      admissions: newImportRecord
-        ? [newImportRecord, ...prev.admissions]
-        : prev.admissions,
-      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      );
+      const rankedApps = computeCohortAdmissionRanking({
+        applications: updatedApps,
+        entityConfigs: prev.entityConfigs,
+        targetEntityId: app.entityId,
+        targetCampaign: app.anneeAcademique,
+      }).applications;
+      return {
+        ...prev,
+        admissionApplications: rankedApps,
+        admissions: newImportRecord
+          ? [newImportRecord, ...prev.admissions]
+          : prev.admissions,
+        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
       auditLogs: [
         {
           id: `AUD-${Date.now()}`,
@@ -4396,6 +4523,265 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Options concours mises à jour.' };
   };
 
+  const updateEntityAdmissionCriteria: GP7ContextValue['updateEntityAdmissionCriteria'] = async (
+    entityId,
+    criteria
+  ) => {
+    if (!canManageAdmissionForEntity(entityId)) {
+      return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
+    }
+    const cfg = db.entityConfigs[entityId];
+    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
+
+    const quota = Math.max(1, Math.round(Number(criteria.quotaPlacesAdmission) || 0));
+    const seuilMin = Math.round(Math.max(0, Math.min(100, Number(criteria.seuilMinimalAdmission) || 0)) * 100) / 100;
+    const plancher = Math.round(Math.max(0, Math.min(100, Number(criteria.notePlancherEpreuveAdmission) || 0)) * 100) / 100;
+    const cleanedOptQuotas: Record<string, number> = {};
+    Object.entries(criteria.quotasOptionsAdmission || {}).forEach(([k, v]) => {
+      const key = k.trim();
+      const val = Math.round(Number(v) || 0);
+      if (key && val > 0) cleanedOptQuotas[key] = val;
+    });
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await updateEntityAdmissionCriteriaApi(entityId, {
+          quotaPlacesAdmission: quota,
+          seuilMinimalAdmission: seuilMin,
+          notePlancherEpreuveAdmission: plancher,
+          quotasOptionsAdmission: cleanedOptQuotas,
+        });
+        await hydrateAdmissionsFromApi();
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: nowStamp(),
+      utilisateur: currentUser.nomComplet,
+      entityId,
+      action: 'CONFIG_QUOTA_CONCOURS',
+      details: `${cfg.sigle} : quota ${quota} places · moyenne min. ${seuilMin.toFixed(2)}/100 · plancher épreuve ${plancher.toFixed(2)}/100.`,
+    };
+
+    setDb((prev) => {
+      const nextConfigs = {
+        ...prev.entityConfigs,
+        [entityId]: {
+          ...prev.entityConfigs[entityId],
+          quotaPlacesAdmission: quota,
+          seuilMinimalAdmission: seuilMin,
+          notePlancherEpreuveAdmission: plancher,
+          quotasOptionsAdmission: cleanedOptQuotas,
+        },
+      };
+      const rankedApps = computeCohortAdmissionRanking({
+        applications: prev.admissionApplications,
+        entityConfigs: nextConfigs,
+        targetEntityId: entityId,
+      }).applications;
+      return {
+        ...prev,
+        entityConfigs: nextConfigs,
+        admissionApplications: rankedApps,
+        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      };
+    });
+
+    pushToast({
+      titre: `Critères de sélection enregistrés (${cfg.sigle})`,
+      message: `Quota ${quota} places${seuilMin > 0 ? ` · min. ${seuilMin}/100` : ' · classement pur par quota'}.`,
+      type: 'SUCCES',
+    });
+    return { ok: true, message: 'Critères du concours enregistrés.' };
+  };
+
+  const publishAdmissionRankingList: GP7ContextValue['publishAdmissionRankingList'] = async (
+    entityId,
+    anneeAcademique,
+    optionNom
+  ) => {
+    if (!canManageAdmissionForEntity(entityId)) {
+      return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
+    }
+    const cfg = db.entityConfigs[entityId];
+    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
+
+    const targetCamp = normalizeCampaignYear(anneeAcademique) || anneeAcademique;
+    const eligibleScored = db.admissionApplications.filter(
+      (a) =>
+        a.entityId === entityId &&
+        (normalizeCampaignYear(a.anneeAcademique) || a.anneeAcademique) === targetCamp &&
+        a.statut === 'VALIDE' &&
+        a.resultat &&
+        a.resultat.epreuves.length > 0 &&
+        (!optionNom || a.optionNom.trim().toLowerCase() === optionNom.trim().toLowerCase())
+    );
+    if (eligibleScored.length === 0) {
+      return {
+        ok: false,
+        message: 'Aucun dossier validé avec notes saisies pour cette cohorte.',
+      };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const apiRes = await publishAdmissionRankingListApi(entityId, anneeAcademique, optionNom);
+        await hydrateAdmissionsFromApi();
+        pushToast({
+          titre: `Liste officielle publiée (${cfg.sigle})`,
+          message: `${apiRes.admitted_count} candidat(s) admis sur ${apiRes.published_count} dossier(s) publié(s).`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          message: 'Liste officielle arrêtée et publiée.',
+          publishedCount: apiRes.published_count,
+          admittedCount: apiRes.admitted_count,
+        };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
+    const stamped = nowStamp();
+    const stampedApps = db.admissionApplications.map((a) => {
+      const sameCohort =
+        a.entityId === entityId &&
+        (normalizeCampaignYear(a.anneeAcademique) || a.anneeAcademique) === targetCamp &&
+        a.statut === 'VALIDE' &&
+        a.resultat &&
+        a.resultat.epreuves.length > 0 &&
+        (!optionNom || a.optionNom.trim().toLowerCase() === optionNom.trim().toLowerCase());
+      if (!sameCohort || !a.resultat) return a;
+      return {
+        ...a,
+        resultat: {
+          ...a.resultat,
+          publie: true,
+          statutClassement: 'OFFICIEL' as const,
+          datePublication: a.resultat.datePublication || stamped,
+        },
+      };
+    });
+
+    const { applications: rankedApps, summaries } = computeCohortAdmissionRanking({
+      applications: stampedApps,
+      entityConfigs: db.entityConfigs,
+      targetEntityId: entityId,
+      targetCampaign: targetCamp,
+    });
+
+    const cohortApps = rankedApps.filter(
+      (a) =>
+        a.entityId === entityId &&
+        (normalizeCampaignYear(a.anneeAcademique) || a.anneeAcademique) === targetCamp &&
+        a.statut === 'VALIDE' &&
+        a.resultat?.publie &&
+        (!optionNom || a.optionNom.trim().toLowerCase() === optionNom.trim().toLowerCase())
+    );
+    const admittedCohortApps = cohortApps.filter((a) => a.resultat?.admis);
+    const exAequoCount = admittedCohortApps.filter((a) => a.resultat?.retenuParExAequo).length;
+    const summaryArr = Object.values(summaries);
+    const barreAdmission = summaryArr[0]?.barreAdmission ?? null;
+
+    const admAudit: AdmissionAuditEntry = {
+      id: `ADMAUD-${Date.now()}`,
+      horodatage: stamped,
+      utilisateur: currentUser.nomComplet,
+      entityId,
+      action: 'PUBLICATION_CLASSEMENT',
+      details: `${cfg.sigle} (${targetCamp}) : liste officielle arrêtée et publiée (${admittedCohortApps.length} admis sur ${cohortApps.length} classés${exAequoCount > 0 ? `, dont ${exAequoCount} ex æquo` : ''}${barreAdmission !== null ? `, barre ${barreAdmission.toFixed(2)}/100` : ''}).`,
+    };
+
+    const promotedProfileById = new Map<string, AdmissionCandidateProfile>();
+    db.admissionProfiles.forEach((p) => promotedProfileById.set(p.id, p));
+    const admittedCandIds = new Set(admittedCohortApps.map((a) => a.candidatId));
+
+    setDb((prev) => {
+      let nextUsers = prev.users;
+      const nextAuditLogs = [...prev.auditLogs];
+      const nextNotifications = [...prev.notifications];
+
+      for (const candId of admittedCandIds) {
+        const prof = promotedProfileById.get(candId);
+        const appRef = admittedCohortApps.find((a) => a.candidatId === candId);
+        if (!prof || !appRef) continue;
+        const matched = nextUsers.find(
+          (u) =>
+            (u.role === 'CANDIDAT' || u.role === 'ETUDIANT') &&
+            ((prof.userId && u.id === prof.userId) ||
+              (prof.email && u.email.toLowerCase() === prof.email.toLowerCase()))
+        );
+        if (!matched) continue;
+        const nextAdmitted = Array.from(new Set([...(matched.admittedEntities || []), entityId]));
+        const wasCandidate = matched.role === 'CANDIDAT';
+        nextUsers = nextUsers.map((u) =>
+          u.id === matched.id
+            ? {
+                ...u,
+                role: 'ETUDIANT',
+                entityId: !u.entityId || u.entityId === 'AUCUNE' ? entityId : u.entityId,
+                admittedEntities: nextAdmitted,
+                telephone: u.telephone || prof.telephone || '',
+                titrePoste: wasCandidate ? 'Étudiant admis' : u.titrePoste,
+                departement: wasCandidate ? appRef.optionNom || entityId : u.departement,
+              }
+            : u
+        );
+        if (wasCandidate) {
+          nextAuditLogs.unshift({
+            id: `AUD-PROMO-${Date.now()}-${candId}`,
+            horodatage: stamped,
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId,
+            module: 'admissions',
+            action: 'Promotion automatique Candidat -> Étudiant après publication classement',
+            cible: `${matched.nomComplet} (#${appRef.numeroDossier})`,
+            niveau: 'SENSIBLE',
+          });
+          nextNotifications.unshift({
+            id: `NTF-PROMO-${Date.now()}-${candId}`,
+            titre: `Admission confirmée — ${cfg.sigle}`,
+            message: `Félicitations ! Vous êtes retenu(e) au classement officiel du concours ${cfg.sigle} (${appRef.resultat?.rang || '—'}e sur ${appRef.resultat?.totalClasses || '—'}).`,
+            date: stamped.slice(0, 10),
+            lue: false,
+            entityId,
+            moduleCible: 'dashboard',
+            type: 'SUCCES',
+          });
+        }
+      }
+
+      return {
+        ...prev,
+        users: nextUsers,
+        auditLogs: nextAuditLogs,
+        notifications: nextNotifications,
+        admissionApplications: rankedApps,
+        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+      };
+    });
+
+    pushToast({
+      titre: `Liste officielle publiée (${cfg.sigle})`,
+      message: `${admittedCohortApps.length} admis sur ${cohortApps.length} classés${exAequoCount > 0 ? ` (dont ${exAequoCount} ex æquo)` : ''}.`,
+      type: 'SUCCES',
+    });
+
+    return {
+      ok: true,
+      message: 'Liste officielle publiée.',
+      publishedCount: cohortApps.length,
+      admittedCount: admittedCohortApps.length,
+      exAequoCount,
+      barreAdmission,
+    };
+  };
+
   const deleteAdmissionApplication: GP7ContextValue['deleteAdmissionApplication'] = async (
     applicationId
   ) => {
@@ -4440,25 +4826,34 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       details: `Suppression du dossier #${app.numeroDossier} (${app.optionNom}).`,
     };
 
-    setDb((prev) => ({
-      ...prev,
-      admissionApplications: prev.admissionApplications.filter((a) => a.id !== applicationId),
-      admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: currentUser.nomComplet,
-          role: activeRole,
-          entityId: app.entityId,
-          module: 'admissions',
-          action: 'Suppression dossier concours admission',
-          cible: `#${app.numeroDossier}`,
-          niveau: 'CRITIQUE',
-        },
-        ...prev.auditLogs,
-      ],
-    }));
+    setDb((prev) => {
+      const remaining = prev.admissionApplications.filter((a) => a.id !== applicationId);
+      const ranked = computeCohortAdmissionRanking({
+        applications: remaining,
+        entityConfigs: prev.entityConfigs,
+        targetEntityId: app.entityId,
+        targetCampaign: app.anneeAcademique,
+      }).applications;
+      return {
+        ...prev,
+        admissionApplications: ranked,
+        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: app.entityId,
+            module: 'admissions',
+            action: 'Suppression dossier concours admission',
+            cible: `#${app.numeroDossier}`,
+            niveau: 'CRITIQUE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
 
     pushToast({
       titre: `Dossier #${app.numeroDossier} supprimé`,
@@ -4493,28 +4888,54 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (IS_BACKEND_API_MODE) {
       try {
         await saveAdmissionResultApi(applicationId, epreuves, publie);
+        await hydrateAdmissionsFromApi();
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
     }
 
-    const totalCoef = epreuves.reduce((acc, e) => acc + e.coefficient, 0);
-    const weighted = epreuves.reduce(
-      (acc, e) => acc + (e.note / e.bareme) * 100 * e.coefficient,
-      0
+    const moyenne = computeExamWeightedAverage(epreuves);
+    const stamped = nowStamp();
+    const tempApps = db.admissionApplications.map((a) =>
+      a.id === applicationId
+        ? {
+            ...a,
+            resultat: {
+              moyenne,
+              admis: false,
+              publie,
+              datePublication: publie ? a.resultat?.datePublication || stamped : undefined,
+              statutClassement: (publie && a.resultat?.statutClassement === 'OFFICIEL'
+                ? 'OFFICIEL'
+                : 'PROVISOIRE') as 'PROVISOIRE' | 'OFFICIEL',
+              epreuves,
+            },
+          }
+        : a
     );
-    const moyenne = Math.round((weighted / totalCoef) * 100) / 100;
-    const admis = moyenne >= ADMISSION_PASS_THRESHOLD;
+    const rankedApps = computeCohortAdmissionRanking({
+      applications: tempApps,
+      entityConfigs: db.entityConfigs,
+      targetEntityId: app.entityId,
+      targetCampaign: app.anneeAcademique,
+    }).applications;
+
+    const updatedApp = rankedApps.find((a) => a.id === applicationId);
+    const admis = Boolean(updatedApp?.resultat?.admis);
+    const rang = updatedApp?.resultat?.rang;
+    const totalClasses = updatedApp?.resultat?.totalClasses;
+    const barreAdmission = updatedApp?.resultat?.barreAdmission;
+    const retenuParExAequo = Boolean(updatedApp?.resultat?.retenuParExAequo);
     const isUpdate = Boolean(app.resultat);
 
     const admAudit: AdmissionAuditEntry = {
       id: `ADMAUD-${Date.now()}`,
-      horodatage: nowStamp(),
+      horodatage: stamped,
       utilisateur: currentUser.nomComplet,
       entityId: app.entityId,
       numeroDossier: app.numeroDossier,
       action: isUpdate ? 'MODIF_RESULTAT' : 'CREATION_RESULTAT',
-      details: `Moyenne ${moyenne.toFixed(2)}/100 · ${admis ? 'ADMIS' : 'AJOURNÉ'} · ${publie ? 'Publié' : 'Brouillon'}.`,
+      details: `Moyenne ${moyenne.toFixed(2)}/100${rang ? ` · Rang ${rang}/${totalClasses}` : ''}${barreAdmission !== undefined ? ` · Barre ${barreAdmission.toFixed(2)}/100` : ''}${retenuParExAequo ? ' · Ex æquo' : ''} · ${admis ? 'ADMIS' : 'ÉCHOUÉ'} · ${publie ? 'Publié' : 'Brouillon'}.`,
     };
 
     const shouldPromote = Boolean(publie && admis);
@@ -4529,88 +4950,98 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         )
       : undefined;
 
-    setDb((prev) => {
-      let nextUsers = prev.users;
-      let nextAuditLogs = prev.auditLogs;
-      let nextNotifications = prev.notifications;
+    if (!IS_BACKEND_API_MODE) {
+      setDb((prev) => {
+        let nextUsers = prev.users;
+        let nextAuditLogs = prev.auditLogs;
+        let nextNotifications = prev.notifications;
 
-      if (shouldPromote && matchedCandUser) {
-        const nextAdmitted = Array.from(
-          new Set([...(matchedCandUser.admittedEntities || []), app.entityId])
-        );
-        const wasCandidate = matchedCandUser.role === 'CANDIDAT';
-        const nextEntityId =
-          !matchedCandUser.entityId || matchedCandUser.entityId === 'AUCUNE'
-            ? app.entityId
-            : matchedCandUser.entityId;
+        if (shouldPromote && matchedCandUser) {
+          const nextAdmitted = Array.from(
+            new Set([...(matchedCandUser.admittedEntities || []), app.entityId])
+          );
+          const wasCandidate = matchedCandUser.role === 'CANDIDAT';
+          const nextEntityId =
+            !matchedCandUser.entityId || matchedCandUser.entityId === 'AUCUNE'
+              ? app.entityId
+              : matchedCandUser.entityId;
 
-        nextUsers = prev.users.map((u) =>
-          u.id === matchedCandUser.id
-            ? {
-                ...u,
-                role: 'ETUDIANT',
-                entityId: nextEntityId,
-                admittedEntities: nextAdmitted,
-                telephone: u.telephone || candProfile?.telephone || '',
-                titrePoste: wasCandidate ? 'Étudiant admis' : u.titrePoste,
-                departement: wasCandidate ? app.optionNom || app.entityId : u.departement,
-              }
-            : u
-        );
+          nextUsers = prev.users.map((u) =>
+            u.id === matchedCandUser.id
+              ? {
+                  ...u,
+                  role: 'ETUDIANT',
+                  entityId: nextEntityId,
+                  admittedEntities: nextAdmitted,
+                  telephone: u.telephone || candProfile?.telephone || '',
+                  titrePoste: wasCandidate ? 'Étudiant admis' : u.titrePoste,
+                  departement: wasCandidate ? app.optionNom || app.entityId : u.departement,
+                }
+              : u
+          );
 
-        if (wasCandidate) {
-          nextAuditLogs = [
-            {
-              id: `AUD-PROMO-${Date.now()}`,
-              horodatage: nowStamp(),
-              utilisateur: currentUser.nomComplet,
-              role: currentUser.role,
-              entityId: app.entityId,
-              module: 'admissions',
-              action: 'Promotion automatique Candidat -> Étudiant après réussite concours',
-              cible: `${matchedCandUser.nomComplet} (#${app.numeroDossier})`,
-              niveau: 'SENSIBLE',
-            },
-            ...prev.auditLogs,
-          ];
-          nextNotifications = [
-            {
-              id: `NTF-PROMO-${Date.now()}`,
-              titre: `Admission confirmée — ${app.entityId}`,
-              message: `Félicitations ! Suite à votre réussite au concours (${moyenne.toFixed(2)}/100), votre compte est maintenant rattaché à ${app.entityId} avec accès étudiant.`,
-              date: nowStamp().slice(0, 10),
-              lue: false,
-              entityId: app.entityId,
-              moduleCible: 'dashboard',
-              type: 'SUCCES',
-            },
-            ...prev.notifications,
-          ];
+          if (wasCandidate) {
+            nextAuditLogs = [
+              {
+                id: `AUD-PROMO-${Date.now()}`,
+                horodatage: stamped,
+                utilisateur: currentUser.nomComplet,
+                role: currentUser.role,
+                entityId: app.entityId,
+                module: 'admissions',
+                action: 'Promotion automatique Candidat -> Étudiant après réussite concours',
+                cible: `${matchedCandUser.nomComplet} (#${app.numeroDossier})`,
+                niveau: 'SENSIBLE',
+              },
+              ...prev.auditLogs,
+            ];
+            nextNotifications = [
+              {
+                id: `NTF-PROMO-${Date.now()}`,
+                titre: `Admission confirmée — ${app.entityId}`,
+                message: `Félicitations ! Suite à votre classement au concours (${moyenne.toFixed(2)}/100${rang ? `, ${rang}e/${totalClasses}` : ''}), votre compte est rattaché à ${app.entityId} avec accès étudiant.`,
+                date: stamped.slice(0, 10),
+                lue: false,
+                entityId: app.entityId,
+                moduleCible: 'dashboard',
+                type: 'SUCCES',
+              },
+              ...prev.notifications,
+            ];
+          }
         }
-      }
 
-      return {
-        ...prev,
-        users: nextUsers,
-        auditLogs: nextAuditLogs,
-        notifications: nextNotifications,
-        admissionApplications: prev.admissionApplications.map((a) =>
-          a.id === applicationId
-            ? {
-                ...a,
-                resultat: {
-                  moyenne,
-                  admis,
-                  publie,
-                  datePublication: publie ? nowStamp() : undefined,
-                  epreuves,
-                },
-              }
-            : a
-        ),
-        admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
-      };
-    });
+        const recomputedPrev = computeCohortAdmissionRanking({
+          applications: prev.admissionApplications.map((a) =>
+            a.id === applicationId
+              ? {
+                  ...a,
+                  resultat: {
+                    moyenne,
+                    admis: false,
+                    publie,
+                    datePublication: publie ? a.resultat?.datePublication || stamped : undefined,
+                    statutClassement: publie && a.resultat?.statutClassement === 'OFFICIEL' ? 'OFFICIEL' : 'PROVISOIRE',
+                    epreuves,
+                  },
+                }
+              : a
+          ),
+          entityConfigs: prev.entityConfigs,
+          targetEntityId: app.entityId,
+          targetCampaign: app.anneeAcademique,
+        }).applications;
+
+        return {
+          ...prev,
+          users: nextUsers,
+          auditLogs: nextAuditLogs,
+          notifications: nextNotifications,
+          admissionApplications: recomputedPrev,
+          admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
+        };
+      });
+    }
 
     if (shouldPromote && matchedCandUser && matchedCandUser.id === activeUserId) {
       setActiveRole('ETUDIANT');
@@ -4621,7 +5052,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     pushToast({
       titre: publie ? 'Résultat de concours publié' : 'Notes concours enregistrées',
-      message: `#${app.numeroDossier} — Moyenne ${moyenne.toFixed(2)}/100 (${admis ? 'Admis' : 'Non admis'})`,
+      message: `#${app.numeroDossier} — ${moyenne.toFixed(2)}/100${rang ? ` (${rang}e/${totalClasses})` : ''} · ${admis ? (retenuParExAequo ? 'Admis (ex æquo)' : 'Admis') : 'Échoué'}`,
       type: admis ? 'SUCCES' : 'INFO',
     });
     return { ok: true, message: 'Résultat enregistré.' };
@@ -4661,7 +5092,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const linkedStudentIds = db.admissionApplications
       .filter((a) => a.candidatId === app.candidatId && a.studentIdGP7)
       .map((a) => a.studentIdGP7!);
-    const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+    const { blockingTracks, sameEntitySameCampaignTracks } = findCampaignAdmissionConflicts(db.students, {
       nif: cand.nif,
       ninu: cand.ninu,
       email: cand.email,
@@ -4672,7 +5103,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
     if (blockingTracks.length > 0) {
       const activeSummary = formatStudentTracksSummary(blockingTracks);
-      const blockedMsg = `Immatriculation bloquée : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Tant que ses dossiers d'une campagne antérieure ne sont pas clôturés (Dossier fermé, Abandon ou Diplômé), une nouvelle immatriculation à ${app.entityId} (${app.anneeAcademique}) est interdite.`;
+      const blockedMsg =
+        sameEntitySameCampaignTracks.length > 0
+          ? `Immatriculation bloquée : un candidat ne peut pas posséder deux immatriculations dans la même entité (${app.entityId}) pour une même campagne (${app.anneeAcademique}) — dossier existant : ${formatStudentTracksSummary(sameEntitySameCampaignTracks)}.`
+          : `Immatriculation bloquée : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Tant que ses dossiers d'une campagne antérieure ne sont pas clôturés (Dossier fermé, Abandon ou Diplômé), une nouvelle immatriculation à ${app.entityId} (${app.anneeAcademique}) est interdite.`;
       setDb((prev) => ({
         ...prev,
         admissionAuditLogs: [
@@ -4718,7 +5152,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         }));
         pushToast({
           titre: 'Candidat immatriculé dans GP7 (API)',
-          message: `Code attribué : ${res.code_etudiant}`,
+          message:
+            res.carried_over_count && res.carried_over_count > 0
+              ? `Code attribué : ${res.code_etudiant} · ${res.carried_over_count} matière(s) propédeutique(s) reportée(s).`
+              : `Code attribué : ${res.code_etudiant}`,
           type: 'SUCCES',
         });
         return { ok: true, message: `Immatriculé : ${res.code_etudiant}` };
@@ -4777,6 +5214,43 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       dateEntree: nowStamp().slice(0, 10),
     };
 
+    const targetCampaignNorm = normalizeCampaignYear(app.anneeAcademique);
+    const targetPeriod =
+      db.periods.find(
+        (p) =>
+          p.entityId === app.entityId &&
+          p.statut === 'EN_COURS' &&
+          normalizeCampaignYear(p.anneeAcademique) === targetCampaignNorm
+      ) ||
+      db.periods.find((p) => p.entityId === app.entityId && p.statut === 'EN_COURS') ||
+      db.periods.find((p) => p.entityId === app.entityId);
+
+    const carryoverItems = findEligiblePreparatoryCarryoverGrades({
+      students: db.students,
+      grades: db.grades,
+      courses: db.courses,
+      programs: db.programs,
+      identity: {
+        nif: cand.nif,
+        ninu: cand.ninu,
+        email: cand.email,
+        linkedStudentIds,
+        excludeStudentId: newStudent.id,
+        entityId: app.entityId,
+        targetCampaign: app.anneeAcademique,
+        seuilSucces: db.entityConfigs[app.entityId]?.seuilSucces,
+      },
+    });
+    const carriedOverGrades = buildCarriedOverGradeRecords({
+      items: carryoverItems,
+      newStudent,
+      targetPeriodId: targetPeriod?.id,
+      dateSaisie: nowStamp().slice(0, 10),
+      timestamp: nowStamp(),
+      saisiPar: currentUser.nomComplet,
+      actorRole: activeRole,
+    });
+
     const bridgeRef = `ADM-${yearPrefix}-${app.entityId}-${app.numeroDossier}`;
     const admAudit: AdmissionAuditEntry = {
       id: `ADMAUD-${Date.now()}`,
@@ -4785,7 +5259,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       entityId: app.entityId,
       numeroDossier: app.numeroDossier,
       action: 'IMMATRICULATION',
-      details: `Immatriculé dans GP7 sous le code ${codeEtudiant} (${matchedProgram.nom}).`,
+      details:
+        carriedOverGrades.length > 0
+          ? `Immatriculé dans GP7 sous le code ${codeEtudiant} (${matchedProgram.nom}) · Report propédeutique UEH : ${carriedOverGrades.length} matière(s) conservée(s) (${carryoverItems.map((x) => `${x.course.code} ${x.sourceGrade.moyenneCours.toFixed(1)}`).join(', ')}).`
+          : `Immatriculé dans GP7 sous le code ${codeEtudiant} (${matchedProgram.nom}).`,
     };
 
     const matchedCandUser = db.users.find(
@@ -4798,6 +5275,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     setDb((prev) => ({
       ...prev,
       students: [newStudent, ...prev.students],
+      grades: [...carriedOverGrades, ...prev.grades],
       users: matchedCandUser
         ? prev.users.map((u) =>
             u.id === matchedCandUser.id
@@ -4848,6 +5326,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           ],
       admissionAuditLogs: [admAudit, ...prev.admissionAuditLogs],
       auditLogs: [
+        ...(carriedOverGrades.length > 0
+          ? [
+              {
+                id: `AUD-REP-${Date.now()}`,
+                horodatage: nowStamp(),
+                utilisateur: currentUser.nomComplet,
+                role: activeRole,
+                entityId: app.entityId,
+                module: 'admissions' as const,
+                action: 'Report propédeutique UEH lors de la réimmatriculation',
+                cible: `#${app.numeroDossier} -> ${codeEtudiant} (${carriedOverGrades.length} matière(s))`,
+                apres: carryoverItems
+                  .map((x) => `${x.course.code} (${x.sourceGrade.moyenneCours.toFixed(2)})`)
+                  .join(', '),
+                niveau: 'SENSIBLE' as const,
+              },
+            ]
+          : []),
         {
           id: `AUD-${Date.now()}`,
           horodatage: nowStamp(),
@@ -4865,7 +5361,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     pushToast({
       titre: 'Candidat immatriculé dans GP7',
-      message: `Code attribué : ${codeEtudiant}`,
+      message:
+        carriedOverGrades.length > 0
+          ? `Code attribué : ${codeEtudiant} · ${carriedOverGrades.length} note(s) propédeutique(s) réussie(s) reportée(s) automatiquement.`
+          : `Code attribué : ${codeEtudiant}`,
       type: 'SUCCES',
     });
     return { ok: true, student: newStudent, message: `Immatriculé : ${codeEtudiant}` };
@@ -7660,6 +8159,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         deleteAdmissionRoom,
         toggleEntityAdmissionOpen,
         updateEntityAdmissionOptions,
+        updateEntityAdmissionCriteria,
+        publishAdmissionRankingList,
         saveAdmissionResult,
         immatriculateFromAdmission,
         addManualStudent,

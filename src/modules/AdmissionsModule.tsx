@@ -14,6 +14,8 @@ import {
   FilePlus2,
   FileText,
   History,
+  LayoutGrid,
+  ListOrdered,
   Lock,
   MailCheck,
   Plus,
@@ -21,6 +23,7 @@ import {
   Save,
   Search,
   Send,
+  ShieldCheck,
   Sliders,
   Trash2,
   Unlock,
@@ -32,7 +35,6 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import {
   ADMISSION_MAX_CANDIDATURES,
-  ADMISSION_PASS_THRESHOLD,
   evaluateAdmissionProfileCompleteness,
   getAdmissionOptionsForEntity,
   getAdmissionSubjectsForEntity,
@@ -49,6 +51,7 @@ import {
   AdmissionPriorSchool,
   AdmissionShift,
   EntityCode,
+  EntityConfig,
 } from '../types/academic';
 import {
   EmptyState,
@@ -59,11 +62,17 @@ import {
   Stepper,
 } from '../components/ui/CommonUI';
 import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphics';
+import { AdmissionResultBulletin } from '../components/admissions/AdmissionResultBulletin';
 import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
 import {
+  computeCohortAdmissionRanking,
   findCampaignAdmissionConflicts,
+  findEligiblePreparatoryCarryoverGrades,
   formatStudentTracksSummary,
+  normalizeCampaignYear,
+  previewCandidateScoreInCohort,
+  resolveStudentCampaign,
   STUDENT_STATUS_SHORT_LABELS,
 } from '../services/validationHelper';
 
@@ -120,6 +129,8 @@ export const AdmissionsModule: React.FC = () => {
     deleteAdmissionRoom,
     toggleEntityAdmissionOpen,
     updateEntityAdmissionOptions,
+    updateEntityAdmissionCriteria,
+    publishAdmissionRankingList,
     saveAdmissionResult,
     immatriculateFromAdmission,
   } = useGP7();
@@ -164,7 +175,27 @@ export const AdmissionsModule: React.FC = () => {
   const [entityFilter, setEntityFilter] = useState<string>('TOUTES');
   const [yearFilter, setYearFilter] = useState<string>('TOUTES');
   const [auditActionFilter, setAuditActionFilter] = useState<string>('TOUTES');
+  const [resultDecisionFilter, setResultDecisionFilter] = useState<
+    'TOUS' | 'ADMIS' | 'ECHOUE' | 'ATTENTE'
+  >('TOUS');
+  const [resultViewMode, setResultViewMode] = useState<'CLASSEMENT' | 'BULLETINS'>(
+    () => (isStudentRole ? 'BULLETINS' : 'CLASSEMENT')
+  );
   const [newOptionByEntity, setNewOptionByEntity] = useState<Record<string, string>>({});
+  const [criteriaDrafts, setCriteriaDrafts] = useState<
+    Record<
+      string,
+      {
+        quotaPlacesAdmission: number;
+        seuilMinimalAdmission: number;
+        notePlancherEpreuveAdmission: number;
+        quotasOptionsAdmission: Record<string, number>;
+      }
+    >
+  >({});
+  const [expandedOptionQuotas, setExpandedOptionQuotas] = useState<Record<string, boolean>>({});
+  const [savingCriteriaEntityId, setSavingCriteriaEntityId] = useState<string | null>(null);
+  const [publishingPoolKey, setPublishingPoolKey] = useState<string | null>(null);
 
   // Modales & sélection courante
   const [inspectAppId, setInspectAppId] = useState<string | null>(null);
@@ -191,6 +222,14 @@ export const AdmissionsModule: React.FC = () => {
   const [resultScores, setResultScores] = useState<AdmissionExamSubjectScore[]>([]);
   const [resultPublished, setResultPublished] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState('');
+
+  const getCriteriaDraft = (cfg: EntityConfig) =>
+    criteriaDrafts[cfg.id] || {
+      quotaPlacesAdmission: cfg.quotaPlacesAdmission ?? 60,
+      seuilMinimalAdmission: cfg.seuilMinimalAdmission ?? 0,
+      notePlancherEpreuveAdmission: cfg.notePlancherEpreuveAdmission ?? 0,
+      quotasOptionsAdmission: cfg.quotasOptionsAdmission ? { ...cfg.quotasOptionsAdmission } : {},
+    };
 
   // Années académiques disponibles
   const availableAcademicYears = useMemo(() => {
@@ -433,21 +472,58 @@ export const AdmissionsModule: React.FC = () => {
       ? selectedEntityCfg.horairesAdmission
       : ['AM', 'PM'];
 
-  const candidateAppliedEntityIds = useMemo(
-    () =>
+  const selectedCandidateTracks = useMemo(() => {
+    const linkedStudentIds =
       selectedCandidatId === '__NEW__'
-        ? new Set<EntityCode>()
-        : new Set(
-            db.admissionApplications
-              .filter(
-                (a) =>
-                  a.candidatId === selectedCandidatId &&
-                  a.anneeAcademique === appForm.anneeAcademique
-              )
-              .map((a) => a.entityId)
-          ),
-    [db.admissionApplications, selectedCandidatId, appForm.anneeAcademique]
-  );
+        ? []
+        : db.admissionApplications
+            .filter((a) => a.candidatId === selectedCandidatId && a.studentIdGP7)
+            .map((a) => a.studentIdGP7!);
+    return findCampaignAdmissionConflicts(db.students, {
+      nif: profileForm.nif,
+      ninu: profileForm.ninu,
+      email: profileForm.email,
+      linkedStudentIds,
+      targetEntityId: appForm.entityId,
+      targetCampaign: appForm.anneeAcademique,
+    });
+  }, [
+    db.students,
+    db.admissionApplications,
+    selectedCandidatId,
+    profileForm.nif,
+    profileForm.ninu,
+    profileForm.email,
+    appForm.entityId,
+    appForm.anneeAcademique,
+  ]);
+
+  const candidateAppliedEntityIds = useMemo(() => {
+    const ids = new Set<EntityCode>();
+    if (selectedCandidatId !== '__NEW__') {
+      db.admissionApplications
+        .filter(
+          (a) =>
+            a.candidatId === selectedCandidatId &&
+            a.anneeAcademique === appForm.anneeAcademique
+        )
+        .forEach((a) => ids.add(a.entityId));
+    }
+    const targetCamp = normalizeCampaignYear(appForm.anneeAcademique);
+    if (targetCamp) {
+      selectedCandidateTracks.allTracks.forEach((trk) => {
+        if (resolveStudentCampaign(trk) === targetCamp) {
+          ids.add(trk.entityId);
+        }
+      });
+    }
+    return ids;
+  }, [
+    db.admissionApplications,
+    selectedCandidatId,
+    appForm.anneeAcademique,
+    selectedCandidateTracks.allTracks,
+  ]);
 
   const availableEntitiesForCandidate = useMemo(
     () =>
@@ -503,32 +579,6 @@ export const AdmissionsModule: React.FC = () => {
           ).length,
     [db.admissionApplications, selectedCandidatId, appForm.anneeAcademique]
   );
-
-  const selectedCandidateTracks = useMemo(() => {
-    const linkedStudentIds =
-      selectedCandidatId === '__NEW__'
-        ? []
-        : db.admissionApplications
-            .filter((a) => a.candidatId === selectedCandidatId && a.studentIdGP7)
-            .map((a) => a.studentIdGP7!);
-    return findCampaignAdmissionConflicts(db.students, {
-      nif: profileForm.nif,
-      ninu: profileForm.ninu,
-      email: profileForm.email,
-      linkedStudentIds,
-      targetEntityId: appForm.entityId,
-      targetCampaign: appForm.anneeAcademique,
-    });
-  }, [
-    db.students,
-    db.admissionApplications,
-    selectedCandidatId,
-    profileForm.nif,
-    profileForm.ninu,
-    profileForm.email,
-    appForm.entityId,
-    appForm.anneeAcademique,
-  ]);
 
   const candidateDrafts = useMemo(
     () =>
@@ -763,18 +813,27 @@ export const AdmissionsModule: React.FC = () => {
   }, [resultScores]);
 
   const liveWeightedPreview = useMemo(() => {
-    if (resultScores.length === 0) return { moyenne: 0, admis: false };
-    const totalCoef = resultScores.reduce((acc, e) => acc + (Number(e.coefficient) || 0), 0);
-    if (totalCoef <= 0) return { moyenne: 0, admis: false };
-    const weighted = resultScores.reduce((acc, e) => {
-      const bareme = Number(e.bareme) > 0 ? Number(e.bareme) : 100;
-      const note = Number(e.note) || 0;
-      const coef = Number(e.coefficient) || 1;
-      return acc + (note / bareme) * 100 * coef;
-    }, 0);
-    const moyenne = Math.round((weighted / totalCoef) * 100) / 100;
-    return { moyenne, admis: moyenne >= ADMISSION_PASS_THRESHOLD };
-  }, [resultScores]);
+    if (!resultEditorApp || resultScores.length === 0) {
+      return {
+        moyenne: 0,
+        admis: false,
+        rang: undefined as number | undefined,
+        totalClasses: 0,
+        quota: resultEditorApp
+          ? db.entityConfigs[resultEditorApp.entityId]?.quotaPlacesAdmission ?? 60
+          : 60,
+        barreAdmission: null as number | null,
+        retenuParExAequo: false,
+        motifNonAdmission: undefined as string | undefined,
+      };
+    }
+    return previewCandidateScoreInCohort({
+      applications: db.admissionApplications,
+      entityConfigs: db.entityConfigs,
+      targetApp: resultEditorApp,
+      draftEpreuves: resultScores,
+    });
+  }, [db.admissionApplications, db.entityConfigs, resultEditorApp, resultScores]);
 
   const inspectedApp = useMemo(
     () => db.admissionApplications.find((a) => a.id === inspectAppId) || null,
@@ -837,9 +896,9 @@ export const AdmissionsModule: React.FC = () => {
           icon={<CheckCircle2 className="h-4 w-4" />}
         />
         <KpiCard
-          label="Candidats admis (≥ 65 %)"
+          label="Candidats admis (quota)"
           value={scopeMetrics.admis}
-          subtext="Prêts pour immatriculation GP7"
+          subtext="Classés dans les places ouvertes"
           icon={<Award className="h-4 w-4" />}
         />
       </div>
@@ -2500,154 +2559,478 @@ export const AdmissionsModule: React.FC = () => {
       {/* =================================================================== */}
       {/* ONGLET 3 : RÉSULTATS DU CONCOURS                                    */}
       {/* =================================================================== */}
-      {tab === 'resultats' && (
-        <div className="space-y-4">
-          {scopedApplications.filter((a) =>
-            isStudentRole ? Boolean(a.resultat?.publie) : a.statut === 'VALIDE' || Boolean(a.resultat)
-          ).length === 0 ? (
-            <EmptyState
-              icon={<Award className="h-6 w-6" />}
-              title="Aucun résultat de concours disponible"
-              description={
-                isStudentRole
-                  ? 'Vos résultats de concours apparaîtront ici dès leur publication officielle par le décanat de votre entité.'
-                  : 'Validez les dossiers candidats pour saisir et publier leurs notes par épreuve.'
-              }
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {scopedApplications
-                .filter((a) =>
-                  isStudentRole
-                    ? Boolean(a.resultat?.publie)
-                    : a.statut === 'VALIDE' || Boolean(a.resultat)
-                )
-                .map((app) => {
-                  const cand = profilesById[app.candidatId];
-                  const res = app.resultat;
-                  const canEditResult =
-                    isStaffManager &&
-                    (activeScope === 'DREG' || activeScope === app.entityId);
+      {tab === 'resultats' && (() => {
+        const cohortRanking = computeCohortAdmissionRanking({
+          applications: db.admissionApplications,
+          entityConfigs: db.entityConfigs,
+          targetEntityId:
+            !isStudentRole && activeScope !== 'DREG'
+              ? activeScope
+              : !isStudentRole && entityFilter !== 'TOUTES'
+                ? entityFilter
+                : undefined,
+          targetCampaign: yearFilter !== 'TOUTES' ? yearFilter : undefined,
+        });
 
+        const rankedMap = new Map(cohortRanking.applications.map((a) => [a.id, a]));
+        const scopedWithRanking = scopedApplications.map((a) => rankedMap.get(a.id) || a);
+
+        const resultApps = scopedWithRanking.filter((a) =>
+          isStudentRole ? Boolean(a.resultat?.publie) : a.statut === 'VALIDE' || Boolean(a.resultat)
+        );
+        const filteredResultApps = resultApps
+          .filter((a) => {
+            if (resultDecisionFilter === 'ADMIS') return Boolean(a.resultat?.admis);
+            if (resultDecisionFilter === 'ECHOUE') return Boolean(a.resultat && !a.resultat.admis);
+            if (resultDecisionFilter === 'ATTENTE') return !a.resultat;
+            return true;
+          })
+          .sort((a, b) => {
+            const ra = a.resultat?.rang ?? Number.MAX_SAFE_INTEGER;
+            const rb = b.resultat?.rang ?? Number.MAX_SAFE_INTEGER;
+            if (ra !== rb) return ra - rb;
+            const ma = a.resultat?.moyenne ?? -1;
+            const mb = b.resultat?.moyenne ?? -1;
+            if (mb !== ma) return mb - ma;
+            return a.numeroDossier.localeCompare(b.numeroDossier, 'fr');
+          });
+
+        const activeSummaries = Object.values(cohortRanking.summaries).filter((s) =>
+          resultApps.some(
+            (a) =>
+              a.entityId === s.entityId &&
+              (normalizeCampaignYear(a.anneeAcademique) || a.anneeAcademique) === s.campaign
+          )
+        );
+        const effectiveViewMode = isStudentRole ? 'BULLETINS' : resultViewMode;
+
+        return (
+          <div className="space-y-4">
+            {!isStudentRole && activeSummaries.length > 0 && (
+              <div className="space-y-2.5">
+                {activeSummaries.map((summary) => {
+                  const entCfg = db.entityConfigs[summary.entityId];
+                  const canManagePool =
+                    !isReadOnly &&
+                    isStaffManager &&
+                    (activeScope === 'DREG' || activeScope === summary.entityId);
                   return (
                     <div
-                      key={app.id}
-                      className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]"
+                      key={summary.poolKey}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-white px-4 py-3 text-xs dark:border-slate-800 dark:bg-[#11192C]"
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                         <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono-tabular text-xs font-bold text-[#14307A] dark:text-blue-400">
-                              #{app.numeroDossier}
-                            </span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#334155] dark:bg-slate-800 dark:text-slate-300">
-                              {app.entityId}
-                            </span>
-                            {res && (
-                              <StatusBadge status={res.publie ? 'PUBLIE' : 'BROUILLON'} />
-                            )}
-                          </div>
-                          <h3 className="mt-1 font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                            {cand ? `${cand.prenom} ${cand.nom}` : app.candidatId}
-                          </h3>
-                          <p className="text-xs text-[#64748B] dark:text-slate-400">
-                            {app.optionNom} · {app.horaire} ·{' '}
-                            {app.salleNom || 'Salle non affectée'}
-                          </p>
+                          <span className="font-display font-bold text-[#14307A] dark:text-blue-300">
+                            {entCfg?.sigle || summary.entityId}
+                          </span>
+                          <span className="ml-1.5 font-mono-tabular text-[#64748B] dark:text-slate-400">
+                            · {summary.campaign}
+                            {summary.optionFilter ? ` · ${summary.optionFilter}` : ''}
+                          </span>
                         </div>
 
-                        {res ? (
-                          <div className="text-right">
-                            <div
-                              className={`font-display text-xl font-extrabold tabular-nums ${
-                                res.admis
-                                  ? 'text-[#0E9F6E] dark:text-emerald-400'
-                                  : 'text-[#C8102E] dark:text-rose-400'
-                              }`}
-                            >
-                              {res.moyenne.toFixed(2)}/100
-                            </div>
-                            <div
-                              className={`text-[11px] font-bold uppercase ${
-                                res.admis
-                                  ? 'text-[#0E9F6E] dark:text-emerald-400'
-                                  : 'text-[#C8102E] dark:text-rose-400'
-                              }`}
-                            >
-                              {res.admis ? 'Admis(e)' : 'Ajourné(e)'}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                            Notes non saisies
+                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                          <span className="font-mono-tabular text-[#334155] dark:text-slate-300">
+                            Quota : <strong className="text-[#0F172A] dark:text-white">{summary.quota}</strong> places
                           </span>
-                        )}
+                          <span className="font-mono-tabular text-[#334155] dark:text-slate-300">
+                            Classés : <strong className="text-[#0F172A] dark:text-white">{summary.totalClasses}</strong>
+                          </span>
+                          <span className="font-mono-tabular text-[#0E9F6E] dark:text-emerald-400">
+                            Admis : <strong>{summary.totalAdmis}</strong>
+                            {summary.exAequoRetenus > 0 && (
+                              <span className="ml-1 text-[#14307A] dark:text-blue-300">
+                                (+{summary.exAequoRetenus} ex æquo)
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono-tabular text-[#14307A] dark:text-blue-300">
+                            Barre dynamique :{' '}
+                            <strong>
+                              {summary.barreAdmission !== null
+                                ? `${summary.barreAdmission.toFixed(2)}/100`
+                                : '—'}
+                            </strong>
+                          </span>
+                          {summary.seuilMinimal > 0 && (
+                            <span className="font-mono-tabular text-[#64748B] dark:text-slate-400">
+                              Min. moy. : {summary.seuilMinimal.toFixed(1)}/100
+                            </span>
+                          )}
+                          {summary.notePlancherEpreuve > 0 && (
+                            <span className="font-mono-tabular text-[#64748B] dark:text-slate-400">
+                              Plancher épr. : {summary.notePlancherEpreuve.toFixed(1)}/100
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      {res && res.epreuves.length > 0 && (() => {
-                        const totalObtained = res.epreuves.reduce(
-                          (acc, ep) =>
-                            acc + ((Number(ep.note) || 0) / (Number(ep.bareme) || 100)) * 100 * (Number(ep.coefficient) || 1),
-                          0
-                        );
-                        const totalPossible = res.epreuves.reduce(
-                          (acc, ep) => acc + 100 * (Number(ep.coefficient) || 1),
-                          0
-                        );
-                        return (
-                          <div className="mt-3 space-y-1.5 border-t border-[#E3E8EF] pt-3 text-xs dark:border-slate-800">
-                            {res.epreuves.map((ep) => (
-                              <div
-                                key={ep.id}
-                                className="flex items-center justify-between text-[#475569] dark:text-slate-300"
-                              >
-                                <span className="truncate pr-2">
-                                  {ep.matiere} (coef. {ep.coefficient})
-                                </span>
-                                <span className="font-mono-tabular shrink-0 font-semibold text-[#0F172A] dark:text-white">
-                                  {ep.note} / {ep.bareme}
-                                </span>
-                              </div>
-                            ))}
-                            <div className="flex items-center justify-between border-t border-dashed border-[#E3E8EF] pt-2 text-[11px] font-bold text-[#14307A] dark:border-slate-800 dark:text-blue-300">
-                              <span>Total pondéré</span>
-                              <span className="font-mono-tabular">
-                                {totalObtained.toFixed(1)} / {totalPossible}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
-                        {res && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                            summary.isOfficial
+                              ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'bg-amber-50 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300'
+                          }`}
+                        >
+                          {summary.isOfficial ? 'Liste officielle publiée' : 'Classement provisoire'}
+                        </span>
+                        {canManagePool && summary.totalClasses > 0 && (
                           <button
                             type="button"
-                            onClick={() => setReceiptApp({ app, mode: 'RESULTAT' })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            disabled={publishingPoolKey === summary.poolKey}
+                            onClick={async () => {
+                              setPublishingPoolKey(summary.poolKey);
+                              try {
+                                const res = await publishAdmissionRankingList(
+                                  summary.entityId,
+                                  summary.campaign,
+                                  summary.optionFilter
+                                );
+                                if (!res.ok) {
+                                  pushToast({
+                                    titre: 'Publication impossible',
+                                    message: res.message,
+                                    type: 'ERREUR',
+                                  });
+                                }
+                              } finally {
+                                setPublishingPoolKey(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] disabled:opacity-50 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
                           >
-                            <Printer className="h-3.5 w-3.5" />
-                            Ticket A4 Résultat
-                          </button>
-                        )}
-                        {canEditResult && (
-                          <button
-                            type="button"
-                            onClick={() => openResultEditor(app)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
-                          >
-                            <Sliders className="h-3.5 w-3.5" />
-                            {res ? 'Modifier les notes' : 'Saisir les notes'}
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {summary.isOfficial
+                              ? 'Actualiser la liste officielle'
+                              : 'Arrêter & publier la liste officielle'}
                           </button>
                         )}
                       </div>
                     </div>
                   );
                 })}
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            )}
+
+            {resultApps.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#11192C]">
+                <div className="relative min-w-[220px] flex-1 max-w-sm">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Rechercher un dossier (# dossier, candidat, option)…"
+                    className="w-full rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                {!isStudentRole && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => setResultViewMode('CLASSEMENT')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          effectiveViewMode === 'CLASSEMENT'
+                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
+                        }`}
+                      >
+                        <ListOrdered className="h-3.5 w-3.5" />
+                        Classement par quota
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResultViewMode('BULLETINS')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          effectiveViewMode === 'BULLETINS'
+                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
+                        }`}
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" />
+                        Bulletins individuels
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-900">
+                      {(
+                        [
+                          ['TOUS', `Tous (${resultApps.length})`],
+                          ['ADMIS', `Admis (${resultApps.filter((a) => a.resultat?.admis).length})`],
+                          ['ECHOUE', `Échoués (${resultApps.filter((a) => a.resultat && !a.resultat.admis).length})`],
+                          ['ATTENTE', `Sans notes (${resultApps.filter((a) => !a.resultat).length})`],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setResultDecisionFilter(key)}
+                          className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            resultDecisionFilter === key
+                              ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-800 dark:text-white'
+                              : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {filteredResultApps.length === 0 ? (
+              <EmptyState
+                icon={<Award className="h-6 w-6" />}
+                title="Aucun bulletin de concours disponible"
+                description={
+                  isStudentRole
+                    ? 'Votre bulletin de résultats apparaîtra ici dès sa publication officielle par le décanat de votre entité.'
+                    : resultApps.length > 0
+                      ? 'Aucun dossier ne correspond au filtre sélectionné.'
+                      : 'Validez les dossiers candidats pour saisir et publier leurs notes par épreuve.'
+                }
+              />
+            ) : effectiveViewMode === 'CLASSEMENT' ? (
+              <div className="overflow-hidden rounded-xl border border-[#E3E8EF] bg-white dark:border-slate-800 dark:bg-[#11192C]">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F8FAFC] font-semibold text-[#475569] dark:bg-slate-900 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-3 whitespace-nowrap">Rang</th>
+                        <th className="px-4 py-3 whitespace-nowrap"># Dossier</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Candidat(e)</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Entité &amp; Option</th>
+                        <th className="px-4 py-3 text-right whitespace-nowrap">Moyenne /100</th>
+                        <th className="px-4 py-3 text-right whitespace-nowrap">Quota / Barre</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Décision</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Liste</th>
+                        <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3E8EF] dark:divide-slate-800">
+                      {filteredResultApps.map((app) => {
+                        const cand = profilesById[app.candidatId];
+                        const res = app.resultat;
+                        const canEditResult =
+                          !isReadOnly &&
+                          isStaffManager &&
+                          (activeScope === 'DREG' || activeScope === app.entityId);
+                        return (
+                          <tr
+                            key={app.id}
+                            className={`transition-colors hover:bg-[#F8FAFC] dark:hover:bg-slate-900/40 ${
+                              res?.retenuParExAequo ? 'bg-blue-50/35 dark:bg-blue-950/15' : ''
+                            }`}
+                          >
+                            <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
+                              {res?.rang ? (
+                                <span className="font-bold text-[#0F172A] dark:text-white">
+                                  {res.rang}
+                                  <sup className="text-[10px] font-semibold text-[#64748B]">
+                                    {res.rang === 1 ? 'er' : 'e'}
+                                  </sup>
+                                  <span className="ml-1 text-[11px] font-normal text-[#64748B]">
+                                    / {res.totalClasses || '—'}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="text-[#94A3B8]">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono-tabular font-bold text-[#14307A] dark:text-blue-300 whitespace-nowrap">
+                              #{app.numeroDossier}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-[#0F172A] dark:text-white">
+                                {cand ? `${cand.prenom} ${cand.nom}` : app.candidatId}
+                              </div>
+                              <div className="font-mono-tabular text-[11px] text-[#64748B] dark:text-slate-400">
+                                {cand?.nif || cand?.ninu || '—'}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-[#0F172A] dark:text-slate-200">
+                                {app.entityId} — {app.optionNom}
+                              </div>
+                              <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                                {app.anneeAcademique} · {app.horaire}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono-tabular font-bold whitespace-nowrap">
+                              {res ? (
+                                <span
+                                  className={
+                                    res.admis
+                                      ? 'text-[#0E9F6E] dark:text-emerald-400'
+                                      : 'text-[#C8102E] dark:text-rose-400'
+                                  }
+                                >
+                                  {res.moyenne.toFixed(2)}
+                                </span>
+                              ) : (
+                                <span className="font-normal text-[#94A3B8]">En attente</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono-tabular text-[11px] text-[#475569] dark:text-slate-300 whitespace-nowrap">
+                              {res ? (
+                                <>
+                                  <div>{res.quotaApplique ?? (db.entityConfigs[app.entityId]?.quotaPlacesAdmission || 60)} pl.</div>
+                                  <div className="text-[#64748B] dark:text-slate-400">
+                                    Barre {res.barreAdmission !== undefined ? res.barreAdmission.toFixed(2) : '—'}
+                                  </div>
+                                </>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              {res ? (
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span
+                                      className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                        res.admis
+                                          ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
+                                          : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
+                                      }`}
+                                    >
+                                      {res.admis ? 'ADMIS(E)' : 'ÉCHOUÉ(E)'}
+                                    </span>
+                                    {res.admis && res.retenuParExAequo && (
+                                      <span className="inline-block rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
+                                        Ex æquo
+                                      </span>
+                                    )}
+                                  </div>
+                                  {!res.admis && res.motifNonAdmission && (
+                                    <div className="max-w-[210px] text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                                      {res.motifNonAdmission}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+                                  Notes non saisies
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {res ? (
+                                <span
+                                  className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                    res.statutClassement === 'OFFICIEL' && res.publie
+                                      ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
+                                      : res.publie
+                                        ? 'bg-blue-50 text-[#14307A] dark:bg-blue-950/50 dark:text-blue-300'
+                                        : 'bg-slate-100 text-[#475569] dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {res.statutClassement === 'OFFICIEL' && res.publie
+                                    ? 'Officiel'
+                                    : res.publie
+                                      ? 'Publié'
+                                      : 'Provisoire'}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                {canEditResult && (
+                                  <button
+                                    type="button"
+                                    title={res ? 'Modifier les notes' : 'Saisir les notes'}
+                                    onClick={() => openResultEditor(app)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#E3E8EF] px-2 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:text-blue-300 dark:hover:bg-slate-800"
+                                  >
+                                    <Sliders className="h-3.5 w-3.5" />
+                                    {res ? 'Notes' : 'Saisir'}
+                                  </button>
+                                )}
+                                {res && (
+                                  <button
+                                    type="button"
+                                    title="Afficher / imprimer bulletin A4"
+                                    onClick={() => setReceiptApp({ app, mode: 'RESULTAT' })}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#E8EEFB] px-2 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300"
+                                  >
+                                    <Printer className="h-3.5 w-3.5" />
+                                    Bulletin
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {filteredResultApps.map((app) => {
+                  const cand = profilesById[app.candidatId];
+                  const canEditResult =
+                    !isReadOnly &&
+                    isStaffManager &&
+                    (activeScope === 'DREG' || activeScope === app.entityId);
+                  const appLinkedIds = db.admissionApplications
+                    .filter((x) => x.candidatId === app.candidatId && x.studentIdGP7)
+                    .map((x) => x.studentIdGP7!);
+                  const carryoverSubjects = cand
+                    ? findEligiblePreparatoryCarryoverGrades({
+                        students: db.students,
+                        grades: db.grades,
+                        courses: db.courses,
+                        programs: db.programs,
+                        identity: {
+                          nif: cand.nif,
+                          ninu: cand.ninu,
+                          email: cand.email,
+                          linkedStudentIds: appLinkedIds,
+                          excludeStudentId: app.studentIdGP7,
+                          entityId: app.entityId,
+                          targetCampaign: app.anneeAcademique,
+                          seuilSucces: db.entityConfigs[app.entityId]?.seuilSucces,
+                        },
+                      }).map((item) => ({
+                        code: item.course.code,
+                        titre: item.course.titre,
+                        moyenne: item.sourceGrade.moyenneCours,
+                        sourceCode: item.sourceStudent.codeEtudiant,
+                      }))
+                    : [];
+
+                  return (
+                    <AdmissionResultBulletin
+                      key={app.id}
+                      application={app}
+                      candidateName={
+                        cand ? `${cand.prenom} ${cand.nom}` : app.candidatId
+                      }
+                      candidateProfile={cand}
+                      entityConfig={db.entityConfigs[app.entityId]}
+                      platformConfig={db.platformConfig}
+                      variant="screen"
+                      canEditResult={canEditResult}
+                      onPrintA4={() => setReceiptApp({ app, mode: 'RESULTAT' })}
+                      onEditScores={() => openResultEditor(app)}
+                      carryoverSubjects={carryoverSubjects}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* =================================================================== */}
       {/* ONGLET GUIDE : PIÈCES REQUISES & PROCÉDURE OFFICIELLE               */}
@@ -3035,6 +3418,184 @@ export const AdmissionsModule: React.FC = () => {
                         )}
                       </div>
 
+                      {/* Critères de sélection UEH : Quota & seuils facultatifs */}
+                      <div className="space-y-2.5 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
+                        {(() => {
+                          const draftCrit = getCriteriaDraft(cfg);
+                          const isExpanded = Boolean(expandedOptionQuotas[cfg.id]);
+                          const isSaving = savingCriteriaEntityId === cfg.id;
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-[#475569] dark:text-slate-300">
+                                  Critères de sélection (classement par quota)
+                                </span>
+                                {!isReadOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedOptionQuotas((prev) => ({
+                                        ...prev,
+                                        [cfg.id]: !isExpanded,
+                                      }))
+                                    }
+                                    className="text-[11px] font-semibold text-[#14307A] hover:underline dark:text-blue-400"
+                                  >
+                                    {isExpanded ? 'Masquer quotas par option' : 'Quotas par option'}
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                                <div>
+                                  <label className="mb-0.5 block text-[#64748B] dark:text-slate-400">
+                                    Quota places
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={5000}
+                                    disabled={isReadOnly}
+                                    value={draftCrit.quotaPlacesAdmission}
+                                    onChange={(e) =>
+                                      setCriteriaDrafts((prev) => ({
+                                        ...prev,
+                                        [cfg.id]: {
+                                          ...draftCrit,
+                                          quotaPlacesAdmission: Number(e.target.value),
+                                        },
+                                      }))
+                                    }
+                                    className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="mb-0.5 block text-[#64748B] dark:text-slate-400">
+                                    Moy. min. (/100)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step="0.5"
+                                    disabled={isReadOnly}
+                                    value={draftCrit.seuilMinimalAdmission}
+                                    onChange={(e) =>
+                                      setCriteriaDrafts((prev) => ({
+                                        ...prev,
+                                        [cfg.id]: {
+                                          ...draftCrit,
+                                          seuilMinimalAdmission: Number(e.target.value),
+                                        },
+                                      }))
+                                    }
+                                    className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="mb-0.5 block text-[#64748B] dark:text-slate-400">
+                                    Plancher épr. (/100)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step="0.5"
+                                    disabled={isReadOnly}
+                                    value={draftCrit.notePlancherEpreuveAdmission}
+                                    onChange={(e) =>
+                                      setCriteriaDrafts((prev) => ({
+                                        ...prev,
+                                        [cfg.id]: {
+                                          ...draftCrit,
+                                          notePlancherEpreuveAdmission: Number(e.target.value),
+                                        },
+                                      }))
+                                    }
+                                    className="font-mono-tabular w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="space-y-1.5 rounded-lg border border-[#E3E8EF] bg-white p-2.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/70">
+                                  <div className="text-[#64748B] dark:text-slate-400">
+                                    Laissez vide ou à 0 pour appliquer le quota global de l&apos;entité ({draftCrit.quotaPlacesAdmission} places).
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                    {currentOpts.map((opt) => (
+                                      <div key={opt} className="flex items-center justify-between gap-2">
+                                        <span className="truncate font-medium text-[#0F172A] dark:text-slate-200">
+                                          {opt}
+                                        </span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={5000}
+                                          placeholder={String(draftCrit.quotaPlacesAdmission)}
+                                          value={draftCrit.quotasOptionsAdmission[opt] || ''}
+                                          onChange={(e) => {
+                                            const raw = Number(e.target.value);
+                                            const nextMap = { ...draftCrit.quotasOptionsAdmission };
+                                            if (!e.target.value || raw <= 0) {
+                                              delete nextMap[opt];
+                                            } else {
+                                              nextMap[opt] = Math.round(raw);
+                                            }
+                                            setCriteriaDrafts((prev) => ({
+                                              ...prev,
+                                              [cfg.id]: {
+                                                ...draftCrit,
+                                                quotasOptionsAdmission: nextMap,
+                                              },
+                                            }));
+                                          }}
+                                          className="font-mono-tabular w-20 rounded border border-[#E3E8EF] bg-[#F8FAFC] px-2 py-1 text-right text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {!isReadOnly && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                    0 = aucun seuil obligatoire (sélection compétitive pure + équité ex æquo).
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={async () => {
+                                      setSavingCriteriaEntityId(cfg.id);
+                                      try {
+                                        const res = await updateEntityAdmissionCriteria(
+                                          cfg.id,
+                                          draftCrit
+                                        );
+                                        if (!res.ok) {
+                                          pushToast({
+                                            titre: 'Enregistrement refusé',
+                                            message: res.message,
+                                            type: 'ERREUR',
+                                          });
+                                        }
+                                      } finally {
+                                        setSavingCriteriaEntityId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+                                  >
+                                    <Save className="h-3 w-3" />
+                                    Enregistrer critères
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+
                       {!isReadOnly && (
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
                           <div className="flex items-center gap-3 text-xs">
@@ -3253,6 +3814,8 @@ export const AdmissionsModule: React.FC = () => {
                   <option value="MODIFICATION_DOSSIER">Modifications dossier</option>
                   <option value="CREATION_RESULTAT">Saisies résultats</option>
                   <option value="MODIF_RESULTAT">Modif. résultats</option>
+                  <option value="PUBLICATION_CLASSEMENT">Publications classement</option>
+                  <option value="CONFIG_QUOTA_CONCOURS">Quotas &amp; seuils concours</option>
                   <option value="OUVERTURE_ADMISSION">Config. entité</option>
                   <option value="IMMATRICULATION">Immatriculations</option>
                   <option value="SUPPRESSION">Suppressions</option>
@@ -3317,6 +3880,24 @@ export const AdmissionsModule: React.FC = () => {
                 targetCampaign: inspectedApp.anneeAcademique,
               })
             : null;
+          const carryoverItems = cand
+            ? findEligiblePreparatoryCarryoverGrades({
+                students: db.students,
+                grades: db.grades,
+                courses: db.courses,
+                programs: db.programs,
+                identity: {
+                  nif: cand.nif,
+                  ninu: cand.ninu,
+                  email: cand.email,
+                  linkedStudentIds: candLinkedIds,
+                  excludeStudentId: inspectedApp.studentIdGP7,
+                  entityId: inspectedApp.entityId,
+                  targetCampaign: inspectedApp.anneeAcademique,
+                  seuilSucces: db.entityConfigs[inspectedApp.entityId]?.seuilSucces,
+                },
+              })
+            : [];
           return (
             <div className="space-y-4 text-xs">
               <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900/50">
@@ -3357,44 +3938,88 @@ export const AdmissionsModule: React.FC = () => {
               </div>
 
               {candTracks && candTracks.allTracks.length > 0 && (
-                <div
-                  className={`rounded-lg border p-3 ${
-                    candTracks.blockingTracks.length > 0
-                      ? 'border-rose-200 bg-rose-50/80 text-rose-950 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200'
-                      : 'border-emerald-200 bg-emerald-50/80 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-bold">
-                    {candTracks.blockingTracks.length > 0 ? (
-                      <>
-                        <Lock className="h-3.5 w-3.5 text-[#C8102E] dark:text-rose-300" />
-                        <span>
-                          Contrôle global d&apos;identité : parcours universitaire actif incompatible (immatriculation bloquée pour {inspectedApp.anneeAcademique})
-                        </span>
-                      </>
-                    ) : candTracks.sameCampaignOtherEntityActiveTracks.length > 0 ? (
-                      <>
-                        <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
-                        <span>
-                          Multi-immatriculation autorisée : dossier(s) actif(s) sur la même campagne ({inspectedApp.anneeAcademique}) — immatriculation distincte autorisée à {inspectedApp.entityId}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
-                        <span>
-                          Contrôle global d&apos;identité : parcours antérieur(s) clôturé(s) — nouvelle admission examinable
-                        </span>
-                      </>
-                    )}
+                <div className="space-y-2">
+                  <div
+                    className={`rounded-lg border p-3 ${
+                      candTracks.blockingTracks.length > 0
+                        ? 'border-rose-200 bg-rose-50/80 text-rose-950 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200'
+                        : 'border-emerald-200 bg-emerald-50/80 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold">
+                      {candTracks.blockingTracks.length > 0 ? (
+                        <>
+                          <Lock className="h-3.5 w-3.5 text-[#C8102E] dark:text-rose-300" />
+                          <span>
+                            {candTracks.sameEntitySameCampaignTracks.length > 0
+                              ? `Doublon bloqué : une immatriculation existe déjà à ${inspectedApp.entityId} pour la campagne ${inspectedApp.anneeAcademique}`
+                              : `Contrôle global d'identité : parcours universitaire actif incompatible (immatriculation bloquée pour ${inspectedApp.anneeAcademique})`}
+                          </span>
+                        </>
+                      ) : candTracks.sameCampaignOtherEntityActiveTracks.length > 0 ? (
+                        <>
+                          <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
+                          <span>
+                            Multi-immatriculation autorisée : dossier(s) actif(s) sur la même campagne ({inspectedApp.anneeAcademique}) — immatriculation distincte autorisée à {inspectedApp.entityId}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
+                          <span>
+                            Contrôle global d&apos;identité : parcours antérieur(s) clôturé(s) — nouvelle admission examinable
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <ul className="mt-1.5 space-y-1 text-[11px]">
+                      {candTracks.allTracks.map((trk) => (
+                        <li key={trk.id} className="font-mono-tabular">
+                          • <strong>{trk.entityId}</strong> — {trk.codeEtudiant} ·{' '}
+                          <span className="font-semibold">
+                            {STUDENT_STATUS_SHORT_LABELS[trk.statut] || trk.statut}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
+
+                  {candTracks.historicalSameEntityDuplicates.length > 0 && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/90 p-3 text-[11px] text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-amber-300" />
+                      <div>
+                        <strong>Anomalie préexistante dans l&apos;historique :</strong>{' '}
+                        plusieurs dossiers apparaissent pour{' '}
+                        {candTracks.historicalSameEntityDuplicates
+                          .map((d) => `${d.entityId} (${d.campaign})`)
+                          .join(', ')}{' '}
+                        (issus de données locales antérieures). Les règles actuelles bloquent strictement toute nouvelle double immatriculation dans une même entité pour une même campagne.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {carryoverItems.length > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-[#E8EEFB]/60 p-3 text-xs text-[#0F172A] dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-100">
+                  <div className="font-bold text-[#14307A] dark:text-blue-300">
+                    Report propédeutique UEH — {carryoverItems.length} matière(s) déjà réussie(s) à conserver
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[#475569] dark:text-slate-300">
+                    Si le candidat réussit le concours et est réimmatriculé à {inspectedApp.entityId}, les notes propédeutiques/préparatoires suivantes seront reportées automatiquement (dispensé de repasser) :
+                  </p>
                   <ul className="mt-1.5 space-y-1 text-[11px]">
-                    {candTracks.allTracks.map((trk) => (
-                      <li key={trk.id} className="font-mono-tabular">
-                        • <strong>{trk.entityId}</strong> — {trk.codeEtudiant} ·{' '}
-                        <span className="font-semibold">
-                          {STUDENT_STATUS_SHORT_LABELS[trk.statut] || trk.statut}
+                    {carryoverItems.map((item) => (
+                      <li key={item.course.id} className="flex items-center justify-between gap-2">
+                        <span>
+                          <strong className="font-mono-tabular">{item.course.code}</strong> — {item.course.titre}{' '}
+                          <span className="text-[#64748B] dark:text-slate-400">
+                            (depuis {item.sourceStudent.codeEtudiant})
+                          </span>
                         </span>
+                        <strong className="font-mono-tabular text-[#0E9F6E] dark:text-emerald-400">
+                          {item.sourceGrade.moyenneCours.toFixed(2)}/100
+                        </strong>
                       </li>
                     ))}
                   </ul>
@@ -3676,28 +4301,87 @@ export const AdmissionsModule: React.FC = () => {
         }
       >
         <div className="space-y-4 text-xs">
-          <div className="flex items-center justify-between rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
             <div>
               <div className="text-[#64748B] dark:text-slate-400">Moyenne pondérée calculée</div>
               <div className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
                 {liveWeightedPreview.moyenne.toFixed(2)} / 100
               </div>
+              <div className="mt-0.5 font-mono-tabular text-[11px] text-[#475569] dark:text-slate-300">
+                {liveWeightedPreview.rang
+                  ? `Rang projeté : ${liveWeightedPreview.rang}e / ${liveWeightedPreview.totalClasses}`
+                  : resultEditorApp?.statut === 'VALIDE'
+                    ? 'Classement calculé à l’enregistrement'
+                    : 'Dossier non validé (hors classement)'}
+              </div>
             </div>
             <div className="text-right">
-              <div className="text-[#64748B] dark:text-slate-400">
-                Seuil d’admission : {ADMISSION_PASS_THRESHOLD}/100
+              <div className="font-mono-tabular text-[11px] text-[#64748B] dark:text-slate-400">
+                Quota : {liveWeightedPreview.quota} places · Barre dynamique :{' '}
+                {liveWeightedPreview.barreAdmission !== null
+                  ? `${liveWeightedPreview.barreAdmission.toFixed(2)}/100`
+                  : 'Aucune barre'}
               </div>
-              <span
-                className={`mt-1 inline-block rounded px-2 py-0.5 font-bold ${
-                  liveWeightedPreview.admis
-                    ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
-                    : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
-                }`}
-              >
-                {liveWeightedPreview.admis ? 'ADMIS(E)' : 'AJOURNÉ(E)'}
-              </span>
+              <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
+                <span
+                  className={`inline-block rounded px-2 py-0.5 font-bold ${
+                    liveWeightedPreview.admis
+                      ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
+                  }`}
+                >
+                  {liveWeightedPreview.admis ? 'ADMIS(E)' : 'ÉCHOUÉ(E)'}
+                </span>
+                {liveWeightedPreview.admis && liveWeightedPreview.retenuParExAequo && (
+                  <span className="inline-block rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
+                    Retenu(e) par équité (ex æquo)
+                  </span>
+                )}
+              </div>
+              {!liveWeightedPreview.admis && liveWeightedPreview.motifNonAdmission && (
+                <div className="mt-1 text-[10px] text-[#C8102E] dark:text-rose-400">
+                  {liveWeightedPreview.motifNonAdmission}
+                </div>
+              )}
             </div>
           </div>
+
+          {resultEditorApp && (() => {
+            const editorCand = profilesById[resultEditorApp.candidatId];
+            const editorLinkedIds = db.admissionApplications
+              .filter((x) => x.candidatId === resultEditorApp.candidatId && x.studentIdGP7)
+              .map((x) => x.studentIdGP7!);
+            const editorCarryover = editorCand
+              ? findEligiblePreparatoryCarryoverGrades({
+                  students: db.students,
+                  grades: db.grades,
+                  courses: db.courses,
+                  programs: db.programs,
+                  identity: {
+                    nif: editorCand.nif,
+                    ninu: editorCand.ninu,
+                    email: editorCand.email,
+                    linkedStudentIds: editorLinkedIds,
+                    excludeStudentId: resultEditorApp.studentIdGP7,
+                    entityId: resultEditorApp.entityId,
+                    targetCampaign: resultEditorApp.anneeAcademique,
+                    seuilSucces: db.entityConfigs[resultEditorApp.entityId]?.seuilSucces,
+                  },
+                })
+              : [];
+            if (editorCarryover.length === 0) return null;
+            return (
+              <div className="rounded-lg border border-blue-200 bg-[#E8EEFB]/60 p-3 text-[11px] text-[#0F172A] dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-100">
+                <strong className="text-[#14307A] dark:text-blue-300">
+                  Report propédeutique UEH détecté ({editorCarryover.length} matière(s)) :
+                </strong>{' '}
+                en cas d&apos;admission et de réimmatriculation à {resultEditorApp.entityId}, ces matières déjà réussies seront automatiquement reportées :{' '}
+                {editorCarryover
+                  .map((x) => `${x.course.code} (${x.sourceGrade.moyenneCours.toFixed(1)}/100)`)
+                  .join(', ')}.
+              </div>
+            );
+          })()}
 
           {resultScoreValidation.hasAnyError && (
             <div
@@ -3878,7 +4562,7 @@ export const AdmissionsModule: React.FC = () => {
         onClose={() => setReceiptApp(null)}
         title={
           receiptApp?.mode === 'RESULTAT'
-            ? `Ticket de résultat concours #${receiptApp.app.numeroDossier}`
+            ? `Bulletin officiel de résultats #${receiptApp.app.numeroDossier}`
             : `Reçu officiel d’inscription #${receiptApp?.app.numeroDossier || ''}`
         }
         maxWidthClass="max-w-3xl"
@@ -3897,7 +4581,7 @@ export const AdmissionsModule: React.FC = () => {
                 printDocument({
                   title:
                     receiptApp?.mode === 'RESULTAT'
-                      ? `Resultat_Concours_${receiptApp.app.numeroDossier}`
+                      ? `Bulletin_Resultats_${receiptApp.app.numeroDossier}`
                       : `Recu_Admission_${receiptApp?.app.numeroDossier}`,
                   fileName: `UEH_Admission_${receiptApp?.app.numeroDossier}.html`,
                 })
@@ -3914,6 +4598,47 @@ export const AdmissionsModule: React.FC = () => {
           const { app, mode } = receiptApp;
           const cand = profilesById[app.candidatId];
           const ent = db.entityConfigs[app.entityId];
+
+          if (mode === 'RESULTAT') {
+            const linkedIds = db.admissionApplications
+              .filter((x) => x.candidatId === app.candidatId && x.studentIdGP7)
+              .map((x) => x.studentIdGP7!);
+            const carryoverSubjects = cand
+              ? findEligiblePreparatoryCarryoverGrades({
+                  students: db.students,
+                  grades: db.grades,
+                  courses: db.courses,
+                  programs: db.programs,
+                  identity: {
+                    nif: cand.nif,
+                    ninu: cand.ninu,
+                    email: cand.email,
+                    linkedStudentIds: linkedIds,
+                    excludeStudentId: app.studentIdGP7,
+                    entityId: app.entityId,
+                    targetCampaign: app.anneeAcademique,
+                    seuilSucces: ent?.seuilSucces,
+                  },
+                }).map((item) => ({
+                  code: item.course.code,
+                  titre: item.course.titre,
+                  moyenne: item.sourceGrade.moyenneCours,
+                  sourceCode: item.sourceStudent.codeEtudiant,
+                }))
+              : [];
+            return (
+              <AdmissionResultBulletin
+                application={app}
+                candidateName={cand ? `${cand.prenom} ${cand.nom}` : app.candidatId}
+                candidateProfile={cand}
+                entityConfig={ent}
+                platformConfig={db.platformConfig}
+                variant="print"
+                carryoverSubjects={carryoverSubjects}
+              />
+            );
+          }
+
           return (
             <div className="print-only-sheet relative mx-auto w-full max-w-[720px] rounded-lg border border-slate-300 bg-white p-6 text-[#0F172A] sm:p-8">
               <div className="flex items-center justify-between border-b-2 border-[#14307A] pb-4">
@@ -3950,9 +4675,7 @@ export const AdmissionsModule: React.FC = () => {
 
               <div className="mt-5 rounded-lg bg-[#F8FAFC] p-4 text-center border border-[#E3E8EF]">
                 <div className="text-[11px] font-semibold tracking-wider text-[#64748B] uppercase">
-                  {mode === 'RESULTAT'
-                    ? 'TICKET OFFICIEL DE RÉSULTAT DU CONCOURS'
-                    : "JUSTIFICATIF D'INSCRIPTION AU CONCOURS D'ADMISSION"}
+                  JUSTIFICATIF D&apos;INSCRIPTION AU CONCOURS D&apos;ADMISSION
                 </div>
                 <div className="font-mono-tabular mt-1 text-xl font-extrabold text-[#14307A]">
                   DOSSIER #{app.numeroDossier}
@@ -3991,45 +4714,6 @@ export const AdmissionsModule: React.FC = () => {
                   <dd className="font-bold">{APP_STATUS_STYLES[app.statut].label}</dd>
                 </div>
               </dl>
-
-              {mode === 'RESULTAT' && app.resultat && (() => {
-                const totalObtained = app.resultat.epreuves.reduce(
-                  (acc, ep) =>
-                    acc +
-                    ((Number(ep.note) || 0) / (Number(ep.bareme) || 100)) *
-                      100 *
-                      (Number(ep.coefficient) || 1),
-                  0
-                );
-                const totalPossible = app.resultat.epreuves.reduce(
-                  (acc, ep) => acc + 100 * (Number(ep.coefficient) || 1),
-                  0
-                );
-                return (
-                  <div className="mt-5 rounded-lg border border-[#E3E8EF] p-4 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E8EF] pb-2 font-bold">
-                      <span>Détail des épreuves</span>
-                      <span>
-                        Total pondéré : {totalObtained.toFixed(1)} / {totalPossible} · Moyenne :{' '}
-                        {app.resultat.moyenne.toFixed(2)} / 100 (
-                        {app.resultat.admis ? 'ADMIS(E)' : 'AJOURNÉ(E)'})
-                      </span>
-                    </div>
-                    <div className="mt-2 space-y-1.5">
-                      {app.resultat.epreuves.map((ep) => (
-                        <div key={ep.id} className="flex justify-between">
-                          <span>
-                            {ep.matiere} (coef. {ep.coefficient})
-                          </span>
-                          <span className="font-mono-tabular font-semibold">
-                            {ep.note} / {ep.bareme}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
 
               <p className="mt-6 border-t border-slate-200 pt-3 text-center text-[11px] text-[#64748B]">
                 Document généré par GP7 Web · Portail unifié Concours &amp; Admissions UEH · Soumis le {app.dateInscription}

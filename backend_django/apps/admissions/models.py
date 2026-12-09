@@ -295,10 +295,22 @@ class AdmissionCandidateCampaignBlock(models.Model):
 
 
 class AdmissionExamResult(models.Model):
+    RANKING_STATUS_CHOICES = (
+        ('PROVISOIRE', 'Provisoire'),
+        ('OFFICIEL', 'Officiel'),
+    )
+
     id = models.CharField(max_length=40, primary_key=True, default=_default_res_id)
     application = models.OneToOneField(AdmissionApplication, on_delete=models.CASCADE, related_name='result')
     moyenne_generale = models.FloatField(default=0.0)
-    seuil_admission = models.FloatField(default=65.0)
+    seuil_admission = models.FloatField(default=0.0)
+    rang = models.PositiveIntegerField(null=True, blank=True)
+    total_classes = models.PositiveIntegerField(default=0)
+    quota_applique = models.PositiveIntegerField(default=0)
+    barre_admission = models.FloatField(null=True, blank=True)
+    retenu_par_ex_aequo = models.BooleanField(default=False)
+    motif_non_admission = models.CharField(max_length=200, blank=True, default='')
+    statut_classement = models.CharField(max_length=16, choices=RANKING_STATUS_CHOICES, default='PROVISOIRE')
     admis = models.BooleanField(default=False)
     publie = models.BooleanField(default=False)
     date_publication = models.DateTimeField(null=True, blank=True)
@@ -306,7 +318,7 @@ class AdmissionExamResult(models.Model):
 
     class Meta:
         db_table = 'gp7_admission_results'
-        ordering = ['-moyenne_generale']
+        ordering = ['rang', '-moyenne_generale']
 
     def recompute_average(self):
         scores = list(self.scores.all())
@@ -317,8 +329,7 @@ class AdmissionExamResult(models.Model):
             weighted = sum(float(s.note_sur_100) * max(1.0, float(s.coefficient)) for s in scores)
             avg = round(weighted / total_coef, 2)
         self.moyenne_generale = avg
-        self.admis = avg >= self.seuil_admission
-        self.save(update_fields=['moyenne_generale', 'admis'])
+        self.save(update_fields=['moyenne_generale'])
         return avg
 
 

@@ -191,6 +191,12 @@ export interface CandidateCopy {
     admittedBadge: string;
     deferredBadge: string;
     weightedAverage: string;
+    rankLabel: string;
+    quotaLabel: string;
+    dynamicCutoffLabel: string;
+    tieEquityNote: string;
+    rankingStatusOfficial: string;
+    rankingStatusProvisional: string;
     coefLabel: (coef: number) => string;
     ticketA4Btn: string;
   };
@@ -431,10 +437,16 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       filePrefix: 'DOSSIER #',
       publishedOn: (d) => `Publié le ${d}`,
       admittedBadge: 'ADMIS(E)',
-      deferredBadge: 'AJOURNÉ(E)',
+      deferredBadge: 'ÉCHOUÉ(E)',
       weightedAverage: 'Moyenne générale pondérée',
+      rankLabel: 'Rang',
+      quotaLabel: 'Quota',
+      dynamicCutoffLabel: 'Barre dynamique',
+      tieEquityNote: 'Retenu(e) par équité — ex æquo à la barre d’admission',
+      rankingStatusOfficial: 'Liste officielle arrêtée',
+      rankingStatusProvisional: 'Classement provisoire',
       coefLabel: (coef) => `coef. ${coef}`,
-      ticketA4Btn: 'Ticket A4 Résultat',
+      ticketA4Btn: 'Bulletin A4 / PDF',
     },
     modals: {
       previewDefaultTitle: 'Aperçu du document',
@@ -452,10 +464,10 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       submissionBody: (entityId, optionNom, num) =>
         `Votre candidature pour ${entityId} (${optionNom}) a été enregistrée sous le numéro #${num}. Conservez ce numéro et présentez vos documents originaux lors de la validation en présentiel.`,
       closeBtn: 'Fermer',
-      receiptResultTitle: (n) => `Ticket de résultat #${n}`,
+      receiptResultTitle: (n) => `Bulletin officiel de résultats #${n}`,
       receiptAppTitle: (n) => `Reçu d’inscription #${n}`,
       printPdfBtn: 'Imprimer / PDF A4',
-      officialResultHeader: 'TICKET OFFICIEL DE RÉSULTAT DU CONCOURS',
+      officialResultHeader: 'BULLETIN OFFICIEL DE RÉSULTATS DU CONCOURS',
       officialAppHeader: "JUSTIFICATIF D'INSCRIPTION AU CONCOURS D'ADMISSION",
       candidateLabel: 'Candidat(e)',
       programLabel: 'Option / Programme',
@@ -672,8 +684,14 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       admittedBadge: 'ADMITTED',
       deferredBadge: 'NOT ADMITTED',
       weightedAverage: 'Weighted overall average',
+      rankLabel: 'Rank',
+      quotaLabel: 'Quota',
+      dynamicCutoffLabel: 'Dynamic cutoff',
+      tieEquityNote: 'Admitted on equity — tied at cutoff score',
+      rankingStatusOfficial: 'Official published list',
+      rankingStatusProvisional: 'Provisional ranking',
       coefLabel: (coef) => `wt. ${coef}`,
-      ticketA4Btn: 'A4 Result Ticket',
+      ticketA4Btn: 'A4 Report Card / PDF',
     },
     modals: {
       previewDefaultTitle: 'Document preview',
@@ -691,10 +709,10 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       submissionBody: (entityId, optionNom, num) =>
         `Your application for ${entityId} (${optionNom}) has been recorded under number #${num}. Keep this number safe and bring your original documents for in-person validation.`,
       closeBtn: 'Close',
-      receiptResultTitle: (n) => `Result ticket #${n}`,
+      receiptResultTitle: (n) => `Official result bulletin #${n}`,
       receiptAppTitle: (n) => `Application receipt #${n}`,
       printPdfBtn: 'Print / A4 PDF',
-      officialResultHeader: 'OFFICIAL ENTRANCE EXAM RESULT TICKET',
+      officialResultHeader: 'OFFICIAL ENTRANCE EXAM RESULT BULLETIN',
       officialAppHeader: 'ADMISSION APPLICATION REGISTRATION RECEIPT',
       candidateLabel: 'Candidate',
       programLabel: 'Option / Program',
@@ -912,8 +930,14 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       admittedBadge: 'ADMI(Z)',
       deferredBadge: 'PA REYISI',
       weightedAverage: 'Mwayèn jeneral pondere',
+      rankLabel: 'Ran',
+      quotaLabel: 'Kota',
+      dynamicCutoffLabel: 'Baryè dinamik',
+      tieEquityNote: 'Retni pa ekite — egzeko sou baryè admisyon an',
+      rankingStatusOfficial: 'Lis ofisyèl arete',
+      rankingStatusProvisional: 'Klasman pwovizwa',
       coefLabel: (coef) => `koef. ${coef}`,
-      ticketA4Btn: 'Tikè A4 Rezilta',
+      ticketA4Btn: 'Bilten A4 / PDF',
     },
     modals: {
       previewDefaultTitle: 'Apèsi dokiman an',
@@ -931,10 +955,10 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       submissionBody: (entityId, optionNom, num) =>
         `Kandidati ou pou ${entityId} (${optionNom}) anrejistre sou nimewo #${num}. Konsève nimewo sa a epi pote dokiman orijinal ou yo lè w ap pase pou validasyon an prezans.`,
       closeBtn: 'Fèmen',
-      receiptResultTitle: (n) => `Tikè rezilta #${n}`,
+      receiptResultTitle: (n) => `Bilten rezilta #${n}`,
       receiptAppTitle: (n) => `Resi enskripsyon #${n}`,
       printPdfBtn: 'Enprime / PDF A4',
-      officialResultHeader: 'TIKÈ OFISYÈL REZILTA KONKOU A',
+      officialResultHeader: 'BILTEN OFISYÈL REZILTA KONKOU A',
       officialAppHeader: 'JISTIFIKATIF ENSKRIPSYON NAN KONKOU ADMISYON AN',
       candidateLabel: 'Kandida',
       programLabel: 'Opsyon / Pwogram',
@@ -1152,8 +1176,14 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       admittedBadge: 'ADMITIDO/A',
       deferredBadge: 'NO ADMITIDO/A',
       weightedAverage: 'Promedio general ponderado',
+      rankLabel: 'Rango',
+      quotaLabel: 'Cupo',
+      dynamicCutoffLabel: 'Nota de corte',
+      tieEquityNote: 'Admitido/a por equidad — empate en la nota de corte',
+      rankingStatusOfficial: 'Lista oficial publicada',
+      rankingStatusProvisional: 'Clasificación provisional',
       coefLabel: (coef) => `coef. ${coef}`,
-      ticketA4Btn: 'Comprobante A4',
+      ticketA4Btn: 'Boletín A4 / PDF',
     },
     modals: {
       previewDefaultTitle: 'Vista previa del documento',
@@ -1171,10 +1201,10 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       submissionBody: (entityId, optionNom, num) =>
         `Su candidatura para ${entityId} (${optionNom}) ha sido registrada con el número #${num}. Conserve este número y presente sus documentos originales durante la validación presencial.`,
       closeBtn: 'Cerrar',
-      receiptResultTitle: (n) => `Comprobante de resultado #${n}`,
+      receiptResultTitle: (n) => `Boletín de resultados #${n}`,
       receiptAppTitle: (n) => `Recibo de inscripción #${n}`,
       printPdfBtn: 'Imprimir / PDF A4',
-      officialResultHeader: 'COMPROBANTE OFICIAL DE RESULTADO DEL EXAMEN',
+      officialResultHeader: 'BOLETÍN OFICIAL DE RESULTADOS DEL EXAMEN',
       officialAppHeader: 'CONSTANCIA DE INSCRIPCIÓN AL EXAMEN DE ADMISIÓN',
       candidateLabel: 'Candidato(a)',
       programLabel: 'Opción / Programa',

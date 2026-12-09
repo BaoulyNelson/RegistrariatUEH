@@ -56,6 +56,10 @@ class EntityConfig(models.Model):
     inscription_admission_ouverte = models.BooleanField(default=True)
     horaires_admission = models.JSONField(default=list)
     options_admission = models.JSONField(default=list, blank=True)
+    quota_places_admission = models.PositiveIntegerField(default=60)
+    seuil_minimal_admission = models.FloatField(default=0.0)
+    note_plancher_epreuve_admission = models.FloatField(default=0.0)
+    quotas_options_admission = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ['id']

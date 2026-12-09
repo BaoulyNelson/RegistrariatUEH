@@ -120,6 +120,7 @@ export const Student360Drawer: React.FC = () => {
 
   const isProfessor = activeRole === 'PROFESSEUR';
 
+  const carriedOverGrades = data.grades.filter((g) => g.noteReportee);
   const timelineItems = [
     {
       id: 'tl-entry',
@@ -128,6 +129,22 @@ export const Student360Drawer: React.FC = () => {
       detail: `Importé depuis ${student.sourceAdmission} · Code ${student.codeEtudiant}`,
       tone: 'primary' as const,
     },
+    ...(carriedOverGrades.length > 0
+      ? [
+          {
+            id: 'tl-carryover',
+            date: carriedOverGrades[0].dateSaisie,
+            title: `Report propédeutique UEH (${carriedOverGrades.length} matière(s) conservée(s))`,
+            detail: carriedOverGrades
+              .map(
+                (g) =>
+                  `${coursesById[g.courseId]?.code || g.courseId} (${g.moyenneCours.toFixed(2)}/100)`
+              )
+              .join(' · '),
+            tone: 'success' as const,
+          },
+        ]
+      : []),
     ...(isProfessor
       ? []
       : data.payments.map((p) => ({
@@ -352,6 +369,11 @@ export const Student360Drawer: React.FC = () => {
                           {crs?.code}
                         </div>
                         <div className="text-[11px] text-[#64748B] dark:text-slate-400">{crs?.titre}</div>
+                        {g.noteReportee && (
+                          <div className="text-[11px] font-medium text-[#0E9F6E] dark:text-emerald-400">
+                            Report propédeutique{g.reporteDepuisCode ? ` (${g.reporteDepuisCode})` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="font-mono-tabular px-3 py-2 text-right">
                         {g.noteIntra.toFixed(1)}
@@ -373,7 +395,7 @@ export const Student360Drawer: React.FC = () => {
                           ) : (
                             <BookOpen className="h-3.5 w-3.5" />
                           )}
-                          {pass ? 'Validé' : 'Reprise'}
+                          {pass ? (g.noteReportee ? 'Validé (Report)' : 'Validé') : 'Reprise'}
                         </span>
                       </td>
                     </tr>

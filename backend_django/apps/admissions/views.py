@@ -15,9 +15,10 @@ from rest_framework.response import Response
 from core.permissions import REGISTRARIAT_ROLES, _effective_role, scope_queryset_by_entity
 from core.validators import validate_haiti_cin, validate_haiti_nif
 from apps.comptes.models import UserAccount
-from apps.cours.models import Program
+from apps.cours.models import AcademicPeriod, Program
 from apps.entites.models import EntityConfig
 from apps.etudiants.models import AdmissionImportRecord, Student
+from apps.notes.models import GradeAuditEntry, GradeRecord
 from apps.portail.models import AuditLog
 from .emails import send_admission_confirmation_email
 from .models import (
@@ -99,15 +100,14 @@ def _find_blocking_student_tracks(
     target_entity_norm = (target_entity_id or '').strip().upper()
     target_campaign_norm = _normalize_campaign_year(target_campaign)
 
-    active_qs = Student.objects.select_related('entity', 'program').exclude(
-        statut__in=CLOSED_STUDENT_STATUSES
-    )
+    all_qs = Student.objects.select_related('entity', 'program').all()
     if exclude_student_id:
-        active_qs = active_qs.exclude(id=exclude_student_id)
+        all_qs = all_qs.exclude(id=exclude_student_id)
 
     blocking = []
     same_campaign_other_entities = []
-    for stu in active_qs:
+    same_entity_same_campaign = []
+    for stu in all_qs:
         stu_nif = _digits_only(stu.nif)
         stu_cin = _digits_only(stu.cin)
         stu_email = (stu.email or '').strip().lower()
@@ -120,17 +120,184 @@ def _find_blocking_student_tracks(
             continue
         stu_entity = (stu.entity_id or '').strip().upper()
         stu_campaign = _resolve_student_campaign(stu)
-        if target_entity_norm and stu_entity == target_entity_norm:
+        is_active = stu.statut not in CLOSED_STUDENT_STATUSES
+        is_same_entity = bool(target_entity_norm and stu_entity == target_entity_norm)
+        is_same_campaign = bool(target_campaign_norm and stu_campaign == target_campaign_norm)
+
+        if is_same_entity and is_same_campaign:
+            # Un candidat ne peut jamais posséder deux immatriculations dans la même entité pour une même campagne,
+            # même si le premier dossier a été clôturé.
+            same_entity_same_campaign.append(stu)
             blocking.append(stu)
-        elif target_campaign_norm and stu_campaign == target_campaign_norm:
-            same_campaign_other_entities.append(stu)
-        else:
-            blocking.append(stu)
+        elif is_active:
+            if is_same_entity:
+                blocking.append(stu)
+            elif is_same_campaign:
+                same_campaign_other_entities.append(stu)
+            else:
+                blocking.append(stu)
     return blocking, same_campaign_other_entities
 
 
 def _format_active_tracks(tracks) -> str:
     return ', '.join(f'{t.entity_id} ({t.code_etudiant} · {t.statut})' for t in tracks)
+
+
+PREPARATORY_LEVEL_RE = re.compile(
+    r'prop[eé]deutique|pr[eé]paratoire|\bprop\b|\bprep\b',
+    re.IGNORECASE,
+)
+
+
+def _is_preparatory_program_or_track(program=None, student=None, course=None) -> bool:
+    if program is not None:
+        if getattr(program, 'type', '') == 'PROPEDEUTIQUE':
+            return True
+        if (
+            PREPARATORY_LEVEL_RE.search(getattr(program, 'nom', '') or '')
+            or PREPARATORY_LEVEL_RE.search(getattr(program, 'code', '') or '')
+            or PREPARATORY_LEVEL_RE.search(getattr(program, 'niveau', '') or '')
+        ):
+            return True
+    if course is not None and PREPARATORY_LEVEL_RE.search(getattr(course, 'niveau', '') or ''):
+        return True
+    if student is not None and PREPARATORY_LEVEL_RE.search(getattr(student, 'niveau_actuel', '') or ''):
+        return True
+    return False
+
+
+def _carry_over_preparatory_grades(
+    profile: AdmissionCandidateProfile,
+    new_student: Student,
+    entity: EntityConfig,
+    program: Program,
+    actor_name: str,
+    actor_role: str,
+    application_obj: AdmissionApplication = None,
+):
+    """
+    Règle UEH : un candidat admis qui n'a pas validé son année préparatoire / propédeutique
+    conserve les notes des matières déjà réussies dans la même entité et les voit reportées
+    lors de sa réimmatriculation après concours.
+    """
+    nif_digits = _digits_only(profile.nif)
+    cin_digits = {d for d in (_digits_only(profile.cin), _digits_only(profile.ninu)) if d}
+    email_norm = (profile.email or '').strip().lower()
+    new_campaign = _normalize_campaign_year(getattr(new_student, 'campagne_admission', ''))
+
+    prior_tracks = []
+    for stu in Student.objects.select_related('program').filter(entity=entity).exclude(id=new_student.id):
+        if stu.statut == 'DIPLOME':
+            continue
+        is_match = (
+            (nif_digits and _digits_only(stu.nif) == nif_digits)
+            or (cin_digits and _digits_only(stu.cin) in cin_digits)
+            or (email_norm and (stu.email or '').strip().lower() == email_norm)
+        )
+        if not is_match:
+            continue
+        if new_campaign and _resolve_student_campaign(stu) == new_campaign:
+            continue
+        prior_tracks.append(stu)
+
+    if not prior_tracks:
+        return []
+
+    prior_ids = [t.id for t in prior_tracks]
+    seuil = float(getattr(entity, 'seuil_succes', 60.0) or 60.0)
+
+    best_by_course = {}
+    grade_qs = (
+        GradeRecord.objects.select_related('course', 'course__program', 'student', 'student__program', 'period')
+        .filter(student_id__in=prior_ids)
+        .exclude(statut_publication='BROUILLON')
+    )
+    for gr in grade_qs:
+        if gr.moyenne_cours < seuil:
+            continue
+        if gr.course.entity_id != entity.id:
+            continue
+        course_prog = gr.course.program
+        stu_prog = gr.student.program
+        is_course_prep = _is_preparatory_program_or_track(program=course_prog, course=gr.course)
+        is_stu_prep = _is_preparatory_program_or_track(program=stu_prog, student=gr.student)
+        if not (is_course_prep or (is_stu_prep and (course_prog is None or course_prog.type == 'PROPEDEUTIQUE'))):
+            continue
+        prev = best_by_course.get(gr.course_id)
+        if prev is None or gr.moyenne_cours > prev.moyenne_cours:
+            best_by_course[gr.course_id] = gr
+
+    if not best_by_course:
+        return []
+
+    target_period = (
+        AcademicPeriod.objects.filter(entity=entity, annee_academique=new_campaign, statut='EN_COURS').first()
+        or AcademicPeriod.objects.filter(entity=entity, statut='EN_COURS').first()
+        or AcademicPeriod.objects.filter(entity=entity).first()
+    )
+
+    carried_items = []
+    for course_id, src_grade in sorted(best_by_course.items(), key=lambda kv: kv[1].course.code):
+        period_obj = target_period or src_grade.period
+        src_campaign = _resolve_student_campaign(src_grade.student)
+        new_grade = GradeRecord.objects.create(
+            id=f'GRD-REP-{uuid.uuid4().hex[:10].upper()}',
+            student=new_student,
+            course=src_grade.course,
+            entity=entity,
+            program=program,
+            period=period_obj,
+            note_intra=src_grade.note_intra,
+            note_final=src_grade.note_final,
+            note_reprise=src_grade.note_reprise,
+            moyenne_cours=src_grade.moyenne_cours,
+            tentatives=src_grade.tentatives,
+            statut_publication='PUBLIE',
+            saisi_par=f'Report UEH ({actor_name})',
+            note_reportee=True,
+            reporte_depuis_code=src_grade.student.code_etudiant,
+            reporte_depuis_campagne=src_campaign,
+        )
+        GradeAuditEntry.objects.create(
+            id=f'HIST-REP-{uuid.uuid4().hex[:10].upper()}',
+            grade=new_grade,
+            auteur=actor_name,
+            role=actor_role,
+            ancienne_note=None,
+            nouvelle_note=src_grade.moyenne_cours,
+            motif=f'Report propédeutique UEH : matière réussie conservée depuis {src_grade.student.code_etudiant} ({src_campaign or "antérieur"}).',
+        )
+        carried_items.append({
+            'course_id': src_grade.course.id,
+            'course_code': src_grade.course.code,
+            'course_titre': src_grade.course.titre,
+            'moyenne_cours': src_grade.moyenne_cours,
+            'source_code': src_grade.student.code_etudiant,
+        })
+
+    if carried_items:
+        summary = ', '.join(f"{x['course_code']} ({x['moyenne_cours']:.2f})" for x in carried_items)
+        if application_obj is not None:
+            AdmissionAuditLog.objects.create(
+                application=application_obj,
+                entity_id=entity.id,
+                acteur=actor_name,
+                role=actor_role,
+                action='Report propédeutique UEH',
+                details=f'{len(carried_items)} matière(s) conservée(s) pour {new_student.code_etudiant} : {summary}',
+            )
+        AuditLog.objects.create(
+            utilisateur=actor_name,
+            role=actor_role,
+            entity_id=entity.id,
+            module='admissions',
+            action='Report automatique des notes propédeutiques (UEH)',
+            cible=f'{new_student.code_etudiant} ({len(carried_items)} matière(s))',
+            apres=summary,
+            niveau='SENSIBLE',
+        )
+
+    return carried_items
 
 
 def _csv_safe(value):
@@ -149,6 +316,263 @@ def _has_valid_nif_and_cin(profile: AdmissionCandidateProfile) -> bool:
         return True
     except DjangoValidationError:
         return False
+
+
+def _resolve_entity_option_quota(entity: EntityConfig, option_concours: str = ''):
+    base_quota = max(1, int(getattr(entity, 'quota_places_admission', 60) or 60))
+    quotas_map = getattr(entity, 'quotas_options_admission', None) or {}
+    if isinstance(quotas_map, dict) and option_concours:
+        target = option_concours.strip().lower()
+        for opt_key, opt_val in quotas_map.items():
+            if str(opt_key).strip().lower() == target:
+                try:
+                    q_int = int(opt_val)
+                    if q_int > 0:
+                        return q_int, str(opt_key).strip()
+                except (TypeError, ValueError):
+                    pass
+    return base_quota, None
+
+
+def _promote_admitted_candidate_user(app_obj: AdmissionApplication, actor_name: str = '', actor_role: str = ''):
+    profile = app_obj.candidate_profile
+    cand_user = UserAccount.objects.filter(
+        Q(id=profile.user_id) | Q(email__iexact=profile.email)
+    ).first()
+    if not cand_user or cand_user.role not in ('CANDIDAT', 'ETUDIANT'):
+        return False
+    admitted = list(cand_user.admitted_entities or [])
+    changed = False
+    if app_obj.entity_id not in admitted:
+        admitted.append(app_obj.entity_id)
+        changed = True
+    was_candidate = cand_user.role == 'CANDIDAT'
+    cand_user.admitted_entities = admitted
+    if was_candidate:
+        cand_user.role = 'ETUDIANT'
+        cand_user.titre_poste = 'Étudiant admis'
+        cand_user.departement = app_obj.option_concours or app_obj.entity_id
+        changed = True
+    if not cand_user.telephone and profile.telephone:
+        cand_user.telephone = profile.telephone
+        changed = True
+    if not cand_user.entity_id or cand_user.entity_id == 'AUCUNE':
+        cand_user.entity_id = app_obj.entity_id
+        changed = True
+    if changed:
+        cand_user.save(
+            update_fields=[
+                'role',
+                'entity_id',
+                'admitted_entities',
+                'telephone',
+                'titre_poste',
+                'departement',
+            ]
+        )
+    if was_candidate:
+        AuditLog.objects.create(
+            utilisateur=actor_name or 'Système UEH',
+            role=actor_role or 'ADMIN',
+            entity_id=app_obj.entity_id,
+            module='admissions',
+            action='Promotion automatique Candidat -> Étudiant après réussite concours',
+            cible=f'{cand_user.nom_complet} ({app_obj.numero_dossier})',
+            niveau='SENSIBLE',
+        )
+    return was_candidate
+
+
+def _recompute_cohort_ranking(
+    entity: EntityConfig,
+    annee_academique: str,
+    publish_official: bool = False,
+    option_filter: str = '',
+    actor_name: str = '',
+    actor_role: str = '',
+):
+    """
+    Recalcule le classement compétitif par quota pour une entité et une campagne :
+    - Seuls les dossiers validés avec notes saisies sont classés.
+    - Seuils facultatifs : seuil_minimal_admission (/100) et note_plancher_epreuve_admission (/100).
+    - Principe d'équité ex æquo : tous les candidats éligibles ayant la même note que le dernier retenu dans le quota sont admis.
+    """
+    apps = list(
+        AdmissionApplication.objects.select_related('result', 'candidate_profile')
+        .prefetch_related('result__scores')
+        .filter(entity=entity, annee_academique=annee_academique)
+    )
+
+    seuil_min = max(0.0, float(getattr(entity, 'seuil_minimal_admission', 0.0) or 0.0))
+    plancher_epreuve = max(0.0, float(getattr(entity, 'note_plancher_epreuve_admission', 0.0) or 0.0))
+    opt_filter_norm = (option_filter or '').strip().lower()
+
+    pools = {}
+    for app_obj in apps:
+        try:
+            res = app_obj.result
+        except AdmissionExamResult.DoesNotExist:
+            continue
+        scores = list(res.scores.all())
+        if not scores:
+            continue
+
+        total_coef = sum(max(1.0, float(s.coefficient)) for s in scores)
+        avg = round(
+            sum(float(s.note_sur_100) * max(1.0, float(s.coefficient)) for s in scores) / total_coef,
+            2,
+        ) if total_coef > 0 else 0.0
+        res.moyenne_generale = avg
+
+        if app_obj.statut not in ('VALIDE', 'IMMATRICULE'):
+            res.admis = False
+            res.rang = None
+            res.total_classes = 0
+            res.quota_applique = 0
+            res.barre_admission = None
+            res.retenu_par_ex_aequo = False
+            res.motif_non_admission = (
+                'Dossier rejeté : exclu du classement officiel'
+                if app_obj.statut == 'REJETE'
+                else 'Dossier en attente de validation'
+            )
+            res.save(
+                update_fields=[
+                    'moyenne_generale',
+                    'admis',
+                    'rang',
+                    'total_classes',
+                    'quota_applique',
+                    'barre_admission',
+                    'retenu_par_ex_aequo',
+                    'motif_non_admission',
+                ]
+            )
+            continue
+
+        quota, opt_scoped = _resolve_entity_option_quota(entity, app_obj.option_concours)
+        pool_key = f'OPT::{opt_scoped.lower()}' if opt_scoped else '__ENTITY__'
+        passes_min_avg = seuil_min <= 0.0 or avg >= seuil_min
+        passes_subject_floor = plancher_epreuve <= 0.0 or all(float(s.note_sur_100) >= plancher_epreuve for s in scores)
+        passes_floors = passes_min_avg and passes_subject_floor
+
+        if pool_key not in pools:
+            pools[pool_key] = {
+                'quota': quota,
+                'option_scoped': opt_scoped,
+                'entries': [],
+            }
+        pools[pool_key]['entries'].append({
+            'app': app_obj,
+            'res': res,
+            'avg': avg,
+            'passes_min_avg': passes_min_avg,
+            'passes_subject_floor': passes_subject_floor,
+            'passes_floors': passes_floors,
+        })
+
+    published_count = 0
+    admitted_count = 0
+    ex_aequo_count = 0
+    last_bar = None
+    now_dt = timezone.now()
+
+    for _pool_key, pool in pools.items():
+        entries = pool['entries']
+        entries.sort(key=lambda e: (-e['avg'], e['app'].numero_dossier))
+        quota = pool['quota']
+        total_classes = len(entries)
+
+        current_rank = 0
+        prev_avg = None
+        for idx, entry in enumerate(entries):
+            if prev_avg is None or entry['avg'] < prev_avg:
+                current_rank = idx + 1
+                prev_avg = entry['avg']
+            entry['res'].rang = current_rank
+            entry['res'].total_classes = total_classes
+            entry['res'].quota_applique = quota
+
+        eligible = [e for e in entries if e['passes_floors']]
+        if eligible:
+            cutoff_idx = min(quota, len(eligible)) - 1
+            barre = eligible[cutoff_idx]['avg']
+        elif seuil_min > 0:
+            barre = seuil_min
+        else:
+            barre = None
+        last_bar = barre if last_bar is None else last_bar
+
+        eligible_pos_by_id = {e['app'].id: e_idx for e_idx, e in enumerate(eligible)}
+
+        for entry in entries:
+            res = entry['res']
+            app_obj = entry['app']
+            res.barre_admission = barre
+            if barre is not None:
+                res.seuil_admission = barre
+
+            if not entry['passes_floors']:
+                res.admis = False
+                res.retenu_par_ex_aequo = False
+                res.motif_non_admission = (
+                    f'Moyenne ({entry["avg"]:.2f}) sous le seuil minimal requis ({seuil_min:.2f}/100)'
+                    if not entry['passes_min_avg']
+                    else f'Note d’épreuve inférieure au plancher requis ({plancher_epreuve:.2f}/100)'
+                )
+            else:
+                e_idx = eligible_pos_by_id[app_obj.id]
+                if barre is not None and (e_idx < quota or entry['avg'] == barre):
+                    is_tie_ext = e_idx >= quota and entry['avg'] == barre
+                    res.admis = True
+                    res.retenu_par_ex_aequo = is_tie_ext
+                    res.motif_non_admission = ''
+                    admitted_count += 1
+                    if is_tie_ext:
+                        ex_aequo_count += 1
+                else:
+                    res.admis = False
+                    res.retenu_par_ex_aequo = False
+                    res.motif_non_admission = (
+                        f'Hors quota ({quota} places · barre {barre:.2f}/100)'
+                        if barre is not None
+                        else 'Hors quota de places disponible'
+                    )
+
+            matches_option = (not opt_filter_norm) or ((app_obj.option_concours or '').strip().lower() == opt_filter_norm)
+            if publish_official and matches_option:
+                res.publie = True
+                res.statut_classement = 'OFFICIEL'
+                if not res.date_publication:
+                    res.date_publication = now_dt
+                published_count += 1
+
+            res.save(
+                update_fields=[
+                    'moyenne_generale',
+                    'seuil_admission',
+                    'rang',
+                    'total_classes',
+                    'quota_applique',
+                    'barre_admission',
+                    'retenu_par_ex_aequo',
+                    'motif_non_admission',
+                    'admis',
+                    'publie',
+                    'statut_classement',
+                    'date_publication',
+                ]
+            )
+
+            if res.publie and res.admis:
+                _promote_admitted_candidate_user(app_obj, actor_name=actor_name, actor_role=actor_role)
+
+    return {
+        'published_count': published_count,
+        'admitted_count': admitted_count,
+        'ex_aequo_count': ex_aequo_count,
+        'barre_admission': last_bar,
+    }
 
 
 class AdmissionCandidateProfileViewSet(viewsets.ModelViewSet):
@@ -284,6 +708,27 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 ).exists():
                     return Response(
                         {'detail': f'Inscription refusée : ce candidat possède déjà une inscription dans l’entité {entity.sigle} pour {annee}.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                existing_stu_blocking, _ = _find_blocking_student_tracks(
+                    locked_profile,
+                    target_entity_id=entity.id,
+                    target_campaign=annee,
+                )
+                same_entity_same_camp_stu = [
+                    s for s in existing_stu_blocking
+                    if (s.entity_id or '').strip().upper() == entity.id.upper()
+                    and _resolve_student_campaign(s) == _normalize_campaign_year(annee)
+                ]
+                if same_entity_same_camp_stu:
+                    return Response(
+                        {
+                            'detail': (
+                                f'Inscription refusée : ce candidat possède déjà une immatriculation dans l’entité '
+                                f'{entity.sigle} pour la campagne {annee} ({_format_active_tracks(same_entity_same_camp_stu)}).'
+                            )
+                        },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -456,6 +901,13 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                     app_obj.linked_admission_import_id = imp.id
 
             app_obj.save()
+            if hasattr(app_obj, 'result') and app_obj.result and app_obj.result.scores.exists():
+                _recompute_cohort_ranking(
+                    app_obj.entity,
+                    app_obj.annee_academique,
+                    actor_name=request.user.nom_complet,
+                    actor_role=request.user.role,
+                )
             AdmissionAuditLog.objects.create(
                 application=app_obj,
                 entity_id=app_obj.entity_id,
@@ -514,14 +966,12 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
         if not isinstance(scores_payload, list) or len(scores_payload) == 0:
             return Response({'detail': 'Au moins une épreuve est requise.'}, status=status.HTTP_400_BAD_REQUEST)
         publie = bool(request.data.get('publie', False))
-        seuil = float(request.data.get('seuil_admission', 65.0))
 
         with transaction.atomic():
             result_obj, _ = AdmissionExamResult.objects.get_or_create(
                 application=app_obj,
-                defaults={'seuil_admission': seuil, 'saisi_par': request.user.nom_complet},
+                defaults={'saisi_par': request.user.nom_complet},
             )
-            result_obj.seuil_admission = seuil
             result_obj.saisi_par = request.user.nom_complet
             result_obj.scores.all().delete()
             for item in scores_payload:
@@ -543,56 +993,37 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             result_obj.publie = publie
             if publie and not result_obj.date_publication:
                 result_obj.date_publication = timezone.now()
-            result_obj.save(update_fields=['publie', 'date_publication', 'saisi_par', 'seuil_admission'])
+            result_obj.save(update_fields=['publie', 'date_publication', 'saisi_par'])
 
-            # Promotion automatique CANDIDAT -> ETUDIANT uniquement si résultat publié ET admis
-            if publie and result_obj.admis:
-                profile = app_obj.candidate_profile
-                cand_user = UserAccount.objects.filter(
-                    Q(id=profile.user_id) | Q(email__iexact=profile.email)
-                ).first()
-                if cand_user and cand_user.role in ('CANDIDAT', 'ETUDIANT'):
-                    admitted = list(cand_user.admitted_entities or [])
-                    if app_obj.entity_id not in admitted:
-                        admitted.append(app_obj.entity_id)
-                    was_candidate = cand_user.role == 'CANDIDAT'
-                    cand_user.admitted_entities = admitted
-                    if was_candidate:
-                        cand_user.role = 'ETUDIANT'
-                        cand_user.titre_poste = 'Étudiant admis'
-                        cand_user.departement = app_obj.option_concours or app_obj.entity_id
-                    if not cand_user.telephone and profile.telephone:
-                        cand_user.telephone = profile.telephone
-                    if not cand_user.entity_id or cand_user.entity_id == 'AUCUNE':
-                        cand_user.entity_id = app_obj.entity_id
-                    cand_user.save(
-                        update_fields=[
-                            'role',
-                            'entity_id',
-                            'admitted_entities',
-                            'telephone',
-                            'titre_poste',
-                            'departement',
-                        ]
-                    )
-                    if was_candidate:
-                        AuditLog.objects.create(
-                            utilisateur=request.user.nom_complet,
-                            role=request.user.role,
-                            entity_id=app_obj.entity_id,
-                            module='admissions',
-                            action='Promotion automatique Candidat -> Étudiant après réussite concours',
-                            cible=f'{cand_user.nom_complet} ({app_obj.numero_dossier})',
-                            niveau='SENSIBLE',
-                        )
+            _recompute_cohort_ranking(
+                app_obj.entity,
+                app_obj.annee_academique,
+                actor_name=request.user.nom_complet,
+                actor_role=request.user.role,
+            )
+            result_obj.refresh_from_db()
 
+            rank_info = (
+                f'Rang {result_obj.rang}/{result_obj.total_classes}'
+                if result_obj.rang
+                else 'Non classé'
+            )
+            bar_info = (
+                f' · Barre {result_obj.barre_admission:.2f}/100'
+                if result_obj.barre_admission is not None
+                else ''
+            )
+            tie_info = ' · Retenu par équité ex æquo' if result_obj.retenu_par_ex_aequo else ''
             AdmissionAuditLog.objects.create(
                 application=app_obj,
                 entity_id=app_obj.entity_id,
                 acteur=request.user.nom_complet,
                 role=request.user.role,
                 action='Enregistrement résultat concours',
-                details=f'Moyenne {result_obj.moyenne_generale}/100 ({ "ADMIS" if result_obj.admis else "AJOURNE" })',
+                details=(
+                    f'Moyenne {result_obj.moyenne_generale}/100 · {rank_info}{bar_info}{tie_info} '
+                    f'({ "ADMIS" if result_obj.admis else "ÉCHOUÉ" })'
+                ),
             )
         return Response(AdmissionExamResultSerializer(result_obj).data)
 
@@ -742,7 +1173,21 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 action='Immatriculation GP7 Web',
                 details=f'Matricule généré : {code}',
             )
-        return Response({'student_id': student.id, 'code_etudiant': code})
+            carried_over_items = _carry_over_preparatory_grades(
+                profile=profile,
+                new_student=student,
+                entity=app_obj.entity,
+                program=program,
+                actor_name=request.user.nom_complet,
+                actor_role=request.user.role,
+                application_obj=app_obj,
+            )
+        return Response({
+            'student_id': student.id,
+            'code_etudiant': code,
+            'carried_over_count': len(carried_over_items),
+            'carried_over_courses': carried_over_items,
+        })
 
     def destroy(self, request, *args, **kwargs):
         if _effective_role(request.user) not in REGISTRARIAT_ROLES:
@@ -820,6 +1265,139 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             'horaires_admission': entity.horaires_admission,
             'options_admission': entity.options_admission,
         })
+
+    @action(detail=False, methods=['post'])
+    def update_concours_criteria(self, request, pk=None):
+        if _effective_role(request.user) not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        entity_id = request.data.get('entity_id')
+        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
+        entity = EntityConfig.objects.filter(id=entity_id).first()
+        if not entity:
+            return Response({'detail': 'Entité introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            quota = int(request.data.get('quota_places_admission', entity.quota_places_admission))
+            seuil_min = float(request.data.get('seuil_minimal_admission', entity.seuil_minimal_admission))
+            plancher = float(request.data.get('note_plancher_epreuve_admission', entity.note_plancher_epreuve_admission))
+        except (TypeError, ValueError):
+            return Response({'detail': 'Valeurs numériques invalides.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if quota < 1:
+            return Response({'detail': 'Le quota de places doit être supérieur ou égal à 1.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not (0 <= seuil_min <= 100) or not (0 <= plancher <= 100):
+            return Response({'detail': 'Les seuils facultatifs doivent être compris entre 0 et 100.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cleaned_opts = {}
+        raw_opts = request.data.get('quotas_options_admission')
+        if isinstance(raw_opts, dict):
+            for k, v in raw_opts.items():
+                label = str(k).strip()
+                if not label:
+                    continue
+                try:
+                    q_opt = int(v)
+                    if q_opt > 0:
+                        cleaned_opts[label] = q_opt
+                except (TypeError, ValueError):
+                    pass
+
+        with transaction.atomic():
+            entity.quota_places_admission = quota
+            entity.seuil_minimal_admission = round(seuil_min, 2)
+            entity.note_plancher_epreuve_admission = round(plancher, 2)
+            if raw_opts is not None:
+                entity.quotas_options_admission = cleaned_opts
+            entity.save(
+                update_fields=[
+                    'quota_places_admission',
+                    'seuil_minimal_admission',
+                    'note_plancher_epreuve_admission',
+                    'quotas_options_admission',
+                ]
+            )
+            campaigns = list(
+                AdmissionApplication.objects.filter(entity=entity)
+                .values_list('annee_academique', flat=True)
+                .distinct()
+            )
+            for camp in campaigns:
+                _recompute_cohort_ranking(
+                    entity,
+                    camp,
+                    actor_name=request.user.nom_complet,
+                    actor_role=request.user.role,
+                )
+            AdmissionAuditLog.objects.create(
+                application=None,
+                entity_id=entity.id,
+                acteur=request.user.nom_complet,
+                role=request.user.role,
+                action='Critères classement concours',
+                details=(
+                    f'{entity.sigle} — Quota {quota} places, '
+                    f'Moyenne min. {entity.seuil_minimal_admission:.2f}/100, '
+                    f'Plancher épreuve {entity.note_plancher_epreuve_admission:.2f}/100'
+                ),
+            )
+        return Response({
+            'entity_id': entity.id,
+            'quota_places_admission': entity.quota_places_admission,
+            'seuil_minimal_admission': entity.seuil_minimal_admission,
+            'note_plancher_epreuve_admission': entity.note_plancher_epreuve_admission,
+            'quotas_options_admission': entity.quotas_options_admission,
+        })
+
+    @action(detail=False, methods=['post'])
+    def publish_ranking_list(self, request, pk=None):
+        if _effective_role(request.user) not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        entity_id = request.data.get('entity_id')
+        annee = (request.data.get('annee_academique') or '').strip()
+        option_concours = (request.data.get('option_concours') or '').strip()
+        if not entity_id or not annee:
+            return Response(
+                {'detail': 'Les champs entity_id et annee_academique sont obligatoires.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
+        entity = EntityConfig.objects.filter(id=entity_id).first()
+        if not entity:
+            return Response({'detail': 'Entité introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            summary = _recompute_cohort_ranking(
+                entity,
+                annee,
+                publish_official=True,
+                option_filter=option_concours,
+                actor_name=request.user.nom_complet,
+                actor_role=request.user.role,
+            )
+            AdmissionAuditLog.objects.create(
+                application=None,
+                entity_id=entity.id,
+                acteur=request.user.nom_complet,
+                role=request.user.role,
+                action='Publication liste officielle concours',
+                details=(
+                    f'{entity.sigle} ({annee}) — {summary["published_count"]} résultat(s) publié(s), '
+                    f'{summary["admitted_count"]} admis (dont {summary["ex_aequo_count"]} ex æquo).'
+                ),
+            )
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=entity.id,
+                module='admissions',
+                action='Publication officielle liste concours',
+                cible=f'{entity.sigle} · {annee}',
+                apres=f'{summary["admitted_count"]} admis / barre {summary["barre_admission"]}',
+                niveau='SENSIBLE',
+            )
+        return Response(summary)
 
     @action(detail=False, methods=['get'])
     def export_csv(self, request, pk=None):

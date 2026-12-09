@@ -1,9 +1,12 @@
 // Utilitaires centralisés de contrôle de saisie, validation typée et isolation des données GP7 Web
 import {
+  AdmissionApplication,
+  AdmissionExamSubjectScore,
   Course,
   Enrollment,
   EntityConfig,
   GradeRecord,
+  Program,
   ScopeEntity,
   Student,
   StudentStatus,
@@ -244,12 +247,20 @@ export interface CampaignAdmissionConflictInput extends CandidateIdentityMatchIn
   targetCampaign?: string;
 }
 
+export interface HistoricalSameEntityDuplicate {
+  entityId: string;
+  campaign: string;
+  tracks: Student[];
+}
+
 export interface CampaignAdmissionConflictResult extends CandidateTracksLookup {
   targetCampaign: string;
+  sameEntitySameCampaignTracks: Student[];
   sameEntityActiveTracks: Student[];
   sameCampaignOtherEntityActiveTracks: Student[];
   crossCampaignActiveTracks: Student[];
   blockingTracks: Student[];
+  historicalSameEntityDuplicates: HistoricalSameEntityDuplicate[];
 }
 
 export function findCampaignAdmissionConflicts(
@@ -260,40 +271,74 @@ export function findCampaignAdmissionConflicts(
   const targetCampaign = normalizeCampaignYear(identity.targetCampaign);
   const targetEntityId = (identity.targetEntityId || '').trim().toUpperCase();
 
+  const sameEntitySameCampaignTracks: Student[] = [];
   const sameEntityActiveTracks: Student[] = [];
   const sameCampaignOtherEntityActiveTracks: Student[] = [];
   const crossCampaignActiveTracks: Student[] = [];
 
-  for (const track of activeTracks) {
+  for (const track of allTracks) {
     const trackEntity = (track.entityId || '').trim().toUpperCase();
     const trackCampaign = resolveStudentCampaign(track);
-    if (targetEntityId && trackEntity === targetEntityId) {
-      sameEntityActiveTracks.push(track);
-    } else if (targetCampaign && trackCampaign === targetCampaign) {
-      sameCampaignOtherEntityActiveTracks.push(track);
-    } else {
-      crossCampaignActiveTracks.push(track);
+    const isActive = isStudentTrackActive(track);
+    const isSameEntity = Boolean(targetEntityId && trackEntity === targetEntityId);
+    const isSameCampaign = Boolean(targetCampaign && trackCampaign === targetCampaign);
+
+    if (isSameEntity && isSameCampaign) {
+      sameEntitySameCampaignTracks.push(track);
+    }
+    if (isActive) {
+      if (isSameEntity) {
+        sameEntityActiveTracks.push(track);
+      } else if (isSameCampaign) {
+        sameCampaignOtherEntityActiveTracks.push(track);
+      } else {
+        crossCampaignActiveTracks.push(track);
+      }
     }
   }
 
   const seenIds = new Set<string>();
   const blockingTracks: Student[] = [];
-  for (const track of [...sameEntityActiveTracks, ...crossCampaignActiveTracks]) {
+  for (const track of [
+    ...sameEntitySameCampaignTracks,
+    ...sameEntityActiveTracks,
+    ...crossCampaignActiveTracks,
+  ]) {
     if (!seenIds.has(track.id)) {
       seenIds.add(track.id);
       blockingTracks.push(track);
     }
   }
 
+  const groupedByEntityCampaign: Record<string, { entityId: string; campaign: string; tracks: Student[] }> = {};
+  for (const track of allTracks) {
+    const trackEntity = (track.entityId || '').trim().toUpperCase();
+    const trackCampaign = resolveStudentCampaign(track) || 'Inconnue';
+    const key = `${trackEntity}::${trackCampaign}`;
+    if (!groupedByEntityCampaign[key]) {
+      groupedByEntityCampaign[key] = {
+        entityId: trackEntity,
+        campaign: trackCampaign,
+        tracks: [],
+      };
+    }
+    groupedByEntityCampaign[key].tracks.push(track);
+  }
+  const historicalSameEntityDuplicates = Object.values(groupedByEntityCampaign).filter(
+    (g) => g.tracks.length > 1
+  );
+
   return {
     allTracks,
     activeTracks,
     closedTracks,
     targetCampaign,
+    sameEntitySameCampaignTracks,
     sameEntityActiveTracks,
     sameCampaignOtherEntityActiveTracks,
     crossCampaignActiveTracks,
     blockingTracks,
+    historicalSameEntityDuplicates,
   };
 }
 
@@ -314,16 +359,24 @@ export function classifyNifIdentityGroups(students: Student[]): {
 
   Object.entries(groups).forEach(([nifKey, tracks]) => {
     if (tracks.length <= 1) return;
-    const distinctEntities = new Set(tracks.map((t) => t.entityId));
-    const hasSameEntityCollision = distinctEntities.size < tracks.length;
+    const entityCampaignKeys = new Set(
+      tracks.map((t) => `${t.entityId}::${resolveStudentCampaign(t) || '__UNKNOWN__'}`)
+    );
+    const hasSameEntitySameCampaignCollision = entityCampaignKeys.size < tracks.length;
     const activeTracks = tracks.filter((t) => isStudentTrackActive(t));
+    const activeEntityKeys = new Set(activeTracks.map((t) => t.entityId));
+    const hasSameEntityActiveCollision = activeEntityKeys.size < activeTracks.length;
     const activeCampaigns = new Set(
       activeTracks.map((t) => resolveStudentCampaign(t) || '__UNKNOWN__')
     );
     const hasCrossCampaignActiveCollision =
       activeTracks.length > 1 && activeCampaigns.size > 1;
 
-    if (hasSameEntityCollision || hasCrossCampaignActiveCollision) {
+    if (
+      hasSameEntitySameCampaignCollision ||
+      hasSameEntityActiveCollision ||
+      hasCrossCampaignActiveCollision
+    ) {
       duplicateNifs.add(nifKey);
     } else {
       multiEntitySameCampaignNifs.add(nifKey);
@@ -606,3 +659,503 @@ export function canUserViewStudent(params: {
 
   return true;
 }
+
+export interface PreparatoryCarryoverItem {
+  course: Course;
+  sourceStudent: Student;
+  sourceGrade: GradeRecord;
+  sourceProgram?: Program;
+}
+
+export interface PreparatoryCarryoverLookupInput extends CandidateIdentityMatchInput {
+  entityId: string;
+  targetCampaign?: string;
+  seuilSucces?: number;
+}
+
+const PREPARATORY_LEVEL_PATTERN =
+  /prop[eé]deutique|pr[eé]paratoire|\bprop\b|\bprep\b/i;
+
+export function isPreparatoryProgramOrTrack(params: {
+  program?: Pick<Program, 'type' | 'nom' | 'code' | 'niveau'>;
+  student?: Pick<Student, 'niveauActuel'>;
+  course?: Pick<Course, 'niveau'>;
+}): boolean {
+  if (params.program) {
+    if (params.program.type === 'PROPEDEUTIQUE') return true;
+    if (
+      PREPARATORY_LEVEL_PATTERN.test(params.program.nom || '') ||
+      PREPARATORY_LEVEL_PATTERN.test(params.program.code || '') ||
+      PREPARATORY_LEVEL_PATTERN.test(params.program.niveau || '')
+    ) {
+      return true;
+    }
+  }
+  if (params.course && PREPARATORY_LEVEL_PATTERN.test(params.course.niveau || '')) {
+    return true;
+  }
+  if (params.student && PREPARATORY_LEVEL_PATTERN.test(params.student.niveauActuel || '')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Règle UEH : un candidat admis qui n'a pas validé son année préparatoire ou propédeutique
+ * conserve les notes des matières déjà réussies (>= seuilSucces) dans la même entité.
+ * Lorsqu'il est réadmis et réimmatriculé lors d'une campagne ultérieure, ces notes sont reportées.
+ */
+export function findEligiblePreparatoryCarryoverGrades(params: {
+  students: Student[];
+  grades: GradeRecord[];
+  courses: Course[];
+  programs: Program[];
+  identity: PreparatoryCarryoverLookupInput;
+}): PreparatoryCarryoverItem[] {
+  const { students, grades, courses, programs, identity } = params;
+  const targetEntity = (identity.entityId || '').trim().toUpperCase();
+  if (!targetEntity) return [];
+
+  const seuilSucces = Number.isFinite(identity.seuilSucces)
+    ? Number(identity.seuilSucces)
+    : 60;
+  const targetCampaign = normalizeCampaignYear(identity.targetCampaign);
+
+  const { allTracks } = findStudentTracksForIdentity(students, identity);
+  const priorEntityTracks = allTracks.filter((trk) => {
+    if ((trk.entityId || '').trim().toUpperCase() !== targetEntity) return false;
+    if (trk.statut === 'DIPLOME') return false;
+    if (targetCampaign && resolveStudentCampaign(trk) === targetCampaign) return false;
+    return true;
+  });
+
+  if (priorEntityTracks.length === 0) return [];
+
+  const trackById = new Map<string, Student>();
+  priorEntityTracks.forEach((t) => trackById.set(t.id, t));
+
+  const courseById = new Map<string, Course>();
+  courses.forEach((c) => courseById.set(c.id, c));
+
+  const programById = new Map<string, Program>();
+  programs.forEach((p) => programById.set(p.id, p));
+
+  const bestByCourseId = new Map<string, PreparatoryCarryoverItem>();
+
+  for (const grade of grades) {
+    const sourceStudent = trackById.get(grade.studentId);
+    if (!sourceStudent) continue;
+    if (grade.statutPublication === 'BROUILLON') continue;
+    if (grade.moyenneCours < seuilSucces) continue;
+
+    const course = courseById.get(grade.courseId);
+    if (!course || (course.entityId || '').trim().toUpperCase() !== targetEntity) {
+      continue;
+    }
+
+    const courseProgram = programById.get(course.programId);
+    const studentProgram = programById.get(sourceStudent.programId);
+
+    const isCoursePrep = courseProgram
+      ? isPreparatoryProgramOrTrack({ program: courseProgram, course })
+      : isPreparatoryProgramOrTrack({ course });
+    const isStudentTrackPrep = isPreparatoryProgramOrTrack({
+      program: studentProgram,
+      student: sourceStudent,
+    });
+    const isEligiblePrep =
+      isCoursePrep ||
+      (isStudentTrackPrep && (!courseProgram || courseProgram.type === 'PROPEDEUTIQUE'));
+
+    if (!isEligiblePrep) continue;
+
+    const existing = bestByCourseId.get(course.id);
+    if (!existing || grade.moyenneCours > existing.sourceGrade.moyenneCours) {
+      bestByCourseId.set(course.id, {
+        course,
+        sourceStudent,
+        sourceGrade: grade,
+        sourceProgram: courseProgram || studentProgram,
+      });
+    }
+  }
+
+  return Array.from(bestByCourseId.values()).sort((a, b) =>
+    a.course.code.localeCompare(b.course.code, 'fr')
+  );
+}
+
+export function buildCarriedOverGradeRecords(params: {
+  items: PreparatoryCarryoverItem[];
+  newStudent: Student;
+  targetPeriodId?: string;
+  dateSaisie: string;
+  timestamp: string;
+  saisiPar: string;
+  actorRole: UserRole;
+}): GradeRecord[] {
+  const {
+    items,
+    newStudent,
+    targetPeriodId,
+    dateSaisie,
+    timestamp,
+    saisiPar,
+    actorRole,
+  } = params;
+  return items.map((item, idx) => {
+    const srcCampaign = resolveStudentCampaign(item.sourceStudent);
+    const idSuffix = `${Date.now().toString(36).slice(-4)}${idx}`;
+    return {
+      id: `GRD-REP-${newStudent.id}-${item.course.code}-${idSuffix}`,
+      studentId: newStudent.id,
+      courseId: item.course.id,
+      entityId: newStudent.entityId,
+      programId: newStudent.programId,
+      periodId: targetPeriodId || item.sourceGrade.periodId,
+      noteIntra: item.sourceGrade.noteIntra,
+      noteFinal: item.sourceGrade.noteFinal,
+      noteReprise: item.sourceGrade.noteReprise ?? null,
+      moyenneCours: item.sourceGrade.moyenneCours,
+      tentatives: item.sourceGrade.tentatives,
+      statutPublication: 'PUBLIE',
+      dateSaisie,
+      saisiPar: `Report UEH (${saisiPar})`,
+      noteReportee: true,
+      reporteDepuisCode: item.sourceStudent.codeEtudiant,
+      reporteDepuisCampagne: srcCampaign || undefined,
+      historiqueModifications: [
+        {
+          id: `HIST-REP-${newStudent.id}-${idx}-${idSuffix}`,
+          date: timestamp,
+          auteur: saisiPar,
+          role: actorRole,
+          ancienneNote: null,
+          nouvelleNote: item.sourceGrade.moyenneCours,
+          motif: `Report propédeutique UEH : note validée (${item.sourceGrade.moyenneCours.toFixed(2)}/100) conservée depuis ${item.sourceStudent.codeEtudiant}${srcCampaign ? ` (${srcCampaign})` : ''}.`,
+        },
+      ],
+    };
+  });
+}
+
+export interface CohortRankingSummary {
+  poolKey: string;
+  entityId: string;
+  campaign: string;
+  optionFilter?: string;
+  quota: number;
+  seuilMinimal: number;
+  notePlancherEpreuve: number;
+  totalClasses: number;
+  totalEligiblesSeuils: number;
+  totalAdmis: number;
+  exAequoRetenus: number;
+  barreAdmission: number | null;
+  isOfficial: boolean;
+}
+
+export function computeExamWeightedAverage(
+  epreuves: Pick<AdmissionExamSubjectScore, 'note' | 'bareme' | 'coefficient'>[]
+): number {
+  if (!epreuves || epreuves.length === 0) return 0;
+  let totalCoef = 0;
+  let weighted = 0;
+  for (const ep of epreuves) {
+    const bareme = Number(ep.bareme) > 0 ? Number(ep.bareme) : 100;
+    const note = Number(ep.note) || 0;
+    const coef = Math.max(1, Number(ep.coefficient) || 1);
+    totalCoef += coef;
+    weighted += (note / bareme) * 100 * coef;
+  }
+  if (totalCoef <= 0) return 0;
+  return Math.round((weighted / totalCoef) * 100) / 100;
+}
+
+export function resolveAdmissionQuotaForApplication(
+  entityConfig: Partial<EntityConfig> | undefined,
+  optionNom?: string
+): { quota: number; optionScoped?: string } {
+  const baseQuota = Math.max(1, Math.round(Number(entityConfig?.quotaPlacesAdmission) || 60));
+  const quotasMap = entityConfig?.quotasOptionsAdmission;
+  if (quotasMap && optionNom) {
+    const targetNorm = optionNom.trim().toLowerCase();
+    for (const [optKey, optVal] of Object.entries(quotasMap)) {
+      if (optKey.trim().toLowerCase() === targetNorm && Number(optVal) > 0) {
+        return {
+          quota: Math.max(1, Math.round(Number(optVal))),
+          optionScoped: optKey.trim(),
+        };
+      }
+    }
+  }
+  return { quota: baseQuota };
+}
+
+function getPoolKeyForApplication(
+  app: Pick<AdmissionApplication, 'entityId' | 'anneeAcademique' | 'optionNom'>,
+  entityConfig: Partial<EntityConfig> | undefined
+): {
+  poolKey: string;
+  campaign: string;
+  quota: number;
+  optionScoped?: string;
+} {
+  const campaign = normalizeCampaignYear(app.anneeAcademique) || app.anneeAcademique || '2025-2026';
+  const { quota, optionScoped } = resolveAdmissionQuotaForApplication(entityConfig, app.optionNom);
+  const poolKey = optionScoped
+    ? `${app.entityId}::${campaign}::OPT::${optionScoped.toLowerCase()}`
+    : `${app.entityId}::${campaign}::ENTITY`;
+  return { poolKey, campaign, quota, optionScoped };
+}
+
+/**
+ * Moteur officiel de classement UEH :
+ * 1. Seuls les dossiers validés avec notes saisies entrent dans le classement de la cohorte.
+ * 2. Les candidats sont classés par ordre décroissant de moyenne pondérée (/100).
+ * 3. Les seuils facultatifs (moyenne minimale /100 et note plancher par épreuve /100) filtrent les candidats éligibles.
+ * 4. La barre dynamique correspond à la note du dernier candidat classé dans le quota de places.
+ * 5. Principe d'équité ex æquo : tous les candidats éligibles ayant exactement la même note que le dernier retenu dans le quota sont également admis.
+ */
+export function computeCohortAdmissionRanking(params: {
+  applications: AdmissionApplication[];
+  entityConfigs: Record<string, EntityConfig>;
+  targetEntityId?: string;
+  targetCampaign?: string;
+}): {
+  applications: AdmissionApplication[];
+  summaries: Record<string, CohortRankingSummary>;
+} {
+  const { applications, entityConfigs, targetEntityId, targetCampaign } = params;
+  const targetCampNorm = targetCampaign ? normalizeCampaignYear(targetCampaign) : '';
+
+  const clonedApps: AdmissionApplication[] = applications.map((a) => ({
+    ...a,
+    resultat: a.resultat ? { ...a.resultat } : undefined,
+  }));
+
+  const pools = new Map<
+    string,
+    {
+      entityId: string;
+      campaign: string;
+      optionFilter?: string;
+      quota: number;
+      seuilMinimal: number;
+      notePlancherEpreuve: number;
+      items: Array<{
+        app: AdmissionApplication;
+        moyenne: number;
+        passesMinAvg: boolean;
+        passesSubjectFloor: boolean;
+        passesFloors: boolean;
+      }>;
+    }
+  >();
+
+  for (const app of clonedApps) {
+    if (targetEntityId && app.entityId !== targetEntityId) continue;
+    const appCampaign = normalizeCampaignYear(app.anneeAcademique) || app.anneeAcademique;
+    if (targetCampNorm && appCampaign !== targetCampNorm) continue;
+    if (!app.resultat || !app.resultat.epreuves || app.resultat.epreuves.length === 0) continue;
+
+    const moyenne = computeExamWeightedAverage(app.resultat.epreuves);
+    app.resultat.moyenne = moyenne;
+
+    if (app.statut !== 'VALIDE') {
+      app.resultat.admis = false;
+      app.resultat.rang = undefined;
+      app.resultat.totalClasses = 0;
+      app.resultat.retenuParExAequo = false;
+      app.resultat.motifNonAdmission =
+        app.statut === 'REJETE'
+          ? 'Dossier rejeté : exclu du classement officiel'
+          : 'Dossier en attente de validation';
+      continue;
+    }
+
+    const cfg = entityConfigs[app.entityId];
+    const seuilMinimal = Math.max(0, Number(cfg?.seuilMinimalAdmission) || 0);
+    const notePlancherEpreuve = Math.max(0, Number(cfg?.notePlancherEpreuveAdmission) || 0);
+    const { poolKey, campaign, quota, optionScoped } = getPoolKeyForApplication(app, cfg);
+
+    const passesMinAvg = seuilMinimal <= 0 || moyenne >= seuilMinimal;
+    const passesSubjectFloor =
+      notePlancherEpreuve <= 0 ||
+      app.resultat.epreuves.every((ep) => {
+        const bareme = Number(ep.bareme) > 0 ? Number(ep.bareme) : 100;
+        const equiv100 = (Number(ep.note) / bareme) * 100;
+        return equiv100 >= notePlancherEpreuve;
+      });
+    const passesFloors = passesMinAvg && passesSubjectFloor;
+
+    if (!pools.has(poolKey)) {
+      pools.set(poolKey, {
+        entityId: app.entityId,
+        campaign,
+        optionFilter: optionScoped,
+        quota,
+        seuilMinimal,
+        notePlancherEpreuve,
+        items: [],
+      });
+    }
+    pools.get(poolKey)!.items.push({
+      app,
+      moyenne,
+      passesMinAvg,
+      passesSubjectFloor,
+      passesFloors,
+    });
+  }
+
+  const summaries: Record<string, CohortRankingSummary> = {};
+
+  for (const [poolKey, pool] of pools.entries()) {
+    pool.items.sort((a, b) => {
+      if (b.moyenne !== a.moyenne) return b.moyenne - a.moyenne;
+      return a.app.numeroDossier.localeCompare(b.app.numeroDossier, 'fr');
+    });
+
+    const totalClasses = pool.items.length;
+    let currentRank = 0;
+    let prevMoyenne: number | null = null;
+    pool.items.forEach((entry, idx) => {
+      if (prevMoyenne === null || entry.moyenne < prevMoyenne) {
+        currentRank = idx + 1;
+        prevMoyenne = entry.moyenne;
+      }
+      entry.app.resultat!.rang = currentRank;
+      entry.app.resultat!.totalClasses = totalClasses;
+      entry.app.resultat!.quotaApplique = pool.quota;
+    });
+
+    const eligible = pool.items.filter((x) => x.passesFloors);
+    let barreAdmission: number | null = null;
+    if (eligible.length > 0) {
+      const cutoffIdx = Math.min(pool.quota, eligible.length) - 1;
+      barreAdmission = eligible[cutoffIdx].moyenne;
+    } else if (pool.seuilMinimal > 0) {
+      barreAdmission = pool.seuilMinimal;
+    }
+
+    let eligibleAdmisCount = 0;
+    let exAequoRetenus = 0;
+    const eligibleIndexByAppId = new Map<string, number>();
+    eligible.forEach((entry, eIdx) => {
+      eligibleIndexByAppId.set(entry.app.id, eIdx);
+    });
+
+    for (const entry of pool.items) {
+      const res = entry.app.resultat!;
+      res.barreAdmission = barreAdmission ?? undefined;
+      if (!entry.passesFloors) {
+        res.admis = false;
+        res.retenuParExAequo = false;
+        res.motifNonAdmission = !entry.passesMinAvg
+          ? `Moyenne (${entry.moyenne.toFixed(2)}) sous le seuil minimal requis (${pool.seuilMinimal.toFixed(2)}/100)`
+          : `Note d’épreuve inférieure au plancher requis (${pool.notePlancherEpreuve.toFixed(2)}/100)`;
+        continue;
+      }
+
+      const eIdx = eligibleIndexByAppId.get(entry.app.id) ?? 0;
+      const inQuotaOrTie =
+        barreAdmission !== null && (eIdx < pool.quota || entry.moyenne === barreAdmission);
+      if (inQuotaOrTie) {
+        res.admis = true;
+        const isTieExtension = eIdx >= pool.quota && entry.moyenne === barreAdmission;
+        res.retenuParExAequo = isTieExtension;
+        res.motifNonAdmission = undefined;
+        eligibleAdmisCount += 1;
+        if (isTieExtension) exAequoRetenus += 1;
+      } else {
+        res.admis = false;
+        res.retenuParExAequo = false;
+        res.motifNonAdmission =
+          barreAdmission !== null
+            ? `Hors quota (${pool.quota} places · barre ${barreAdmission.toFixed(2)}/100)`
+            : 'Hors quota de places disponible';
+      }
+    }
+
+    const isOfficial =
+      pool.items.length > 0 &&
+      pool.items.every(
+        (x) => x.app.resultat?.publie && x.app.resultat?.statutClassement === 'OFFICIEL'
+      );
+
+    summaries[poolKey] = {
+      poolKey,
+      entityId: pool.entityId,
+      campaign: pool.campaign,
+      optionFilter: pool.optionFilter,
+      quota: pool.quota,
+      seuilMinimal: pool.seuilMinimal,
+      notePlancherEpreuve: pool.notePlancherEpreuve,
+      totalClasses,
+      totalEligiblesSeuils: eligible.length,
+      totalAdmis: eligibleAdmisCount,
+      exAequoRetenus,
+      barreAdmission,
+      isOfficial,
+    };
+  }
+
+  return { applications: clonedApps, summaries };
+}
+
+export function previewCandidateScoreInCohort(params: {
+  applications: AdmissionApplication[];
+  entityConfigs: Record<string, EntityConfig>;
+  targetApp: AdmissionApplication;
+  draftEpreuves: AdmissionExamSubjectScore[];
+}): {
+  moyenne: number;
+  admis: boolean;
+  rang?: number;
+  totalClasses: number;
+  quota: number;
+  barreAdmission: number | null;
+  retenuParExAequo: boolean;
+  motifNonAdmission?: string;
+} {
+  const { applications, entityConfigs, targetApp, draftEpreuves } = params;
+  const moyenne = computeExamWeightedAverage(draftEpreuves);
+  const simulatedApps = applications.map((a) =>
+    a.id === targetApp.id
+      ? {
+          ...a,
+          resultat: {
+            moyenne,
+            admis: false,
+            publie: Boolean(a.resultat?.publie),
+            datePublication: a.resultat?.datePublication,
+            epreuves: draftEpreuves,
+            statutClassement: a.resultat?.statutClassement,
+          },
+        }
+      : a
+  );
+  const { applications: ranked } = computeCohortAdmissionRanking({
+    applications: simulatedApps,
+    entityConfigs,
+    targetEntityId: targetApp.entityId,
+    targetCampaign: targetApp.anneeAcademique,
+  });
+  const updated = ranked.find((a) => a.id === targetApp.id)?.resultat;
+  const { quota } = resolveAdmissionQuotaForApplication(
+    entityConfigs[targetApp.entityId],
+    targetApp.optionNom
+  );
+  return {
+    moyenne,
+    admis: Boolean(updated?.admis),
+    rang: updated?.rang,
+    totalClasses: updated?.totalClasses || 0,
+    quota: updated?.quotaApplique || quota,
+    barreAdmission: updated?.barreAdmission ?? null,
+    retenuParExAequo: Boolean(updated?.retenuParExAequo),
+    motifNonAdmission: updated?.motifNonAdmission,
+  };
+}
+

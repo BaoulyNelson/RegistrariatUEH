@@ -127,6 +127,10 @@ export interface EntityConfig {
   inscriptionAdmissionOuverte?: boolean;
   horairesAdmission?: Array<'AM' | 'PM'>;
   optionsAdmission?: string[];
+  quotaPlacesAdmission?: number;
+  seuilMinimalAdmission?: number;
+  notePlancherEpreuveAdmission?: number;
+  quotasOptionsAdmission?: Record<string, number>;
 }
 
 export interface PlatformConfig {
@@ -271,6 +275,9 @@ export interface GradeRecord {
   statutPublication: 'BROUILLON' | 'VALIDE' | 'PUBLIE';
   dateSaisie: string;
   saisiPar: string;
+  noteReportee?: boolean;
+  reporteDepuisCode?: string;
+  reporteDepuisCampagne?: string;
   historiqueModifications: GradeAuditEntry[];
 }
 
@@ -724,6 +731,13 @@ export interface AdmissionExamResult {
   publie: boolean;
   datePublication?: string;
   epreuves: AdmissionExamSubjectScore[];
+  rang?: number;
+  totalClasses?: number;
+  quotaApplique?: number;
+  barreAdmission?: number;
+  retenuParExAequo?: boolean;
+  motifNonAdmission?: string;
+  statutClassement?: 'PROVISOIRE' | 'OFFICIEL';
 }
 
 export type AdmissionApplicationStatus = 'EN_ATTENTE' | 'VALIDE' | 'REJETE';
@@ -780,6 +794,8 @@ export interface AdmissionAuditEntry {
     | 'MODIFICATION_DOSSIER'
     | 'CREATION_RESULTAT'
     | 'MODIF_RESULTAT'
+    | 'PUBLICATION_CLASSEMENT'
+    | 'CONFIG_QUOTA_CONCOURS'
     | 'OUVERTURE_ADMISSION'
     | 'IMMATRICULATION'
     | 'IMMATRICULATION_BLOQUEE'

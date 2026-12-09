@@ -159,6 +159,31 @@ export const EnrollmentWizardModule: React.FC = () => {
     [programCourses]
   );
 
+  const carriedOverGradeByCourseId = useMemo(() => {
+    const map: Record<string, (typeof db.grades)[number]> = {};
+    if (!selectedStudent) return map;
+    const seuil = entityConfig?.seuilSucces ?? 60;
+    db.grades.forEach((g) => {
+      if (
+        g.studentId === selectedStudent.id &&
+        g.noteReportee &&
+        g.moyenneCours >= seuil
+      ) {
+        map[g.courseId] = g;
+      }
+    });
+    return map;
+  }, [db.grades, selectedStudent, entityConfig]);
+
+  const mandatoryCoursesToTake = useMemo(
+    () => mandatoryCourses.filter((c) => !carriedOverGradeByCourseId[c.id]),
+    [mandatoryCourses, carriedOverGradeByCourseId]
+  );
+  const exemptedMandatoryCourses = useMemo(
+    () => mandatoryCourses.filter((c) => Boolean(carriedOverGradeByCourseId[c.id])),
+    [mandatoryCourses, carriedOverGradeByCourseId]
+  );
+
   const [selectedOptionals, setSelectedOptionals] = useState<string[]>([]);
   const [savedEnrollmentId, setSavedEnrollmentId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -227,10 +252,18 @@ export const EnrollmentWizardModule: React.FC = () => {
     return sum + (c ? c.credits : 0);
   }, 0);
 
-  const mandatoryCredits = mandatoryCourses.reduce((s, c) => s + c.credits, 0);
+  const mandatoryCredits = mandatoryCoursesToTake.reduce(
+    (s, c) => s + c.credits,
+    0
+  );
+  const exemptedCredits = exemptedMandatoryCourses.reduce(
+    (s, c) => s + c.credits,
+    0
+  );
   const totalCredits = mandatoryCredits + optionalCredits;
 
   const toggleOptional = (courseId: string, credits: number) => {
+    if (carriedOverGradeByCourseId[courseId]) return;
     if (selectedOptionals.includes(courseId)) {
       setSelectedOptionals((prev) => prev.filter((id) => id !== courseId));
     } else {
@@ -252,7 +285,7 @@ export const EnrollmentWizardModule: React.FC = () => {
       studentId: selectedStudent.id,
       programId: activeProgramId,
       periodId: currentPeriod.id,
-      coursObligatoiresIds: mandatoryCourses.map((c) => c.id),
+      coursObligatoiresIds: mandatoryCoursesToTake.map((c) => c.id),
       coursOptionnelsIds: selectedOptionals,
       creditsInscrits: totalCredits,
     });
@@ -543,6 +576,11 @@ export const EnrollmentWizardModule: React.FC = () => {
                     >
                       <span className="font-medium text-[#334155] dark:text-slate-300">
                         {coursesById[g.courseId]?.code}
+                        {g.noteReportee && (
+                          <span className="ml-1.5 text-[10px] font-semibold text-[#14307A] dark:text-blue-300">
+                            (Report UEH)
+                          </span>
+                        )}
                       </span>
                       <span
                         className={`font-mono-tabular font-bold ${
@@ -623,37 +661,71 @@ export const EnrollmentWizardModule: React.FC = () => {
                     ③ Cours obligatoires (pré-cochés et verrouillés)
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
-                    Total obligatoire : {mandatoryCredits} crédits
+                    À suivre cette période : {mandatoryCredits} crédits
+                    {exemptedCredits > 0 ? ` · ${exemptedCredits} crédits déjà acquis par report propédeutique` : ''}
                   </p>
                 </div>
               </div>
-              <div className="divide-y divide-[#E3E8EF] rounded-xl border border-[#E3E8EF] dark:divide-slate-800 dark:border-slate-800">
-                {mandatoryCourses.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
-                  >
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked
-                        disabled
-                        className="h-4 w-4 rounded border-slate-300 text-[#14307A]"
-                      />
-                      <div>
-                        <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
-                          {c.code}
-                        </span>{' '}
-                        <span className="font-semibold text-[#0F172A] dark:text-white">
-                          {c.titre}
-                        </span>
-                      </div>
-                    </div>
-                    <span className="font-mono-tabular text-[#475569] dark:text-slate-300">
-                      {c.credits} crédits · Coef. {c.coefficient}
-                    </span>
+              {exemptedMandatoryCourses.length > 0 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/25">
+                  <div className="font-bold text-[#0E9F6E] dark:text-emerald-300">
+                    Matières propédeutiques conservées par report UEH ({exemptedMandatoryCourses.length}) — Dispensé de repasser
                   </div>
-                ))}
+                  <div className="mt-2 divide-y divide-emerald-200/70 dark:divide-emerald-900/40">
+                    {exemptedMandatoryCourses.map((c) => {
+                      const gr = carriedOverGradeByCourseId[c.id];
+                      return (
+                        <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                          <div>
+                            <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-300">
+                              {c.code}
+                            </span>{' '}
+                            <span className="font-semibold text-[#0F172A] dark:text-white">
+                              {c.titre}
+                            </span>
+                          </div>
+                          <span className="font-mono-tabular font-semibold text-[#0E9F6E] dark:text-emerald-300">
+                            Acquis : {gr?.moyenneCours.toFixed(2)}/100 ({c.credits} cr. · Report {gr?.reporteDepuisCode || 'UEH'})
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="divide-y divide-[#E3E8EF] rounded-xl border border-[#E3E8EF] dark:divide-slate-800 dark:border-slate-800">
+                {mandatoryCoursesToTake.length === 0 ? (
+                  <div className="px-4 py-4 text-xs text-[#64748B] dark:text-slate-400">
+                    Toutes les matières obligatoires listées ont déjà été validées par report propédeutique UEH.
+                  </div>
+                ) : (
+                  mandatoryCoursesToTake.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked
+                          disabled
+                          className="h-4 w-4 rounded border-slate-300 text-[#14307A]"
+                        />
+                        <div>
+                          <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
+                            {c.code}
+                          </span>{' '}
+                          <span className="font-semibold text-[#0F172A] dark:text-white">
+                            {c.titre}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="font-mono-tabular text-[#475569] dark:text-slate-300">
+                        {c.credits} crédits · Coef. {c.coefficient}
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
               <div className="flex flex-wrap justify-end gap-2">
                 <button
@@ -692,16 +764,22 @@ export const EnrollmentWizardModule: React.FC = () => {
               </div>
               <div className="divide-y divide-[#E3E8EF] rounded-xl border border-[#E3E8EF] dark:divide-slate-800 dark:border-slate-800">
                 {optionalCourses.map((c) => {
-                  const checked = selectedOptionals.includes(c.id);
+                  const carriedGrade = carriedOverGradeByCourseId[c.id];
+                  const checked = !carriedGrade && selectedOptionals.includes(c.id);
                   return (
                     <label
                       key={c.id}
-                      className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs ${
+                        carriedGrade
+                          ? 'bg-emerald-50/40 opacity-85 dark:bg-emerald-950/20'
+                          : 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
                     >
                       <div className="flex items-center gap-3">
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={Boolean(carriedGrade)}
                           onChange={() => toggleOptional(c.id, c.credits)}
                           className="h-4 w-4 rounded border-slate-300 text-[#14307A]"
                         />
@@ -712,6 +790,11 @@ export const EnrollmentWizardModule: React.FC = () => {
                           <span className="font-semibold text-[#0F172A] dark:text-white">
                             {c.titre}
                           </span>
+                          {carriedGrade && (
+                            <span className="ml-2 text-[11px] font-semibold text-[#0E9F6E] dark:text-emerald-400">
+                              Dispensé — Note reportée ({carriedGrade.moyenneCours.toFixed(2)}/100)
+                            </span>
+                          )}
                         </div>
                       </div>
                       <span className="font-mono-tabular text-[#475569] dark:text-slate-300">

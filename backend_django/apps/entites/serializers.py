@@ -17,6 +17,16 @@ class EntityConfigSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 'Seuils incohérents : 0 ≤ note éliminatoire ≤ plancher reprise < seuil de succès ≤ 100.'
             )
+        quota_places = attrs.get('quota_places_admission', getattr(self.instance, 'quota_places_admission', 60))
+        seuil_min_adm = attrs.get('seuil_minimal_admission', getattr(self.instance, 'seuil_minimal_admission', 0.0))
+        plancher_ep = attrs.get(
+            'note_plancher_epreuve_admission',
+            getattr(self.instance, 'note_plancher_epreuve_admission', 0.0),
+        )
+        if quota_places is not None and int(quota_places) < 1:
+            raise serializers.ValidationError('Le quota de places du concours doit être supérieur ou égal à 1.')
+        if not (0 <= float(seuil_min_adm or 0) <= 100) or not (0 <= float(plancher_ep or 0) <= 100):
+            raise serializers.ValidationError('Les seuils optionnels du concours doivent être compris entre 0 et 100.')
         return attrs
 
 

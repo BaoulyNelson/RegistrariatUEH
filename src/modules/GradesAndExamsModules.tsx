@@ -428,10 +428,17 @@ export const GradesModule: React.FC = () => {
                     return (
                       <tr key={g.id}>
                         <td className="px-4 py-3">
-                          <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
-                            {crs?.code}
-                          </span>{' '}
-                          {crs?.titre}
+                          <div>
+                            <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
+                              {crs?.code}
+                            </span>{' '}
+                            {crs?.titre}
+                          </div>
+                          {g.noteReportee && (
+                            <div className="mt-0.5 text-[11px] font-medium text-[#0E9F6E] dark:text-emerald-400">
+                              Report propédeutique UEH{g.reporteDepuisCode ? ` (depuis ${g.reporteDepuisCode})` : ''} — dispensé de repasser
+                            </div>
+                          )}
                         </td>
                         <td className="font-mono-tabular px-4 py-3 text-right">
                           {hidden ? 'Masqué' : g.noteIntra.toFixed(1)}
@@ -736,6 +743,11 @@ export const GradesModule: React.FC = () => {
                         </div>
                         <div className="font-mono-tabular text-[11px] text-[#64748B] dark:text-slate-400">
                           {s.codeEtudiant}
+                          {g?.noteReportee && (
+                            <span className="ml-1.5 font-sans font-semibold text-[#0E9F6E] dark:text-emerald-400">
+                              · Report UEH{g.reporteDepuisCode ? ` (${g.reporteDepuisCode})` : ''}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="font-mono-tabular px-4 py-2.5 text-right">

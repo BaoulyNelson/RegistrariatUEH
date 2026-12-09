@@ -6,9 +6,10 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.cours.models import Program
+from apps.cours.models import AcademicPeriod, Course, Program
 from apps.entites.models import EntityConfig
 from apps.etudiants.models import AdmissionImportRecord, Student
+from apps.notes.models import GradeRecord
 from apps.admissions.models import (
     AdmissionApplication,
     AdmissionCandidateProfile,
@@ -437,7 +438,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
         self.assertEqual(cand_user.role, 'CANDIDAT')
         self.assertEqual(cand_user.entity_id, 'AUCUNE')
 
-        # 2. Résultat publié mais ajourné => reste CANDIDAT / AUCUNE
+        # 2. Résultat publié mais échoué => reste CANDIDAT / AUCUNE
         self.client.post(
             f'/api/admissions/applications/{app_obj.id}/save_result/',
             {'publie': True, 'scores': [{'matiere_code': 'BIO', 'matiere_libelle': 'Biologie', 'coefficient': 1, 'note_sur_100': 50}]},
@@ -743,3 +744,213 @@ class AdmissionsWorkflowAPITests(APITestCase):
         self.assertEqual(r_imm_ok.status_code, status.HTTP_200_OK)
         self.assertIn('UEH-2026-INAGHEI-', r_imm_ok.data['code_etudiant'])
         self.assertEqual(Student.objects.filter(nif='777-888-999-1').count(), 4)
+
+        # 3. Même après clôture de FAMV (2025-2026), une seconde immatriculation à FAMV sur la même campagne 2025-2026 est bloquée
+        r_dup_same_ent_same_camp = self.client.post(
+            '/api/students/',
+            {
+                'id': 'STU-DUP-FAMV-2025',
+                'code_etudiant': 'UEH-2025-FAMV-99999',
+                'nif': '777-888-999-1',
+                'cin': '0077889911',
+                'nom': 'Jean',
+                'prenom': 'Marc',
+                'sexe': 'M',
+                'date_naissance': '2003-05-10',
+                'lieu_naissance': 'Port-au-Prince',
+                'email': 'multi.entite@gmail.com',
+                'telephone': '+509 3710-2211',
+                'adresse': 'Delmas 33',
+                'entity': 'FAMV',
+                'program': self.program_famv.id,
+                'niveau_actuel': '1ère année / Propédeutique',
+                'promotion': 'Promo 2025',
+                'campagne_admission': '2025-2026',
+                'statut': 'DOSSIER_OUVERT',
+                'date_entree': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_dup_same_ent_same_camp.status_code, status.HTTP_409_CONFLICT)
+
+    def test_preparatory_grade_carryover_on_readmission(self):
+        prop_program = Program.objects.create(
+            id='PRG-FAMV-PROP-TEST',
+            entity=self.famv,
+            departement='Sciences de Base',
+            code='FAMV-PROP-T',
+            nom='Propédeutique Agronomie',
+            type='PROPEDEUTIQUE',
+            niveau='Propédeutique 1ère année',
+            duree_annees=1,
+            credits_total_requis=30,
+        )
+        period_2025 = AcademicPeriod.objects.create(
+            id='PER-FAMV-2025-T',
+            entity=self.famv,
+            annee_academique='2025-2026',
+            code='Q1-2526-T',
+            nom='1er Quadrimestre 2025-2026',
+            type='QUADRIMESTRE',
+            date_debut=date(2025, 10, 6),
+            date_fin=date(2026, 2, 20),
+            statut='CLOTUREE',
+        )
+        period_2026 = AcademicPeriod.objects.create(
+            id='PER-FAMV-2026-T',
+            entity=self.famv,
+            annee_academique='2026-2027',
+            code='Q1-2627-T',
+            nom='1er Quadrimestre 2026-2027',
+            type='QUADRIMESTRE',
+            date_debut=date(2026, 10, 5),
+            date_fin=date(2027, 2, 19),
+            statut='EN_COURS',
+        )
+        crs_bot = Course.objects.create(
+            id='CRS-FAMV-BOT-T',
+            entity=self.famv,
+            program=prop_program,
+            code='AGR-101',
+            titre='Botanique Générale',
+            type='OBLIGATOIRE',
+            credits=4,
+            coefficient=3,
+            niveau='Propédeutique 1ère année',
+        )
+        crs_chim = Course.objects.create(
+            id='CRS-FAMV-CHIM-T',
+            entity=self.famv,
+            program=prop_program,
+            code='AGR-102',
+            titre='Chimie des Sols',
+            type='OBLIGATOIRE',
+            credits=4,
+            coefficient=3,
+            niveau='Propédeutique 1ère année',
+        )
+        crs_math = Course.objects.create(
+            id='CRS-FAMV-MATH-T',
+            entity=self.famv,
+            program=prop_program,
+            code='AGR-103',
+            titre='Mathématiques Agronomiques',
+            type='OBLIGATOIRE',
+            credits=3,
+            coefficient=2,
+            niveau='Propédeutique 1ère année',
+        )
+        profile = self._create_complete_profile(
+            email='report.prop@gmail.com',
+            nif='888-999-111-2',
+            cin='0088991112',
+        )
+        self.client.force_authenticate(user=self.admin_user)
+
+        # 1. Année 2025-2026 : immatriculation en Propédeutique
+        r_app1 = self.client.post(
+            '/api/admissions/applications/',
+            {
+                'candidate_profile': profile.id,
+                'entity': 'FAMV',
+                'option_concours': 'Agronomie',
+                'program': prop_program.id,
+                'annee_academique': '2025-2026',
+                'horaire_souhaite': 'AM',
+                'banque': 'Sogebank',
+                'seq': '910001',
+                'till': '01',
+                'date_paiement': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_app1.status_code, status.HTTP_201_CREATED)
+        app1_id = r_app1.data['id']
+        self.client.post(f'/api/admissions/applications/{app1_id}/validate_or_reject/', {'decision': 'VALIDE'}, format='json')
+        r_imm1 = self.client.post(f'/api/admissions/applications/{app1_id}/immatriculate/', {}, format='json')
+        self.assertEqual(r_imm1.status_code, status.HTTP_200_OK)
+        stu1_id = r_imm1.data['student_id']
+        stu1 = Student.objects.get(pk=stu1_id)
+
+        # L'étudiant réussit AGR-101 (78) et AGR-102 (70), mais échoue AGR-103 (42)
+        GradeRecord.objects.create(
+            id='GRD-T-BOT',
+            student=stu1,
+            course=crs_bot,
+            entity=self.famv,
+            program=prop_program,
+            period=period_2025,
+            note_intra=76,
+            note_final=80,
+            statut_publication='PUBLIE',
+            saisi_par='Prof Test',
+        )
+        GradeRecord.objects.create(
+            id='GRD-T-CHIM',
+            student=stu1,
+            course=crs_chim,
+            entity=self.famv,
+            program=prop_program,
+            period=period_2025,
+            note_intra=70,
+            note_final=70,
+            statut_publication='PUBLIE',
+            saisi_par='Prof Test',
+        )
+        GradeRecord.objects.create(
+            id='GRD-T-MATH',
+            student=stu1,
+            course=crs_math,
+            entity=self.famv,
+            program=prop_program,
+            period=period_2025,
+            note_intra=40,
+            note_final=43,
+            statut_publication='PUBLIE',
+            saisi_par='Prof Test',
+        )
+
+        # Clôture de l'année propédeutique non validée
+        r_close = self.client.post(
+            f'/api/students/{stu1_id}/update_status/',
+            {'statut': 'DOSSIER_FERME', 'motif': 'Année propédeutique non validée'},
+            format='json',
+        )
+        self.assertEqual(r_close.status_code, status.HTTP_200_OK)
+
+        # 2. Année 2026-2027 : repasse le concours d'admission, réussit et est réimmatriculé
+        r_app2 = self.client.post(
+            '/api/admissions/applications/',
+            {
+                'candidate_profile': profile.id,
+                'entity': 'FAMV',
+                'option_concours': 'Agronomie',
+                'program': prop_program.id,
+                'annee_academique': '2026-2027',
+                'horaire_souhaite': 'AM',
+                'banque': 'Sogebank',
+                'seq': '920001',
+                'till': '02',
+                'date_paiement': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_app2.status_code, status.HTTP_201_CREATED)
+        app2_id = r_app2.data['id']
+        self.client.post(
+            f'/api/admissions/applications/{app2_id}/save_result/',
+            {'publie': True, 'scores': [{'matiere_code': 'BIO', 'matiere_libelle': 'Biologie', 'coefficient': 1, 'note_sur_100': 81}]},
+            format='json',
+        )
+        self.client.post(f'/api/admissions/applications/{app2_id}/validate_or_reject/', {'decision': 'VALIDE'}, format='json')
+        r_imm2 = self.client.post(f'/api/admissions/applications/{app2_id}/immatriculate/', {}, format='json')
+        self.assertEqual(r_imm2.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_imm2.data['carried_over_count'], 2)
+
+        stu2_id = r_imm2.data['student_id']
+        carried_grades = GradeRecord.objects.filter(student_id=stu2_id, note_reportee=True).order_by('course__code')
+        self.assertEqual(carried_grades.count(), 2)
+        self.assertEqual([g.course.code for g in carried_grades], ['AGR-101', 'AGR-102'])
+        self.assertEqual(carried_grades[0].period_id, period_2026.id)
+        self.assertEqual(carried_grades[0].reporte_depuis_code, stu1.code_etudiant)
+        self.assertFalse(GradeRecord.objects.filter(student_id=stu2_id, course=crs_math).exists())

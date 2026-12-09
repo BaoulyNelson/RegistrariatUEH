@@ -99,6 +99,14 @@ interface DrfApplication {
   linked_student_id?: string;
   result?: {
     moyenne_generale: number;
+    seuil_admission?: number;
+    rang?: number | null;
+    total_classes?: number;
+    quota_applique?: number;
+    barre_admission?: number | null;
+    retenu_par_ex_aequo?: boolean;
+    motif_non_admission?: string;
+    statut_classement?: 'PROVISOIRE' | 'OFFICIEL';
     admis: boolean;
     publie: boolean;
     date_publication?: string | null;
@@ -145,6 +153,10 @@ interface DrfEntityConfigSummary {
   inscription_admission_ouverte?: boolean;
   horaires_admission?: Array<'AM' | 'PM'>;
   options_admission?: string[];
+  quota_places_admission?: number;
+  seuil_minimal_admission?: number;
+  note_plancher_epreuve_admission?: number;
+  quotas_options_admission?: Record<string, number>;
 }
 
 export function mapDrfProfile(raw: DrfProfile): AdmissionCandidateProfile {
@@ -231,6 +243,13 @@ export function mapDrfApplication(raw: DrfApplication): AdmissionApplication {
           admis: raw.result.admis,
           publie: raw.result.publie,
           datePublication: raw.result.date_publication || undefined,
+          rang: raw.result.rang ?? undefined,
+          totalClasses: raw.result.total_classes ?? undefined,
+          quotaApplique: raw.result.quota_applique ?? undefined,
+          barreAdmission: raw.result.barre_admission ?? undefined,
+          retenuParExAequo: Boolean(raw.result.retenu_par_ex_aequo),
+          motifNonAdmission: raw.result.motif_non_admission || undefined,
+          statutClassement: raw.result.statut_classement || 'PROVISOIRE',
           epreuves: raw.result.scores.map((s, idx) => ({
             id: s.id || `EPR-${idx + 1}`,
             matiere: s.matiere_libelle,
@@ -255,6 +274,10 @@ export async function fetchAllAdmissionData(): Promise<{
       inscriptionAdmissionOuverte: boolean;
       horairesAdmission: AdmissionShift[];
       optionsAdmission: string[];
+      quotaPlacesAdmission: number;
+      seuilMinimalAdmission: number;
+      notePlancherEpreuveAdmission: number;
+      quotasOptionsAdmission: Record<string, number>;
     }
   >;
 }> {
@@ -273,6 +296,10 @@ export async function fetchAllAdmissionData(): Promise<{
       inscriptionAdmissionOuverte: boolean;
       horairesAdmission: AdmissionShift[];
       optionsAdmission: string[];
+      quotaPlacesAdmission: number;
+      seuilMinimalAdmission: number;
+      notePlancherEpreuveAdmission: number;
+      quotasOptionsAdmission: Record<string, number>;
     }
   > = {};
   unwrapList(entitiesRaw).forEach((ent) => {
@@ -283,6 +310,13 @@ export async function fetchAllAdmissionData(): Promise<{
           ? ent.horaires_admission
           : ['AM', 'PM'],
       optionsAdmission: Array.isArray(ent.options_admission) ? ent.options_admission : [],
+      quotaPlacesAdmission: Number(ent.quota_places_admission) || 60,
+      seuilMinimalAdmission: Number(ent.seuil_minimal_admission) || 0,
+      notePlancherEpreuveAdmission: Number(ent.note_plancher_epreuve_admission) || 0,
+      quotasOptionsAdmission:
+        ent.quotas_options_admission && typeof ent.quotas_options_admission === 'object'
+          ? ent.quotas_options_admission
+          : {},
     };
   });
 
@@ -524,11 +558,31 @@ export async function saveAdmissionResultApi(
 
 export async function immatriculateFromAdmissionApi(
   applicationId: string
-): Promise<{ student_id: string; code_etudiant: string }> {
-  return apiRequest<{ student_id: string; code_etudiant: string }>(
-    `/api/admissions/applications/${applicationId}/immatriculate/`,
-    { method: 'POST', body: JSON.stringify({}) }
-  );
+): Promise<{
+  student_id: string;
+  code_etudiant: string;
+  carried_over_count?: number;
+  carried_over_courses?: Array<{
+    course_code: string;
+    course_titre: string;
+    moyenne_cours: number;
+    source_code: string;
+  }>;
+}> {
+  return apiRequest<{
+    student_id: string;
+    code_etudiant: string;
+    carried_over_count?: number;
+    carried_over_courses?: Array<{
+      course_code: string;
+      course_titre: string;
+      moyenne_cours: number;
+      source_code: string;
+    }>;
+  }>(`/api/admissions/applications/${applicationId}/immatriculate/`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export async function saveAdmissionDraftApi(input: {
@@ -613,4 +667,43 @@ export async function toggleEntityAdmissionOpenApi(
       ...(optionsAdmission !== undefined ? { options_admission: optionsAdmission } : {}),
     }),
   });
+}
+
+export async function updateEntityAdmissionCriteriaApi(
+  entityId: EntityCode,
+  criteria: {
+    quotaPlacesAdmission: number;
+    seuilMinimalAdmission: number;
+    notePlancherEpreuveAdmission: number;
+    quotasOptionsAdmission?: Record<string, number>;
+  }
+): Promise<void> {
+  await apiRequest('/api/admissions/applications/update_concours_criteria/', {
+    method: 'POST',
+    body: JSON.stringify({
+      entity_id: entityId,
+      quota_places_admission: criteria.quotaPlacesAdmission,
+      seuil_minimal_admission: criteria.seuilMinimalAdmission,
+      note_plancher_epreuve_admission: criteria.notePlancherEpreuveAdmission,
+      quotas_options_admission: criteria.quotasOptionsAdmission || {},
+    }),
+  });
+}
+
+export async function publishAdmissionRankingListApi(
+  entityId: EntityCode,
+  anneeAcademique: string,
+  optionNom?: string
+): Promise<{ published_count: number; admitted_count: number }> {
+  return apiRequest<{ published_count: number; admitted_count: number }>(
+    '/api/admissions/applications/publish_ranking_list/',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        entity_id: entityId,
+        annee_academique: anneeAcademique,
+        ...(optionNom ? { option_concours: optionNom } : {}),
+      }),
+    }
+  );
 }

@@ -55,12 +55,16 @@ import {
   Stepper,
 } from '../components/ui/CommonUI';
 import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphics';
+import { AdmissionResultBulletin } from '../components/admissions/AdmissionResultBulletin';
 import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
 import { getCandidateCopy } from '../i18n/candidateTranslations';
 import {
   findCampaignAdmissionConflicts,
+  findEligiblePreparatoryCarryoverGrades,
   formatStudentTracksSummary,
+  normalizeCampaignYear,
+  resolveStudentCampaign,
 } from '../services/validationHelper';
 
 const MAX_DOC_BYTES = 2 * 1024 * 1024; // 2 MB par document
@@ -232,11 +236,19 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     selectedCampaignYear,
   ]);
 
-  // Entités où le candidat n'a pas encore effectué d'inscription pour la campagne sélectionnée
-  const alreadyAppliedEntityIds = useMemo(
-    () => new Set(campaignApps.map((a) => a.entityId)),
-    [campaignApps]
-  );
+  // Entités où le candidat n'a pas encore effectué d'inscription ni d'immatriculation pour la campagne sélectionnée
+  const alreadyAppliedEntityIds = useMemo(() => {
+    const ids = new Set(campaignApps.map((a) => a.entityId));
+    const targetCamp = normalizeCampaignYear(selectedCampaignYear);
+    if (targetCamp) {
+      myIdentityTracks.allTracks.forEach((trk) => {
+        if (resolveStudentCampaign(trk) === targetCamp) {
+          ids.add(trk.entityId);
+        }
+      });
+    }
+    return ids;
+  }, [campaignApps, myIdentityTracks.allTracks, selectedCampaignYear]);
 
   const availableEntitiesForApp = useMemo(
     () =>
@@ -245,6 +257,30 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       ),
     [db.entityConfigs, alreadyAppliedEntityIds]
   );
+
+  const getCarryoverForEntity = (entityId: string, campaignYear?: string, excludeStudentId?: string) => {
+    if (!entityId) return [];
+    const linkedStudentIds = [
+      ...(currentUser.linkedStudentId ? [currentUser.linkedStudentId] : []),
+      ...myApps.filter((a) => a.studentIdGP7).map((a) => a.studentIdGP7!),
+    ];
+    return findEligiblePreparatoryCarryoverGrades({
+      students: db.students,
+      grades: db.grades,
+      courses: db.courses,
+      programs: db.programs,
+      identity: {
+        nif: linkedProfile?.nif || profileForm.nif,
+        ninu: linkedProfile?.ninu || profileForm.ninu,
+        email: linkedProfile?.email || currentUser.email,
+        linkedStudentIds,
+        excludeStudentId,
+        entityId,
+        targetCampaign: campaignYear,
+        seuilSucces: db.entityConfigs[entityId]?.seuilSucces,
+      },
+    });
+  };
 
   // Formulaire Mes Inscriptions
   const defaultEntityForApp: EntityCode = useMemo(() => {
@@ -1719,6 +1755,23 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
             )
           )}
 
+          {(() => {
+            const targetCarryover = getCarryoverForEntity(
+              appForm.entityId,
+              selectedCampaignYear
+            );
+            if (targetCarryover.length === 0) return null;
+            return (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0E9F6E] dark:text-emerald-300" />
+                <div>
+                  <strong>Conservation des notes propédeutiques (UEH) — {appForm.entityId} :</strong>{' '}
+                  vous avez déjà réussi {targetCarryover.length} matière(s) préparatoire(s)/propédeutique(s) ({targetCarryover.map((x) => `${x.course.code} : ${x.sourceGrade.moyenneCours.toFixed(1)}/100`).join(', ')}). En cas d&apos;admission et de réimmatriculation, ces notes seront automatiquement reportées dans votre nouveau dossier : vous n&apos;aurez pas à les repasser.
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Formulaire choix d'entité, programme & paiement + Brouillons */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
@@ -2156,7 +2209,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       {/* RUBRIQUE 4 : MES RÉSULTATS                                          */}
       {/* =================================================================== */}
       {activeSection === 'candidat_resultats' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           {publishedResults.length === 0 ? (
             <EmptyState
               icon={<Award className="h-6 w-6" />}
@@ -2174,74 +2227,49 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
               }
             />
           ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-5">
               {publishedResults.map((app) => {
-                const res = app.resultat!;
-                const ent = db.entityConfigs[app.entityId];
+                const carryoverSubjects = getCarryoverForEntity(
+                  app.entityId,
+                  app.anneeAcademique,
+                  app.studentIdGP7
+                ).map((item) => ({
+                  code: item.course.code,
+                  titre: item.course.titre,
+                  moyenne: item.sourceGrade.moyenneCours,
+                  sourceCode: item.sourceStudent.codeEtudiant,
+                }));
                 return (
-                  <div
+                  <AdmissionResultBulletin
                     key={app.id}
-                    className="rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]"
-                  >
-                    <div className="flex items-start justify-between gap-3 border-b border-[#E3E8EF] pb-3 dark:border-slate-800">
-                      <div>
-                        <div className="font-mono-tabular text-[11px] font-bold text-[#14307A] dark:text-blue-400">
-                          {copy.results.filePrefix}{app.numeroDossier}
-                        </div>
-                        <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                          {ent?.sigle || app.entityId} — {app.optionNom}
-                        </h3>
-                        <p className="text-[11px] text-[#64748B] dark:text-slate-400">
-                          {copy.results.publishedOn(res.datePublication || app.dateInscription)}
-                        </p>
-                      </div>
-                      <span
-                        className={`rounded-md px-2.5 py-1 text-xs font-bold ${
-                          res.admis
-                            ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
-                            : 'bg-red-50 text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300'
-                        }`}
-                      >
-                        {res.admis ? copy.results.admittedBadge : copy.results.deferredBadge}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 flex items-baseline justify-between rounded-lg bg-[#F8FAFC] p-3 dark:bg-slate-900/60">
-                      <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
-                        {copy.results.weightedAverage}
-                      </span>
-                      <span className="font-mono-tabular text-lg font-extrabold text-[#0F172A] dark:text-white">
-                        {res.moyenne.toFixed(2)} / 100
-                      </span>
-                    </div>
-
-                    <div className="mt-3 space-y-1.5 text-xs">
-                      {res.epreuves.map((ep) => (
-                        <div
-                          key={ep.id}
-                          className="flex items-center justify-between border-b border-dashed border-[#E3E8EF] py-1 last:border-b-0 dark:border-slate-800"
-                        >
-                          <span className="text-[#334155] dark:text-slate-300">
-                            {ep.matiere} ({copy.results.coefLabel(ep.coefficient)})
-                          </span>
-                          <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                            {ep.note} / {ep.bareme}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="mt-4 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setReceiptModal({ app, mode: 'RESULTAT' })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#E8EEFB] px-3 py-1.5 text-xs font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300"
-                      >
-                        <Printer className="h-3.5 w-3.5" />
-                        {copy.results.ticketA4Btn}
-                      </button>
-                    </div>
-                  </div>
+                    application={app}
+                    candidateName={`${profileForm.prenom} ${profileForm.nom}`.trim() || currentUser.nomComplet}
+                    candidateIdentifier={profileForm.nif || profileForm.ninu || '—'}
+                    entityConfig={db.entityConfigs[app.entityId]}
+                    platformConfig={db.platformConfig}
+                    variant="screen"
+                    onPrintA4={() => setReceiptModal({ app, mode: 'RESULTAT' })}
+                    carryoverSubjects={carryoverSubjects}
+                    labels={{
+                      bulletinTitle: copy.modals.officialResultHeader,
+                      filePrefix: copy.results.filePrefix,
+                      candidateLabel: copy.modals.candidateLabel,
+                      programLabel: copy.modals.programLabel,
+                      shiftRoomLabel: copy.modals.shiftRoomLabel,
+                      roomPending: copy.inscriptions.roomPending,
+                      weightedAverageLabel: copy.results.weightedAverage,
+                      rankLabel: copy.results.rankLabel,
+                      quotaLabel: copy.results.quotaLabel,
+                      dynamicCutoffLabel: copy.results.dynamicCutoffLabel,
+                      tieEquityNote: copy.results.tieEquityNote,
+                      rankingStatusOfficial: copy.results.rankingStatusOfficial,
+                      rankingStatusProvisional: copy.results.rankingStatusProvisional,
+                      admittedLabel: copy.results.admittedBadge,
+                      deferredLabel: copy.results.deferredBadge,
+                      publishedOn: copy.results.publishedOn,
+                      printBtnLabel: copy.results.ticketA4Btn,
+                    }}
+                  />
                 );
               })}
             </div>
@@ -2425,6 +2453,51 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           (() => {
             const { app, mode } = receiptModal;
             const ent = db.entityConfigs[app.entityId];
+
+            if (mode === 'RESULTAT') {
+              const carryoverSubjects = getCarryoverForEntity(
+                app.entityId,
+                app.anneeAcademique,
+                app.studentIdGP7
+              ).map((item) => ({
+                code: item.course.code,
+                titre: item.course.titre,
+                moyenne: item.sourceGrade.moyenneCours,
+                sourceCode: item.sourceStudent.codeEtudiant,
+              }));
+              return (
+                <div data-no-translate="true">
+                  <AdmissionResultBulletin
+                    application={app}
+                    candidateName={`${profileForm.prenom} ${profileForm.nom}`.trim() || currentUser.nomComplet}
+                    candidateIdentifier={profileForm.nif || profileForm.ninu || '—'}
+                    entityConfig={ent}
+                    platformConfig={db.platformConfig}
+                    variant="print"
+                    carryoverSubjects={carryoverSubjects}
+                    labels={{
+                      bulletinTitle: copy.modals.officialResultHeader,
+                      filePrefix: copy.results.filePrefix,
+                      candidateLabel: copy.modals.candidateLabel,
+                      programLabel: copy.modals.programLabel,
+                      shiftRoomLabel: copy.modals.shiftRoomLabel,
+                      roomPending: copy.inscriptions.roomPending,
+                      weightedAverageLabel: copy.results.weightedAverage,
+                      rankLabel: copy.results.rankLabel,
+                      quotaLabel: copy.results.quotaLabel,
+                      dynamicCutoffLabel: copy.results.dynamicCutoffLabel,
+                      tieEquityNote: copy.results.tieEquityNote,
+                      rankingStatusOfficial: copy.results.rankingStatusOfficial,
+                      rankingStatusProvisional: copy.results.rankingStatusProvisional,
+                      admittedLabel: copy.results.admittedBadge,
+                      deferredLabel: copy.results.deferredBadge,
+                      publishedOn: copy.results.publishedOn,
+                    }}
+                  />
+                </div>
+              );
+            }
+
             return (
               <div
                 data-no-translate="true"
@@ -2464,9 +2537,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
 
                 <div className="mt-5 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-center">
                   <div className="text-[11px] font-semibold tracking-wider text-[#64748B] uppercase">
-                    {mode === 'RESULTAT'
-                      ? copy.modals.officialResultHeader
-                      : copy.modals.officialAppHeader}
+                    {copy.modals.officialAppHeader}
                   </div>
                   <div className="font-mono-tabular mt-1 text-xl font-extrabold text-[#14307A]">
                     {copy.results.filePrefix}{app.numeroDossier}
@@ -2505,33 +2576,6 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     <dd className="font-bold">{copy.appStatusLabels[app.statut]}</dd>
                   </div>
                 </dl>
-
-                {mode === 'RESULTAT' && app.resultat && (
-                  <div className="mt-5 rounded-lg border border-[#E3E8EF] p-4 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E8EF] pb-2 font-bold">
-                      <span>{copy.modals.examDetailsTitle}</span>
-                      <span>
-                        {copy.modals.averagePrefix} {app.resultat.moyenne.toFixed(2)} / 100 (
-                        {app.resultat.admis
-                          ? copy.results.admittedBadge
-                          : copy.results.deferredBadge}
-                        )
-                      </span>
-                    </div>
-                    <div className="mt-2 space-y-1.5">
-                      {app.resultat.epreuves.map((ep) => (
-                        <div key={ep.id} className="flex justify-between">
-                          <span>
-                            {ep.matiere} ({copy.results.coefLabel(ep.coefficient)})
-                          </span>
-                          <span className="font-mono-tabular font-semibold">
-                            {ep.note} / {ep.bareme}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })()}

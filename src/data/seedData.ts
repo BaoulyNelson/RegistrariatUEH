@@ -42,6 +42,7 @@ import {
   ADMISSION_SUBJECTS_BY_ENTITY,
   HAITI_DEPARTMENTS_COMMUNES,
 } from './admissionRefData';
+import { computeCohortAdmissionRanking } from '../services/validationHelper';
 
 export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
   FAMV: {
@@ -80,6 +81,9 @@ export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
     piedPageActes: 'Document officiel délivré sous le sceau du Décanat de la FAMV et de la DReg — UEH.',
     inscriptionAdmissionOuverte: true,
     horairesAdmission: ['AM', 'PM'],
+    quotaPlacesAdmission: 60,
+    seuilMinimalAdmission: 0,
+    notePlancherEpreuveAdmission: 0,
     reglementResume: 'Cohorte · Succès M ≥ 65 · Reprise 60 ≤ M < 65 · Échec M < 60',
     mentions: [
       { code: 'TRES_BIEN', label: 'Très Bien', minScore: 85, maxScore: 100 },
@@ -125,6 +129,9 @@ export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
     piedPageActes: 'Acte authentifié par le Décanat de la FLA et la Direction du Bureau du Registraire.',
     inscriptionAdmissionOuverte: true,
     horairesAdmission: ['AM', 'PM'],
+    quotaPlacesAdmission: 60,
+    seuilMinimalAdmission: 0,
+    notePlancherEpreuveAdmission: 0,
     reglementResume: 'Cohorte · Succès M ≥ 60 · Reprise 40 ≤ M < 60 · Échec M < 40',
     mentions: [
       { code: 'TRES_BIEN', label: 'Très Bien', minScore: 85, maxScore: 100 },
@@ -171,6 +178,9 @@ export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
     piedPageActes: 'Document certifié conforme par la Direction de l’IERAH/ISSERS et la DReg — UEH.',
     inscriptionAdmissionOuverte: true,
     horairesAdmission: ['AM', 'PM'],
+    quotaPlacesAdmission: 60,
+    seuilMinimalAdmission: 0,
+    notePlancherEpreuveAdmission: 0,
     reglementResume:
       'Crédit · Niveau 1 M ≥ 60 · Spécialités 4 à 7 cours réussis · Reprise 55 ≤ M < 60 · Échec < 50 % après reprise',
     mentions: [
@@ -217,6 +227,9 @@ export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
     piedPageActes: 'Acte visé par le Décanat de la FASCH et le Bureau Central du Registraire (UEH).',
     inscriptionAdmissionOuverte: true,
     horairesAdmission: ['AM', 'PM'],
+    quotaPlacesAdmission: 60,
+    seuilMinimalAdmission: 0,
+    notePlancherEpreuveAdmission: 0,
     reglementResume:
       'Crédit · Préparatoire 8 cours M ≥ 60 · Spécialités ≥ 30 crédits · Échec à 3 reprises ou < 30 crédits',
     mentions: [
@@ -2478,9 +2491,24 @@ export function createAdmissionSeedData(params?: {
     }
   );
 
+  const rankedSeed = computeCohortAdmissionRanking({
+    applications: admissionApplications.map((a) =>
+      a.resultat
+        ? {
+            ...a,
+            resultat: {
+              ...a.resultat,
+              statutClassement: a.resultat.publie ? 'OFFICIEL' : 'PROVISOIRE',
+            },
+          }
+        : a
+    ),
+    entityConfigs: DEFAULT_ENTITY_CONFIGS,
+  }).applications;
+
   return {
     admissionProfiles,
-    admissionApplications,
+    admissionApplications: rankedSeed,
     admissionDrafts,
     admissionRooms,
     admissionAuditLogs,

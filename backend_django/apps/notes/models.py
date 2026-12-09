@@ -23,14 +23,18 @@ class GradeRecord(models.Model):
     statut_publication = models.CharField(max_length=16, choices=PUB_CHOICES, default='BROUILLON')
     date_saisie = models.DateField(auto_now=True)
     saisi_par = models.CharField(max_length=160)
+    note_reportee = models.BooleanField(default=False)
+    reporte_depuis_code = models.CharField(max_length=40, blank=True, default='')
+    reporte_depuis_campagne = models.CharField(max_length=20, blank=True, default='')
 
     class Meta:
         unique_together = ('student', 'course', 'period')
         ordering = ['student_id', 'course_id']
 
     def save(self, *args, **kwargs):
-        base = round(self.note_intra * 0.4 + self.note_final * 0.6, 2)
-        self.moyenne_cours = max(base, self.note_reprise) if self.note_reprise is not None else base
+        if not (self.note_reportee and self.moyenne_cours and self.moyenne_cours > 0):
+            base = round(self.note_intra * 0.4 + self.note_final * 0.6, 2)
+            self.moyenne_cours = max(base, self.note_reprise) if self.note_reprise is not None else base
         super().save(*args, **kwargs)
 
 

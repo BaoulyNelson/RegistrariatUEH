@@ -76,6 +76,7 @@ def _find_conflicting_active_students(
     target_entity_id: str = '',
     target_campaign: str = '',
     exclude_id: str = '',
+    new_status_is_closed: bool = False,
 ):
     nif_digits = _digits_only(nif)
     cin_digits = _digits_only(cin)
@@ -83,7 +84,7 @@ def _find_conflicting_active_students(
     target_entity_norm = (target_entity_id or '').strip().upper()
     target_campaign_norm = _normalize_campaign_year(target_campaign)
 
-    qs = Student.objects.select_related('entity').exclude(statut__in=CLOSED_STUDENT_STATUSES)
+    qs = Student.objects.select_related('entity').all()
     if exclude_id:
         qs = qs.exclude(id=exclude_id)
     conflicts = []
@@ -102,12 +103,19 @@ def _find_conflicting_active_students(
             stu.code_etudiant,
             stu.date_entree,
         )
-        if target_entity_norm and stu_entity == target_entity_norm:
+        is_active = stu.statut not in CLOSED_STUDENT_STATUSES
+        is_same_entity = bool(target_entity_norm and stu_entity == target_entity_norm)
+        is_same_campaign = bool(target_campaign_norm and stu_campaign == target_campaign_norm)
+
+        if is_same_entity and is_same_campaign:
             conflicts.append(stu)
-        elif target_campaign_norm and stu_campaign == target_campaign_norm:
-            continue
-        else:
-            conflicts.append(stu)
+        elif not new_status_is_closed and is_active:
+            if is_same_entity:
+                conflicts.append(stu)
+            elif is_same_campaign:
+                continue
+            else:
+                conflicts.append(stu)
     return conflicts
 
 
@@ -166,29 +174,29 @@ class StudentViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         statut_val = serializer.validated_data.get('statut', 'DOSSIER_OUVERT')
-        if statut_val not in CLOSED_STUDENT_STATUSES:
-            target_entity = serializer.validated_data.get('entity')
-            target_campaign = _resolve_student_campaign_fields(
-                serializer.validated_data.get('campagne_admission', ''),
-                serializer.validated_data.get('promotion', ''),
-                serializer.validated_data.get('code_etudiant', ''),
-                serializer.validated_data.get('date_entree'),
+        target_entity = serializer.validated_data.get('entity')
+        target_campaign = _resolve_student_campaign_fields(
+            serializer.validated_data.get('campagne_admission', ''),
+            serializer.validated_data.get('promotion', ''),
+            serializer.validated_data.get('code_etudiant', ''),
+            serializer.validated_data.get('date_entree'),
+        )
+        conflicts = _find_conflicting_active_students(
+            nif=serializer.validated_data.get('nif', ''),
+            cin=serializer.validated_data.get('cin', ''),
+            email=serializer.validated_data.get('email', ''),
+            target_entity_id=target_entity.id if target_entity else '',
+            target_campaign=target_campaign,
+            new_status_is_closed=(statut_val in CLOSED_STUDENT_STATUSES),
+        )
+        if conflicts:
+            summary = ', '.join(f'{c.entity_id} ({c.code_etudiant} · {c.statut})' for c in conflicts)
+            return Response(
+                {
+                    'detail': f'Immatriculation bloquée : dossier incompatible ou doublon détecté sur la même entité/campagne ({summary}).'
+                },
+                status=status.HTTP_409_CONFLICT,
             )
-            conflicts = _find_conflicting_active_students(
-                nif=serializer.validated_data.get('nif', ''),
-                cin=serializer.validated_data.get('cin', ''),
-                email=serializer.validated_data.get('email', ''),
-                target_entity_id=target_entity.id if target_entity else '',
-                target_campaign=target_campaign,
-            )
-            if conflicts:
-                summary = ', '.join(f'{c.entity_id} ({c.code_etudiant} · {c.statut})' for c in conflicts)
-                return Response(
-                    {
-                        'detail': f'Immatriculation bloquée : parcours universitaire actif incompatible détecté ({summary}). Clôturez d’abord le dossier actif.'
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
         self.perform_create(serializer)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
