@@ -35,6 +35,7 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import {
   ADMISSION_MAX_CANDIDATURES,
+  ADMISSION_PASS_THRESHOLD,
   evaluateAdmissionProfileCompleteness,
   getAdmissionOptionsForEntity,
   getAdmissionSubjectsForEntity,
@@ -2603,6 +2604,85 @@ export const AdmissionsModule: React.FC = () => {
           )
         );
         const effectiveViewMode = isStudentRole ? 'BULLETINS' : resultViewMode;
+        const distinctEntities = Array.from(new Set(filteredResultApps.map((a) => a.entityId)));
+        const singleEntityId =
+          distinctEntities.length === 1
+            ? distinctEntities[0]
+            : activeScope !== 'DREG'
+              ? activeScope
+              : entityFilter !== 'TOUTES'
+                ? entityFilter
+                : undefined;
+        const singleEntityCfg = singleEntityId ? db.entityConfigs[singleEntityId] : undefined;
+        const distinctCampaigns = Array.from(
+          new Set(filteredResultApps.map((a) => a.anneeAcademique).filter(Boolean))
+        );
+        const headerCampaignLabel =
+          yearFilter !== 'TOUTES'
+            ? yearFilter
+            : distinctCampaigns.length === 1
+              ? distinctCampaigns[0]
+              : db.platformConfig.anneeAcademiqueActive || '2025-2026';
+
+        const subjectMap = new Map<
+          string,
+          { key: string; label: string; defaultCoef: number }
+        >();
+        if (singleEntityId) {
+          getAdmissionSubjectsForEntity(singleEntityId).forEach((sub, idx) => {
+            const key = sub.trim().toLowerCase();
+            if (!subjectMap.has(key)) {
+              subjectMap.set(key, {
+                key,
+                label: sub,
+                defaultCoef: idx === 0 ? 2 : 1,
+              });
+            }
+          });
+        }
+        const observedCoefsByKey = new Map<string, Set<number>>();
+        filteredResultApps.forEach((app) => {
+          (app.resultat?.epreuves || []).forEach((ep) => {
+            const label = ep.matiere.trim();
+            const key = label.toLowerCase();
+            const coef = Math.max(1, Number(ep.coefficient) || 1);
+            if (!subjectMap.has(key)) {
+              subjectMap.set(key, {
+                key,
+                label,
+                defaultCoef: coef,
+              });
+            }
+            if (!observedCoefsByKey.has(key)) {
+              observedCoefsByKey.set(key, new Set<number>());
+            }
+            observedCoefsByKey.get(key)!.add(coef);
+          });
+        });
+        const dynamicSubjectCols = Array.from(subjectMap.values()).map((col) => {
+          const obs = observedCoefsByKey.get(col.key);
+          const coefDisplay =
+            obs && obs.size === 1
+              ? `Coef. ${Array.from(obs)[0]}`
+              : obs && obs.size > 1
+                ? 'Coef. var.'
+                : `Coef. ${col.defaultCoef}`;
+          return { ...col, coefDisplay };
+        });
+
+        const singleEntityCutoff = singleEntityCfg
+          ? singleEntityCfg.seuilMinimalAdmission && singleEntityCfg.seuilMinimalAdmission > 0
+            ? singleEntityCfg.seuilMinimalAdmission
+            : ADMISSION_PASS_THRESHOLD
+          : ADMISSION_PASS_THRESHOLD;
+        const singlePoolSummary =
+          activeSummaries.length === 1 ? activeSummaries[0] : undefined;
+        const headerCutoffLabel =
+          singleEntityCfg?.seuilMinimalAdmission && singleEntityCfg.seuilMinimalAdmission > 0
+            ? `Seuil : ${singleEntityCfg.seuilMinimalAdmission.toFixed(0)}/100`
+            : singlePoolSummary && singlePoolSummary.barreAdmission !== null
+              ? `Barre : ${singlePoolSummary.barreAdmission.toFixed(2)}/100`
+              : `Seuil : ${singleEntityCutoff.toFixed(0)}/100`;
 
         return (
           <div className="space-y-4">
@@ -2714,47 +2794,51 @@ export const AdmissionsModule: React.FC = () => {
               </div>
             )}
 
-            {resultApps.length > 0 && (
+            {(resultApps.length > 0 || searchQuery.trim() !== '' || entityFilter !== 'TOUTES' || yearFilter !== 'TOUTES') && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#11192C]">
-                <div className="relative min-w-[220px] flex-1 max-w-sm">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Rechercher un dossier (# dossier, candidat, option)…"
-                    className="w-full rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                <div className="flex flex-wrap items-center gap-2 min-w-[240px] flex-1">
+                  <div className="relative min-w-[220px] flex-1 max-w-sm">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Rechercher un dossier (# dossier, candidat, option)…"
+                      className="w-full rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  {!isStudentRole && activeScope === 'DREG' && (
+                    <select
+                      aria-label="Filtrer par entité"
+                      value={entityFilter}
+                      onChange={(e) => setEntityFilter(e.target.value)}
+                      className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="TOUTES">Toutes entités</option>
+                      {Object.values(db.entityConfigs).map((ent) => (
+                        <option key={ent.id} value={ent.id}>
+                          {ent.sigle}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    aria-label="Filtrer par campagne"
+                    value={yearFilter}
+                    onChange={(e) => setYearFilter(e.target.value)}
+                    className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="TOUTES">Toutes campagnes</option>
+                    {availableAcademicYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                {!isStudentRole && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-900">
-                      <button
-                        type="button"
-                        onClick={() => setResultViewMode('CLASSEMENT')}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          effectiveViewMode === 'CLASSEMENT'
-                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
-                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
-                        }`}
-                      >
-                        <ListOrdered className="h-3.5 w-3.5" />
-                        Classement par quota
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setResultViewMode('BULLETINS')}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          effectiveViewMode === 'BULLETINS'
-                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
-                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
-                        }`}
-                      >
-                        <LayoutGrid className="h-3.5 w-3.5" />
-                        Bulletins individuels
-                      </button>
-                    </div>
 
+                {!isStudentRole && (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-900">
                       {(
                         [
@@ -2778,6 +2862,37 @@ export const AdmissionsModule: React.FC = () => {
                         </button>
                       ))}
                     </div>
+
+                    <div
+                      role="group"
+                      aria-label="Mode d'affichage des résultats"
+                      className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-900"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setResultViewMode('CLASSEMENT')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          effectiveViewMode === 'CLASSEMENT'
+                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
+                        }`}
+                      >
+                        <ListOrdered className="h-3.5 w-3.5" />
+                        Vue tableau
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResultViewMode('BULLETINS')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          effectiveViewMode === 'BULLETINS'
+                            ? 'bg-white text-[#14307A] shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white'
+                        }`}
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" />
+                        Vue bulletins détaillés
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2797,19 +2912,95 @@ export const AdmissionsModule: React.FC = () => {
               />
             ) : effectiveViewMode === 'CLASSEMENT' ? (
               <div className="overflow-hidden rounded-xl border border-[#E3E8EF] bg-white dark:border-slate-800 dark:bg-[#11192C]">
+                {/* En-tête institutionnel unique du palmarès */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E8EF] bg-[#F8FAFC]/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {db.platformConfig.logoPlateformeDataUrl ? (
+                      <img
+                        src={db.platformConfig.logoPlateformeDataUrl}
+                        alt={db.platformConfig.nomInstitution}
+                        className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                      />
+                    ) : (
+                      <OfficialSealSvg className="h-10 w-10 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                        {db.platformConfig.nomInstitution} ·{' '}
+                        {singleEntityCfg
+                          ? `${singleEntityCfg.sigle} — ${singleEntityCfg.nomComplet}`
+                          : 'Toutes entités UEH'}
+                      </div>
+                      <h2 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                        Bulletin de résultats — Concours d&apos;admission
+                      </h2>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                        <span>Campagne {headerCampaignLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
+                          {filteredResultApps.length} candidat(s)
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular">
+                          {headerCutoffLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  {singleEntityCfg && (
+                    <EntityLogoMark
+                      sigle={singleEntityCfg.sigle}
+                      nomComplet={singleEntityCfg.nomComplet}
+                      logoDataUrl={singleEntityCfg.logoDataUrl}
+                      accentColor={singleEntityCfg.couleurAccent}
+                      className="h-10 w-10 shrink-0"
+                    />
+                  )}
+                </div>
+
+                {/* Palmarès compact : 1 ligne horizontale par candidat avec colonne candidat fixe à gauche */}
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAFC] font-semibold text-[#475569] dark:bg-slate-900 dark:text-slate-300">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="border-b border-[#E3E8EF] bg-[#F8FAFC] text-[#475569] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3 whitespace-nowrap">Rang</th>
-                        <th className="px-4 py-3 whitespace-nowrap"># Dossier</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Candidat(e)</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Entité &amp; Option</th>
-                        <th className="px-4 py-3 text-right whitespace-nowrap">Moyenne /100</th>
-                        <th className="px-4 py-3 text-right whitespace-nowrap">Quota / Barre</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Décision</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Liste</th>
-                        <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
+                        <th className="w-[144px] min-w-[144px] max-w-[144px] bg-[#F8FAFC] px-3 py-2.5 font-semibold whitespace-nowrap md:sticky md:left-0 md:z-20 dark:bg-slate-900">
+                          Rang / Dossier
+                        </th>
+                        <th className="sticky left-0 z-20 min-w-[180px] border-r border-[#E3E8EF] bg-[#F8FAFC] px-3 py-2.5 font-semibold whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] md:left-[144px] dark:border-slate-800 dark:bg-slate-900">
+                          Candidat &amp; NIF/CIN
+                        </th>
+                        <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                          Option &amp; Vacation / Salle
+                        </th>
+                        {dynamicSubjectCols.map((sub) => (
+                          <th
+                            key={sub.key}
+                            className="min-w-[116px] px-3 py-2 text-right font-semibold"
+                            title={`${sub.label} (${sub.coefDisplay})`}
+                          >
+                            <div className="line-clamp-2 max-w-[150px] ml-auto leading-tight">
+                              {sub.label}
+                            </div>
+                            <div className="mt-0.5 text-[10px] font-normal text-[#64748B] dark:text-slate-400">
+                              {sub.coefDisplay} · /100
+                            </div>
+                          </th>
+                        ))}
+                        <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                          <div>Total pondéré</div>
+                        </th>
+                        <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                          <div>Moyenne générale</div>
+                          <div className="mt-0.5 text-[10px] font-normal text-[#64748B] dark:text-slate-400">
+                            {headerCutoffLabel}
+                          </div>
+                        </th>
+                        <th className="px-3 py-2.5 text-center font-semibold whitespace-nowrap">
+                          Décision
+                        </th>
+                        <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                          Actions
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E3E8EF] dark:divide-slate-800">
@@ -2820,78 +3011,204 @@ export const AdmissionsModule: React.FC = () => {
                           !isReadOnly &&
                           isStaffManager &&
                           (activeScope === 'DREG' || activeScope === app.entityId);
+                        const entCfg = db.entityConfigs[app.entityId];
+                        const effectiveCutoff =
+                          res?.barreAdmission !== undefined
+                            ? res.barreAdmission
+                            : entCfg?.seuilMinimalAdmission && entCfg.seuilMinimalAdmission > 0
+                              ? entCfg.seuilMinimalAdmission
+                              : ADMISSION_PASS_THRESHOLD;
+                        const cutoffKind = res?.barreAdmission !== undefined ? 'Barre' : 'Seuil';
+
+                        const epreuves = res?.epreuves || [];
+                        const epreuveByKey = new Map<
+                          string,
+                          {
+                            matiere: string;
+                            note: number;
+                            bareme: number;
+                            coef: number;
+                            equiv100: number;
+                            weightedObtained: number;
+                            weightedMax: number;
+                          }
+                        >();
+                        let totalObtained = 0;
+                        let totalPossible = 0;
+                        let totalCoef = 0;
+                        epreuves.forEach((ep) => {
+                          const bareme = Number(ep.bareme) > 0 ? Number(ep.bareme) : 100;
+                          const note = Number(ep.note) || 0;
+                          const coef = Math.max(1, Number(ep.coefficient) || 1);
+                          const equiv100 = (note / bareme) * 100;
+                          const weightedObtained = equiv100 * coef;
+                          const weightedMax = 100 * coef;
+                          totalObtained += weightedObtained;
+                          totalPossible += weightedMax;
+                          totalCoef += coef;
+                          epreuveByKey.set(ep.matiere.trim().toLowerCase(), {
+                            matiere: ep.matiere,
+                            note,
+                            bareme,
+                            coef,
+                            equiv100,
+                            weightedObtained,
+                            weightedMax,
+                          });
+                        });
+
+                        const rowBgClass = res?.retenuParExAequo
+                          ? 'bg-[#F4F8FF] hover:bg-[#EBF2FF] dark:bg-[#152038] dark:hover:bg-[#1B2947]'
+                          : 'bg-white hover:bg-[#F8FAFC] dark:bg-[#11192C] dark:hover:bg-slate-900/60';
+                        const stickyBgClass = res?.retenuParExAequo
+                          ? 'bg-[#F4F8FF] group-hover:bg-[#EBF2FF] dark:bg-[#152038] dark:group-hover:bg-[#1B2947]'
+                          : 'bg-white group-hover:bg-[#F8FAFC] dark:bg-[#11192C] dark:group-hover:bg-slate-900';
+
                         return (
                           <tr
                             key={app.id}
-                            className={`transition-colors hover:bg-[#F8FAFC] dark:hover:bg-slate-900/40 ${
-                              res?.retenuParExAequo ? 'bg-blue-50/35 dark:bg-blue-950/15' : ''
-                            }`}
+                            className={`group transition-colors ${rowBgClass}`}
                           >
-                            <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
-                              {res?.rang ? (
-                                <span className="font-bold text-[#0F172A] dark:text-white">
-                                  {res.rang}
-                                  <sup className="text-[10px] font-semibold text-[#64748B]">
-                                    {res.rang === 1 ? 'er' : 'e'}
-                                  </sup>
-                                  <span className="ml-1 text-[11px] font-normal text-[#64748B]">
-                                    / {res.totalClasses || '—'}
+                            {/* Rang / Dossier */}
+                            <td
+                              className={`w-[144px] min-w-[144px] max-w-[144px] overflow-hidden px-3 py-2 align-middle whitespace-nowrap md:sticky md:left-0 md:z-10 ${stickyBgClass}`}
+                            >
+                              <div className="flex items-center gap-1.5 font-mono-tabular">
+                                {res?.rang ? (
+                                  <span className="inline-flex items-baseline rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-white">
+                                    {res.rang}
+                                    <sup className="text-[9px] font-semibold text-[#64748B]">
+                                      {res.rang === 1 ? 'er' : 'e'}
+                                    </sup>
+                                    <span className="ml-0.5 text-[10px] font-normal text-[#64748B]">
+                                      /{res.totalClasses || '—'}
+                                    </span>
                                   </span>
+                                ) : (
+                                  <span className="text-[11px] text-[#94A3B8]">—</span>
+                                )}
+                                <span className="font-bold text-[#14307A] dark:text-blue-300">
+                                  #{app.numeroDossier}
                                 </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-[10px] leading-tight">
+                                {res ? (
+                                  res.publie ? (
+                                    <span className="font-medium text-[#0E9F6E] dark:text-emerald-400">
+                                      Publié le {res.datePublication || app.dateInscription}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[#B45309] dark:text-amber-300">
+                                      Brouillon interne
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-[#94A3B8]">En attente</span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Candidat & NIF/CIN (fixe à gauche sur défilement horizontal) */}
+                            <td
+                              className={`sticky left-0 z-10 min-w-[180px] border-r border-[#E3E8EF] px-3 py-2 align-middle whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] md:left-[144px] dark:border-slate-800 ${stickyBgClass}`}
+                            >
+                              <div className="font-semibold text-[#0F172A] dark:text-white">
+                                {cand ? `${cand.prenom} ${cand.nom}` : app.candidatId}
+                              </div>
+                              <div className="font-mono-tabular text-[10px] text-[#64748B] dark:text-slate-400">
+                                {cand?.nif || cand?.ninu || '—'}
+                              </div>
+                            </td>
+
+                            {/* Option & Vacation / Salle */}
+                            <td className="px-3 py-2 align-middle whitespace-nowrap">
+                              <div className="font-medium text-[#0F172A] dark:text-slate-200">
+                                {distinctEntities.length > 1 ? `${app.entityId} · ` : ''}
+                                {app.optionNom}
+                              </div>
+                              <div className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                {app.horaire} · {app.salleNom || 'Salle non affectée'}
+                              </div>
+                            </td>
+
+                            {/* Épreuves / Matières (colonnes dynamiques) */}
+                            {dynamicSubjectCols.map((sub) => {
+                              const entry = epreuveByKey.get(sub.key);
+                              if (!entry) {
+                                return (
+                                  <td
+                                    key={sub.key}
+                                    className="px-3 py-2 text-right align-middle font-mono-tabular text-[#94A3B8] whitespace-nowrap"
+                                  >
+                                    —
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td
+                                  key={sub.key}
+                                  title={`${entry.matiere} : ${entry.note}/${entry.bareme} (${entry.equiv100.toFixed(2)}/100) · Pondéré : ${entry.weightedObtained.toFixed(1)} / ${entry.weightedMax} (Coef. ${entry.coef})`}
+                                  className="px-3 py-2 text-right align-middle font-mono-tabular whitespace-nowrap"
+                                >
+                                  <div className="font-semibold text-[#0F172A] dark:text-slate-100">
+                                    {entry.equiv100.toFixed(1)}
+                                    <span className="text-[10px] font-normal text-[#64748B]">
+                                      /100
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                    {entry.weightedObtained.toFixed(1)}/{entry.weightedMax} pts
+                                  </div>
+                                </td>
+                              );
+                            })}
+
+                            {/* Total pondéré */}
+                            <td className="px-3 py-2 text-right align-middle font-mono-tabular whitespace-nowrap">
+                              {res && epreuves.length > 0 ? (
+                                <>
+                                  <div className="font-semibold text-[#14307A] dark:text-blue-300">
+                                    {totalObtained.toFixed(1)} / {totalPossible}
+                                  </div>
+                                  <div className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                    Σ Coef. {totalCoef}
+                                  </div>
+                                </>
                               ) : (
                                 <span className="text-[#94A3B8]">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 font-mono-tabular font-bold text-[#14307A] dark:text-blue-300 whitespace-nowrap">
-                              #{app.numeroDossier}
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="font-semibold text-[#0F172A] dark:text-white">
-                                {cand ? `${cand.prenom} ${cand.nom}` : app.candidatId}
-                              </div>
-                              <div className="font-mono-tabular text-[11px] text-[#64748B] dark:text-slate-400">
-                                {cand?.nif || cand?.ninu || '—'}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="font-semibold text-[#0F172A] dark:text-slate-200">
-                                {app.entityId} — {app.optionNom}
-                              </div>
-                              <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                                {app.anneeAcademique} · {app.horaire}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 text-right font-mono-tabular font-bold whitespace-nowrap">
+
+                            {/* Moyenne générale */}
+                            <td className="px-3 py-2 text-right align-middle font-mono-tabular whitespace-nowrap">
                               {res ? (
-                                <span
-                                  className={
-                                    res.admis
-                                      ? 'text-[#0E9F6E] dark:text-emerald-400'
-                                      : 'text-[#C8102E] dark:text-rose-400'
-                                  }
-                                >
-                                  {res.moyenne.toFixed(2)}
-                                </span>
+                                <>
+                                  <div
+                                    className={`text-xs font-extrabold ${
+                                      res.admis
+                                        ? 'text-[#0E9F6E] dark:text-emerald-400'
+                                        : 'text-[#C8102E] dark:text-rose-400'
+                                    }`}
+                                  >
+                                    {res.moyenne.toFixed(2)} / 100
+                                  </div>
+                                  <div className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                    {cutoffKind} : {effectiveCutoff.toFixed(2)}/100
+                                  </div>
+                                </>
                               ) : (
                                 <span className="font-normal text-[#94A3B8]">En attente</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono-tabular text-[11px] text-[#475569] dark:text-slate-300 whitespace-nowrap">
+
+                            {/* Décision */}
+                            <td
+                              className="px-3 py-2 text-center align-middle whitespace-nowrap"
+                              title={!res?.admis && res?.motifNonAdmission ? res.motifNonAdmission : undefined}
+                            >
                               {res ? (
-                                <>
-                                  <div>{res.quotaApplique ?? (db.entityConfigs[app.entityId]?.quotaPlacesAdmission || 60)} pl.</div>
-                                  <div className="text-[#64748B] dark:text-slate-400">
-                                    Barre {res.barreAdmission !== undefined ? res.barreAdmission.toFixed(2) : '—'}
-                                  </div>
-                                </>
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="px-4 py-3">
-                              {res ? (
-                                <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-1">
+                                <div className="inline-flex flex-col items-center gap-0.5">
+                                  <div className="inline-flex items-center gap-1">
                                     <span
                                       className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${
                                         res.admis
@@ -2902,66 +3219,45 @@ export const AdmissionsModule: React.FC = () => {
                                       {res.admis ? 'ADMIS(E)' : 'ÉCHOUÉ(E)'}
                                     </span>
                                     {res.admis && res.retenuParExAequo && (
-                                      <span className="inline-block rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
+                                      <span className="inline-block rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
                                         Ex æquo
                                       </span>
                                     )}
                                   </div>
                                   {!res.admis && res.motifNonAdmission && (
-                                    <div className="max-w-[210px] text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                                    <span className="max-w-[165px] truncate text-[10px] text-[#64748B] dark:text-slate-400">
                                       {res.motifNonAdmission}
-                                    </div>
+                                    </span>
                                   )}
                                 </div>
                               ) : (
-                                <span className="text-[11px] text-[#64748B] dark:text-slate-400">
-                                  Notes non saisies
+                                <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
+                                  Sans notes
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              {res ? (
-                                <span
-                                  className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                                    res.statutClassement === 'OFFICIEL' && res.publie
-                                      ? 'bg-emerald-50 text-[#0E9F6E] dark:bg-emerald-950/50 dark:text-emerald-300'
-                                      : res.publie
-                                        ? 'bg-blue-50 text-[#14307A] dark:bg-blue-950/50 dark:text-blue-300'
-                                        : 'bg-slate-100 text-[#475569] dark:bg-slate-800 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {res.statutClassement === 'OFFICIEL' && res.publie
-                                    ? 'Officiel'
-                                    : res.publie
-                                      ? 'Publié'
-                                      : 'Provisoire'}
-                                </span>
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                {canEditResult && (
-                                  <button
-                                    type="button"
-                                    title={res ? 'Modifier les notes' : 'Saisir les notes'}
-                                    onClick={() => openResultEditor(app)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-[#E3E8EF] px-2 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-slate-50 dark:border-slate-700 dark:text-blue-300 dark:hover:bg-slate-800"
-                                  >
-                                    <Sliders className="h-3.5 w-3.5" />
-                                    {res ? 'Notes' : 'Saisir'}
-                                  </button>
-                                )}
+
+                            {/* Actions */}
+                            <td className="px-3 py-2 text-right align-middle whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
                                 {res && (
                                   <button
                                     type="button"
-                                    title="Afficher / imprimer bulletin A4"
                                     onClick={() => setReceiptApp({ app, mode: 'RESULTAT' })}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[#E8EEFB] px-2 py-1 text-[11px] font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                                   >
-                                    <Printer className="h-3.5 w-3.5" />
-                                    Bulletin
+                                    <Printer className="h-3 w-3" />
+                                    Bulletin A4 / PDF
+                                  </button>
+                                )}
+                                {canEditResult && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openResultEditor(app)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#14307A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                                  >
+                                    <Sliders className="h-3 w-3" />
+                                    {res ? 'Modifier les notes' : 'Saisir les notes'}
                                   </button>
                                 )}
                               </div>

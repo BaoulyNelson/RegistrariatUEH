@@ -4252,7 +4252,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         },
         ...prev.auditLogs,
       ],
-    }));
+      };
+    });
 
     pushToast({
       titre: statut === 'VALIDE' ? 'Dossier validé' : 'Dossier rejeté',
