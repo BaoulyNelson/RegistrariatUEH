@@ -1,6 +1,7 @@
 // Store global GP7 Web avec persistance locale et journalisation d'audit automatique
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  buildDefaultDeanForEntity,
   createSeedData,
   DEFAULT_ENTITY_CONFIGS,
   DEFAULT_PLATFORM_CONFIG,
@@ -18,6 +19,7 @@ import {
   CLOSED_STUDENT_STATUSES,
   computeCohortAdmissionRanking,
   computeExamWeightedAverage,
+  doesAdmissionProfileMatchUser,
   findCampaignAdmissionConflicts,
   findEligiblePreparatoryCarryoverGrades,
   findStudentTracksForIdentity,
@@ -348,7 +350,7 @@ interface GP7ContextValue {
     user?: UserAccount;
     message?: string;
   }>;
-  quickDemoLogin: (role: UserRole, remember?: boolean) => void;
+  quickDemoLogin: (role: UserRole, remember?: boolean, entityId?: EntityCode) => void;
   activeInviteToken: string | null;
   openInviteActivation: (token: string) => void;
   clearInviteToken: () => void;
@@ -756,6 +758,88 @@ interface GP7ContextValue {
 
 const GP7Context = createContext<GP7ContextValue | null>(null);
 
+function reconcileAdmissionProfilesWithUsers(
+  profiles: AdmissionCandidateProfile[],
+  users: UserAccount[]
+): AdmissionCandidateProfile[] {
+  if (!Array.isArray(profiles) || profiles.length === 0) return profiles || [];
+  const candidateAndStudentUsers = (users || []).filter(
+    (u) => u.role === 'CANDIDAT' || u.role === 'ETUDIANT'
+  );
+  // Prioriser les comptes CANDIDAT si un même courriel/nom existe en étudiant et candidat
+  const orderedUsers = [
+    ...candidateAndStudentUsers.filter((u) => u.role === 'CANDIDAT'),
+    ...candidateAndStudentUsers.filter((u) => u.role === 'ETUDIANT'),
+  ];
+
+  return profiles.map((p) => {
+    const cleanEmail = (p.email || '').trim().toLowerCase();
+    let changed = cleanEmail !== (p.email || '');
+    let nextUserId = p.userId;
+    let nextEmail = cleanEmail;
+
+    if (!nextUserId) {
+      const matched = orderedUsers.find((u) =>
+        doesAdmissionProfileMatchUser({ ...p, email: cleanEmail }, u)
+      );
+      if (matched) {
+        nextUserId = matched.id;
+        changed = true;
+        if (!nextEmail && matched.email) {
+          nextEmail = matched.email.trim().toLowerCase();
+        }
+      }
+    }
+
+    if (!changed) return p;
+    return {
+      ...p,
+      email: nextEmail,
+      userId: nextUserId,
+    };
+  });
+}
+
+function stripLargeDataUrl(value?: string): string | undefined {
+  if (!value) return value;
+  return value.length > 4096 ? undefined : value;
+}
+
+function compactDatabaseForStorage(state: InitialDatabaseState): InitialDatabaseState {
+  return {
+    ...state,
+    admissionProfiles: (state.admissionProfiles || []).map((p) => ({
+      ...p,
+      documents: (p.documents || []).map((d) => ({
+        ...d,
+        dataUrl: stripLargeDataUrl(d.dataUrl),
+      })),
+    })),
+    admissionApplications: (state.admissionApplications || []).map((a) => ({
+      ...a,
+      recuPaiementDataUrl: stripLargeDataUrl(a.recuPaiementDataUrl),
+    })),
+    assignments: (state.assignments || []).map((asg) => ({
+      ...asg,
+      attachments: asg.attachments?.map((att) => ({
+        ...att,
+        dataUrl: stripLargeDataUrl(att.dataUrl),
+      })),
+    })),
+    assignmentSubmissions: (state.assignmentSubmissions || []).map((sub) => ({
+      ...sub,
+      files: sub.files?.map((f) => ({
+        ...f,
+        dataUrl: stripLargeDataUrl(f.dataUrl),
+      })),
+    })),
+    users: (state.users || []).map((u) => ({
+      ...u,
+      photoDataUrl: stripLargeDataUrl(u.photoDataUrl),
+    })),
+  };
+}
+
 export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -901,6 +985,26 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         parsed.invitations = Array.isArray(parsed.invitations)
           ? parsed.invitations
           : [];
+        const entityConfigsForDeans = parsed.entityConfigs || DEFAULT_ENTITY_CONFIGS;
+        Object.values(entityConfigsForDeans).forEach((cfg) => {
+          if (!cfg || !cfg.id || cfg.id === 'DREG' || cfg.id === 'AUCUNE') return;
+          const hasDean = parsed.users.some(
+            (u) => u.role === 'DOYEN' && u.entityId === cfg.id
+          );
+          if (!hasDean) {
+            const candidateDean = buildDefaultDeanForEntity(cfg);
+            const emailTaken = parsed.users.some(
+              (u) => u.email.toLowerCase() === candidateDean.email.toLowerCase()
+            );
+            if (!emailTaken) {
+              parsed.users.push(candidateDean);
+            }
+          }
+        });
+        parsed.admissionProfiles = reconcileAdmissionProfilesWithUsers(
+          parsed.admissionProfiles || [],
+          parsed.users || []
+        );
         return parsed;
       }
     } catch {
@@ -964,8 +1068,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const [activePeriodCode, setActivePeriodCode] = useState<string>(
     () => db.platformConfig?.anneeAcademiqueActive || '2025-2026'
   );
-  const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
-  const [recentModules, setRecentModules] = useState<ModuleId[]>(['dashboard']);
+  const [activeModule, setActiveModuleState] = useState<ModuleId>(() =>
+    initialAuth.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard'
+  );
+  const [recentModules, setRecentModules] = useState<ModuleId[]>(() => [
+    initialAuth.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard',
+  ]);
   const [activeRole, setActiveRole] = useState<UserRole>(initialAuth.role);
   const [activeUserId, setActiveUserId] = useState<string>(initialAuth.userId);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
@@ -1035,20 +1143,28 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     } catch {
-      // Quota localStorage dépassé si des fichiers volumineux sont attachés
-      setToasts((prev) => {
-        if (prev.some((t) => t.titre === 'Espace de stockage saturé')) return prev;
-        return [
-          ...prev.slice(-2),
-          {
-            id: `TST-QUOTA-${Date.now()}`,
-            titre: 'Espace de stockage saturé',
-            message:
-              'Certains fichiers volumineux dépassent le quota du navigateur. Privilégiez des fichiers plus légers (< 2 Mo).',
-            type: 'ALERTE',
-          },
-        ];
-      });
+      // Quota localStorage dépassé si des fichiers volumineux sont attachés :
+      // sauvegarder une version compactée (sans les aperçus base64 lourds) pour ne jamais perdre les dossiers ni les inscriptions.
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(compactDatabaseForStorage(db))
+        );
+      } catch {
+        setToasts((prev) => {
+          if (prev.some((t) => t.titre === 'Espace de stockage saturé')) return prev;
+          return [
+            ...prev.slice(-2),
+            {
+              id: `TST-QUOTA-${Date.now()}`,
+              titre: 'Espace de stockage saturé',
+              message:
+                'Certains fichiers volumineux dépassent le quota du navigateur. Privilégiez des fichiers plus légers (< 2 Mo).',
+              type: 'ALERTE',
+            },
+          ];
+        });
+      }
     }
   }, [db]);
 
@@ -1254,26 +1370,33 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     setIsLocked(false);
     setPublicView('app');
     persistAuthSession(true, user.id, user.role, remember);
-    setDb((prev) => ({
-      ...prev,
-      users: prev.users.map((u) =>
+    setDb((prev) => {
+      const updatedUsers = prev.users.map((u) =>
         u.id === user.id ? { ...u, dernierAcces: nowStamp().slice(0, 16) } : u
-      ),
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: user.nomComplet,
-          role: user.role,
-          entityId: user.entityId,
-          module: 'profile',
-          action: 'Ouverture de session GP7 Web',
-          cible: user.email,
-          niveau: 'INFO',
-        },
-        ...prev.auditLogs,
-      ],
-    }));
+      );
+      return {
+        ...prev,
+        users: updatedUsers,
+        admissionProfiles: reconcileAdmissionProfilesWithUsers(
+          prev.admissionProfiles,
+          updatedUsers
+        ),
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: user.nomComplet,
+            role: user.role,
+            entityId: user.entityId,
+            module: 'profile',
+            action: 'Ouverture de session GP7 Web',
+            cible: user.email,
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
     pushToast({
       titre: `Bienvenue, ${user.nomComplet}`,
       message: 'Session ouverte avec succès.',
@@ -1774,8 +1897,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, requires2FA: false, user: matchedUser };
   };
 
-  const quickDemoLogin = (role: UserRole, remember = true) => {
+  const quickDemoLogin = (role: UserRole, remember = true, entityId?: EntityCode) => {
     const user =
+      (entityId
+        ? db.users.find((u) => u.role === role && u.entityId === entityId && u.actif) ||
+          db.users.find((u) => u.role === role && u.entityId === entityId)
+        : undefined) ||
       db.users.find((u) => u.role === role && u.actif) ||
       db.users.find((u) => u.role === role);
     if (!user) return;
@@ -3210,32 +3337,40 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       },
     ];
 
-    setDb((prev) => ({
-      ...prev,
-      entityConfigs: {
-        ...prev.entityConfigs,
-        [code]: newConfig,
-      },
-      periods: [initialPeriod, ...prev.periods],
-      programs: [initialProgram, ...prev.programs],
-      professors: [initialProfessor, ...prev.professors],
-      admissionRooms: [...prev.admissionRooms, ...defaultRooms],
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: currentUser.nomComplet,
-          role: activeRole,
-          entityId: code,
-          module: 'constants',
-          action: 'Création d’une nouvelle entité universitaire UEH',
-          cible: `${code} — ${newConfig.nomComplet}`,
-          apres: `Régime ${newConfig.systeme} · Programme ${prgCode}`,
-          niveau: 'CRITIQUE',
+    const newDeanUser = buildDefaultDeanForEntity(newConfig);
+
+    setDb((prev) => {
+      const hasDeanForEntity = prev.users.some(
+        (u) => u.role === 'DOYEN' && u.entityId === code
+      );
+      return {
+        ...prev,
+        entityConfigs: {
+          ...prev.entityConfigs,
+          [code]: newConfig,
         },
-        ...prev.auditLogs,
-      ],
-    }));
+        users: hasDeanForEntity ? prev.users : [...prev.users, newDeanUser],
+        periods: [initialPeriod, ...prev.periods],
+        programs: [initialProgram, ...prev.programs],
+        professors: [initialProfessor, ...prev.professors],
+        admissionRooms: [...prev.admissionRooms, ...defaultRooms],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: code,
+            module: 'constants',
+            action: 'Création d’une nouvelle entité universitaire UEH',
+            cible: `${code} — ${newConfig.nomComplet}`,
+            apres: `Régime ${newConfig.systeme} · Programme ${prgCode}`,
+            niveau: 'CRITIQUE',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
 
     pushToast({
       titre: `Entité ${sigle} créée`,
@@ -3645,8 +3780,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
+    const cleanEmail = (profile.email || '').trim().toLowerCase();
     const normalizedProfile: AdmissionCandidateProfile = {
       ...profile,
+      email: cleanEmail,
       telephone: normalizedPhone,
       nif: cleanNif ? formatHaitiNif(cleanNif) : '',
       ninu: cleanNinu,
@@ -3672,12 +3809,37 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
 
-    const exists = db.admissionProfiles.some((p) => p.id === normalizedProfile.id);
+    const existingById = db.admissionProfiles.find((p) => p.id === normalizedProfile.id);
+    const matchingCandidates = !existingById
+      ? db.admissionProfiles
+          .filter(
+            (p) =>
+              (normalizedProfile.userId && p.userId === normalizedProfile.userId) ||
+              (cleanEmail && (p.email || '').trim().toLowerCase() === cleanEmail)
+          )
+          .sort((a, b) => {
+            const countA = db.admissionApplications.filter((app) => app.candidatId === a.id).length;
+            const countB = db.admissionApplications.filter((app) => app.candidatId === b.id).length;
+            return countB - countA;
+          })
+      : [];
+    const existingRecord = existingById || matchingCandidates[0];
+    const autoLinkedUser = !normalizedProfile.userId
+      ? db.users.find(
+          (u) =>
+            (u.role === 'CANDIDAT' || u.role === 'ETUDIANT') &&
+            doesAdmissionProfileMatchUser(normalizedProfile, u)
+        )
+      : undefined;
+
     const savedProfile: AdmissionCandidateProfile = {
       ...normalizedProfile,
-      id: normalizedProfile.id || `CAND-${Date.now()}`,
+      id: existingRecord?.id || normalizedProfile.id || `CAND-${Date.now()}`,
+      userId: normalizedProfile.userId || existingRecord?.userId || autoLinkedUser?.id,
+      dossierBase: normalizedProfile.dossierBase ?? existingRecord?.dossierBase,
     };
 
+    const exists = Boolean(existingRecord);
     const auditEntry: AdmissionAuditEntry = {
       id: `ADMAUD-${Date.now()}`,
       horodatage: nowStamp(),
@@ -6069,24 +6231,33 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       emailVerificationExpiresAt: undefined,
     };
 
-    setDb((prev) => ({
-      ...prev,
-      users: prev.users.map((u) => (u.id === verifiedUser.id ? verifiedUser : u)),
-      auditLogs: [
-        {
-          id: `AUD-VER-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: verifiedUser.nomComplet,
-          role: verifiedUser.role,
-          entityId: verifiedUser.entityId,
-          module: 'users',
-          action: 'Confirmation adresse e-mail candidat',
-          cible: verifiedUser.email,
-          niveau: 'INFO',
-        },
-        ...prev.auditLogs,
-      ],
-    }));
+    setDb((prev) => {
+      const updatedUsers = prev.users.map((u) =>
+        u.id === verifiedUser.id ? verifiedUser : u
+      );
+      return {
+        ...prev,
+        users: updatedUsers,
+        admissionProfiles: reconcileAdmissionProfilesWithUsers(
+          prev.admissionProfiles,
+          updatedUsers
+        ),
+        auditLogs: [
+          {
+            id: `AUD-VER-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: verifiedUser.nomComplet,
+            role: verifiedUser.role,
+            entityId: verifiedUser.entityId,
+            module: 'users',
+            action: 'Confirmation adresse e-mail candidat',
+            cible: verifiedUser.email,
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
 
     clearEmailVerifyToken();
     finalizeSessionForUser(

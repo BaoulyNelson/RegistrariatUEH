@@ -1807,7 +1807,52 @@ export const LoginScreen: React.FC = () => {
                 const matched =
                   db.users.find((u) => u.role === roleKey && u.actif) ||
                   db.users.find((u) => u.role === roleKey);
+                const entityDeans =
+                  roleKey === 'DOYEN'
+                    ? db.users.filter((u) => u.role === 'DOYEN' && u.actif)
+                    : [];
                 const scopeInfo = copy.demoScopes[roleKey];
+                if (roleKey === 'DOYEN' && entityDeans.length > 1) {
+                  return (
+                    <div
+                      key={roleKey}
+                      className="flex flex-col justify-between gap-2 rounded-xl border border-[#E3E8EF] bg-white p-3 text-left transition-all hover:border-[#14307A] hover:shadow-sm dark:border-slate-800 dark:bg-[#11192C] dark:hover:border-blue-500"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#0F172A] dark:text-white">
+                            {dict.roles[roleKey]}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-[#475569] dark:text-slate-400">
+                            {entityDeans.length} entités configurées
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => quickDemoLogin('DOYEN', rememberMe, entityDeans[0]?.entityId as EntityCode)}
+                          className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300"
+                        >
+                          {copy.enterBtn}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {entityDeans.map((dean) => (
+                          <button
+                            key={dean.id}
+                            type="button"
+                            title={`${dean.nomComplet} (${dean.email})`}
+                            onClick={() =>
+                              quickDemoLogin('DOYEN', rememberMe, dean.entityId as EntityCode)
+                            }
+                            className="rounded border border-[#E3E8EF] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] hover:border-[#14307A] hover:bg-[#E8EEFB] dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300 dark:hover:border-blue-500"
+                          >
+                            {dean.entityId}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={roleKey}

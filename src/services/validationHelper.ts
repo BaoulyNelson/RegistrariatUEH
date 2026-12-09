@@ -1,6 +1,7 @@
 // Utilitaires centralisés de contrôle de saisie, validation typée et isolation des données GP7 Web
 import {
   AdmissionApplication,
+  AdmissionCandidateProfile,
   AdmissionExamSubjectScore,
   Course,
   Enrollment,
@@ -554,12 +555,111 @@ export function resolveStudentForUser(
     if (byId) return byId;
   }
   if (user.email) {
+    const cleanEmail = user.email.trim().toLowerCase();
     const byEmail = students.find(
-      (s) => s.email.toLowerCase() === user.email.toLowerCase()
+      (s) => (s.email || '').trim().toLowerCase() === cleanEmail
     );
     if (byEmail) return byEmail;
   }
   return null;
+}
+
+export function normalizeIdentityText(value?: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function doesAdmissionProfileMatchUser(
+  profile: Pick<AdmissionCandidateProfile, 'userId' | 'email' | 'prenom' | 'nom'>,
+  user: Pick<UserAccount, 'id' | 'email' | 'prenom' | 'nom' | 'nomComplet'>
+): boolean {
+  if (profile.userId && profile.userId === user.id) return true;
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const profileEmail = (profile.email || '').trim().toLowerCase();
+  if (userEmail && profileEmail && profileEmail === userEmail) return true;
+
+  // Rattachement par nom complet uniquement lorsque le profil n'est encore lié à aucun compte ni aucun autre e-mail
+  if (!profile.userId && !profileEmail) {
+    const profileFull = normalizeIdentityText(`${profile.prenom || ''} ${profile.nom || ''}`);
+    const profileRev = normalizeIdentityText(`${profile.nom || ''} ${profile.prenom || ''}`);
+    const userFromParts = normalizeIdentityText(
+      user.prenom && user.nom ? `${user.prenom} ${user.nom}` : ''
+    );
+    const userDisplay = normalizeIdentityText(user.nomComplet);
+    if (
+      profileFull &&
+      ((userFromParts && (profileFull === userFromParts || profileRev === userFromParts)) ||
+        (userDisplay && (profileFull === userDisplay || profileRev === userDisplay)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveCandidateProfilesForUser(params: {
+  profiles: AdmissionCandidateProfile[];
+  applications: AdmissionApplication[];
+  user: Pick<UserAccount, 'id' | 'email' | 'prenom' | 'nom' | 'nomComplet' | 'linkedStudentId'>;
+}): {
+  primaryProfile: AdmissionCandidateProfile | null;
+  matchedProfiles: AdmissionCandidateProfile[];
+  matchedProfileIds: Set<string>;
+} {
+  const { profiles, applications, user } = params;
+  const matched = profiles.filter((p) => doesAdmissionProfileMatchUser(p, user));
+
+  const matchedIds = new Set(matched.map((p) => p.id));
+  if (user.linkedStudentId) {
+    applications.forEach((a) => {
+      if (a.studentIdGP7 === user.linkedStudentId && a.candidatId) {
+        matchedIds.add(a.candidatId);
+      }
+    });
+  }
+
+  const allMatchedProfiles = profiles.filter((p) => matchedIds.has(p.id));
+  if (allMatchedProfiles.length === 0) {
+    return {
+      primaryProfile: null,
+      matchedProfiles: [],
+      matchedProfileIds: matchedIds,
+    };
+  }
+
+  const appCountByProfile = new Map<string, number>();
+  applications.forEach((a) => {
+    appCountByProfile.set(a.candidatId, (appCountByProfile.get(a.candidatId) || 0) + 1);
+  });
+
+  const sorted = [...allMatchedProfiles].sort((a, b) => {
+    const countDiff = (appCountByProfile.get(b.id) || 0) - (appCountByProfile.get(a.id) || 0);
+    if (countDiff !== 0) return countDiff;
+    const aDirect = a.userId === user.id ? 1 : 0;
+    const bDirect = b.userId === user.id ? 1 : 0;
+    if (bDirect !== aDirect) return bDirect - aDirect;
+    const aScore =
+      (a.nif || a.ninu ? 2 : 0) +
+      (a.telephone ? 1 : 0) +
+      (a.etablissementScolaire ? 1 : 0) +
+      (a.documents?.length || 0);
+    const bScore =
+      (b.nif || b.ninu ? 2 : 0) +
+      (b.telephone ? 1 : 0) +
+      (b.etablissementScolaire ? 1 : 0) +
+      (b.documents?.length || 0);
+    return bScore - aScore;
+  });
+
+  return {
+    primaryProfile: sorted[0] || null,
+    matchedProfiles: sorted,
+    matchedProfileIds: matchedIds,
+  };
 }
 
 export function getProfessorCourseIds(

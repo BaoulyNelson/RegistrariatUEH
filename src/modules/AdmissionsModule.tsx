@@ -73,6 +73,7 @@ import {
   formatStudentTracksSummary,
   normalizeCampaignYear,
   previewCandidateScoreInCohort,
+  resolveCandidateProfilesForUser,
   resolveStudentCampaign,
   STUDENT_STATUS_SHORT_LABELS,
 } from '../services/validationHelper';
@@ -145,28 +146,33 @@ export const AdmissionsModule: React.FC = () => {
     activeRole === 'DOYEN' ||
     activeRole === 'SECRETARIAT';
 
-  // Profil étudiant courant si ETUDIANT
-  const studentLinkedProfile = useMemo(() => {
-    if (!isStudentRole) return null;
-    return (
-      db.admissionProfiles.find((p) => p.userId === currentUser.id) ||
-      db.admissionProfiles.find(
-        (p) => p.email.toLowerCase() === currentUser.email.toLowerCase()
-      ) ||
-      null
-    );
-  }, [db.admissionProfiles, isStudentRole, currentUser]);
+  // Profil(s) étudiant(s) courant(s) si ETUDIANT
+  const {
+    primaryProfile: studentLinkedProfile,
+    matchedProfileIds: studentMatchedProfileIds,
+  } = useMemo(() => {
+    if (!isStudentRole) {
+      return { primaryProfile: null, matchedProfileIds: new Set<string>() };
+    }
+    return resolveCandidateProfilesForUser({
+      profiles: db.admissionProfiles,
+      applications: db.admissionApplications,
+      user: currentUser,
+    });
+  }, [db.admissionProfiles, db.admissionApplications, isStudentRole, currentUser]);
 
   const [tab, setTab] = useState<AdmissionTab>(() => {
     if (!isStudentRole) return 'dossiers';
-    const prof =
-      db.admissionProfiles.find((p) => p.userId === currentUser.id) ||
-      db.admissionProfiles.find(
-        (p) => p.email.toLowerCase() === currentUser.email.toLowerCase()
-      );
-    const hasApps = prof
-      ? db.admissionApplications.some((a) => a.candidatId === prof.id)
-      : false;
+    const { matchedProfileIds } = resolveCandidateProfilesForUser({
+      profiles: db.admissionProfiles,
+      applications: db.admissionApplications,
+      user: currentUser,
+    });
+    const hasApps = db.admissionApplications.some(
+      (a) =>
+        matchedProfileIds.has(a.candidatId) ||
+        (Boolean(currentUser.linkedStudentId) && a.studentIdGP7 === currentUser.linkedStudentId)
+    );
     return hasApps ? 'dossiers' : 'nouvelle';
   });
   const [profileStep, setProfileStep] = useState<number>(0);
@@ -245,7 +251,11 @@ export const AdmissionsModule: React.FC = () => {
   const scopedApplications = useMemo(() => {
     return db.admissionApplications.filter((app) => {
       if (isStudentRole) {
-        if (!studentLinkedProfile || app.candidatId !== studentLinkedProfile.id) return false;
+        const matchesProfile = studentMatchedProfileIds.has(app.candidatId);
+        const matchesLinkedStudent =
+          Boolean(currentUser.linkedStudentId) &&
+          app.studentIdGP7 === currentUser.linkedStudentId;
+        if (!matchesProfile && !matchesLinkedStudent) return false;
       } else {
         if (activeScope !== 'DREG' && app.entityId !== activeScope) return false;
         if (activeScope === 'DREG' && entityFilter !== 'TOUTES' && app.entityId !== entityFilter) {
@@ -1211,10 +1221,9 @@ export const AdmissionsModule: React.FC = () => {
                                   }}
                                   title="Affecter une salle de concours"
                                   aria-label="Affecter une salle de concours"
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] px-2 py-1.5 text-[11px] font-semibold text-[#14307A] hover:bg-[#dce6f9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                  className="rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] p-1.5 text-[#14307A] hover:bg-[#dce6f9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                                 >
                                   <Building2 className="h-3.5 w-3.5" />
-                                  Salle
                                 </button>
                               )}
 
@@ -1252,10 +1261,10 @@ export const AdmissionsModule: React.FC = () => {
                                       }
                                     }}
                                     title="Immatriculer dans GP7"
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#14307A] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600"
+                                    aria-label="Immatriculer dans GP7"
+                                    className="rounded-lg bg-[#14307A] p-1.5 text-white hover:bg-[#0F2561] dark:bg-blue-600"
                                   >
                                     <UserPlus className="h-3.5 w-3.5" />
-                                    Immatriculer GP7
                                   </button>
                                 )}
 

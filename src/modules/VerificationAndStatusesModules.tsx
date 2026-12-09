@@ -733,6 +733,8 @@ export const MovementsModule: React.FC = () => {
                           <div className="inline-flex gap-1.5">
                             <button
                               type="button"
+                              title="Approuver le mouvement"
+                              aria-label="Approuver le mouvement"
                               onClick={() => {
                                 if (m.type === 'ABANDON' || m.type === 'TRANSFERT') {
                                   setConfirmMovement(m);
@@ -740,16 +742,18 @@ export const MovementsModule: React.FC = () => {
                                   processMovement(m.id, 'APPROUVE');
                                 }
                               }}
-                              className="inline-flex items-center gap-1 rounded bg-[#0E9F6E] px-2 py-1 text-[11px] font-semibold text-white"
+                              className="rounded-lg bg-[#0E9F6E] p-1.5 text-white hover:opacity-90"
                             >
-                              <CheckCircle2 className="h-3 w-3" /> Approuver
+                              <CheckCircle2 className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
+                              title="Refuser le mouvement"
+                              aria-label="Refuser le mouvement"
                               onClick={() => processMovement(m.id, 'REFUSE')}
-                              className="inline-flex items-center gap-1 rounded bg-[#C8102E] px-2 py-1 text-[11px] font-semibold text-white"
+                              className="rounded-lg bg-[#C8102E] p-1.5 text-white hover:opacity-90"
                             >
-                              <XCircle className="h-3 w-3" /> Refuser
+                              <XCircle className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         ) : (

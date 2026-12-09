@@ -64,6 +64,7 @@ import {
   findEligiblePreparatoryCarryoverGrades,
   formatStudentTracksSummary,
   normalizeCampaignYear,
+  resolveCandidateProfilesForUser,
   resolveStudentCampaign,
 } from '../services/validationHelper';
 
@@ -94,32 +95,40 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const copy = getCandidateCopy(language);
   const meta = getModuleMeta(activeSection);
 
-  // Profil candidat rattaché à l'utilisateur connecté
-  const linkedProfile = useMemo(
+  // Profil(s) candidat(s) rattaché(s) à l'utilisateur connecté (toutes correspondances id/e-mail/nom)
+  const { primaryProfile: linkedProfile, matchedProfileIds } = useMemo(
     () =>
-      db.admissionProfiles.find(
-        (p) =>
-          p.userId === currentUser.id ||
-          p.email.toLowerCase() === currentUser.email.toLowerCase()
-      ) || null,
-    [db.admissionProfiles, currentUser.id, currentUser.email]
+      resolveCandidateProfilesForUser({
+        profiles: db.admissionProfiles,
+        applications: db.admissionApplications,
+        user: currentUser,
+      }),
+    [db.admissionProfiles, db.admissionApplications, currentUser]
   );
+
+  const profilesById = useMemo(() => {
+    const map: Record<string, AdmissionCandidateProfile> = {};
+    db.admissionProfiles.forEach((p) => {
+      map[p.id] = p;
+    });
+    return map;
+  }, [db.admissionProfiles]);
 
   // Candidatures & brouillons appartenant au candidat connecté
   const myApps = useMemo(
     () =>
-      linkedProfile
-        ? db.admissionApplications.filter((a) => a.candidatId === linkedProfile.id)
-        : [],
-    [db.admissionApplications, linkedProfile]
+      db.admissionApplications.filter(
+        (a) =>
+          matchedProfileIds.has(a.candidatId) ||
+          (Boolean(currentUser.linkedStudentId) &&
+            a.studentIdGP7 === currentUser.linkedStudentId)
+      ),
+    [db.admissionApplications, matchedProfileIds, currentUser.linkedStudentId]
   );
 
   const myDrafts = useMemo(
-    () =>
-      linkedProfile
-        ? db.admissionDrafts.filter((d) => d.candidatId === linkedProfile.id)
-        : [],
-    [db.admissionDrafts, linkedProfile]
+    () => db.admissionDrafts.filter((d) => matchedProfileIds.has(d.candidatId)),
+    [db.admissionDrafts, matchedProfileIds]
   );
 
   // Préremplissage automatique Nom, Prénom et Email depuis le compte inscrit
@@ -2229,6 +2238,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           ) : (
             <div className="space-y-5">
               {publishedResults.map((app) => {
+                const appProfile = profilesById[app.candidatId] || linkedProfile || profileForm;
                 const carryoverSubjects = getCarryoverForEntity(
                   app.entityId,
                   app.anneeAcademique,
@@ -2243,8 +2253,11 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   <AdmissionResultBulletin
                     key={app.id}
                     application={app}
-                    candidateName={`${profileForm.prenom} ${profileForm.nom}`.trim() || currentUser.nomComplet}
-                    candidateIdentifier={profileForm.nif || profileForm.ninu || '—'}
+                    candidateName={
+                      `${appProfile.prenom} ${appProfile.nom}`.trim() ||
+                      currentUser.nomComplet
+                    }
+                    candidateIdentifier={appProfile.nif || appProfile.ninu || '—'}
                     entityConfig={db.entityConfigs[app.entityId]}
                     platformConfig={db.platformConfig}
                     variant="screen"
@@ -2453,6 +2466,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           (() => {
             const { app, mode } = receiptModal;
             const ent = db.entityConfigs[app.entityId];
+            const appProfile = profilesById[app.candidatId] || linkedProfile || profileForm;
 
             if (mode === 'RESULTAT') {
               const carryoverSubjects = getCarryoverForEntity(
@@ -2469,8 +2483,11 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div data-no-translate="true">
                   <AdmissionResultBulletin
                     application={app}
-                    candidateName={`${profileForm.prenom} ${profileForm.nom}`.trim() || currentUser.nomComplet}
-                    candidateIdentifier={profileForm.nif || profileForm.ninu || '—'}
+                    candidateName={
+                      `${appProfile.prenom} ${appProfile.nom}`.trim() ||
+                      currentUser.nomComplet
+                    }
+                    candidateIdentifier={appProfile.nif || appProfile.ninu || '—'}
                     entityConfig={ent}
                     platformConfig={db.platformConfig}
                     variant="print"
@@ -2548,7 +2565,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   <div>
                     <dt className="text-[#64748B]">{copy.modals.candidateLabel}</dt>
                     <dd className="font-bold">
-                      {profileForm.prenom} {profileForm.nom}
+                      {`${appProfile.prenom} ${appProfile.nom}`.trim() || currentUser.nomComplet}
                     </dd>
                   </div>
                   <div>

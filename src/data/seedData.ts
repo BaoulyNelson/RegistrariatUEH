@@ -242,6 +242,35 @@ export const DEFAULT_ENTITY_CONFIGS: Record<EntityCode, EntityConfig> = {
   },
 };
 
+export function buildDefaultDeanForEntity(cfg: EntityConfig): UserAccount {
+  const code = cfg.id;
+  const sigle = cfg.sigle || code;
+  const cleanDean = (cfg.doyen || `Doyen ${sigle}`).replace(/,\s*(Ph\.D\.|M\.Sc\.|Dr\.?)$/i, '').trim();
+  const idMap: Record<string, string> = {
+    FAMV: 'USR-DOYEN',
+    FLA: 'USR-DOYEN-FLA',
+    IERAH: 'USR-DOYEN-IERAH',
+    FASCH: 'USR-DOYEN-FASCH',
+  };
+  return {
+    id: idMap[code] || `USR-DOYEN-${code}`,
+    nomComplet: `${cleanDean} (Doyen ${code})`,
+    email: `doyen.${code.toLowerCase()}@ueh.edu.ht`,
+    role: 'DOYEN',
+    entityId: code,
+    telephone: cfg.telephone || '+509 2222-4000',
+    titrePoste: code === 'IERAH' ? 'Directeur / Doyen IERAH/ISSERS' : 'Doyen de Faculté',
+    departement: `Décanat ${sigle}`,
+    bio: `Direction académique de ${cfg.nomComplet}, présidence des jurys de délibération et validation des concours et diplômes.`,
+    pinCode: '2025',
+    actif: true,
+    doubleFacteurActive: true,
+    doitChangerMotDePasse: false,
+    roleEditorial: 'EDITEUR',
+    dernierAcces: '2025-10-15 16:40',
+  };
+}
+
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   nomApplication: 'GP7 Web',
   sousTitrePlateforme: 'DReg · Université d’État d’Haïti',
@@ -1415,6 +1444,9 @@ export function createSeedData(): InitialDatabaseState {
       roleEditorial: 'EDITEUR',
       dernierAcces: '2025-10-15 16:40',
     },
+    buildDefaultDeanForEntity(DEFAULT_ENTITY_CONFIGS.FLA),
+    buildDefaultDeanForEntity(DEFAULT_ENTITY_CONFIGS.IERAH),
+    buildDefaultDeanForEntity(DEFAULT_ENTITY_CONFIGS.FASCH),
     {
       id: 'USR-SEC',
       nomComplet: 'Mme Evelyne Saint-Louis (Registrariat FAMV)',
