@@ -740,12 +740,34 @@ export const AdmissionsModule: React.FC = () => {
     setResultEditorApp(app);
   };
 
+  const resultScoreValidation = useMemo(() => {
+    const rowIssues = resultScores.map((ep) => {
+      const baremeInvalid = !Number.isFinite(ep.bareme) || ep.bareme <= 0;
+      const noteNegative = !Number.isFinite(ep.note) || ep.note < 0;
+      const noteExceedsBareme =
+        !baremeInvalid && Number.isFinite(ep.note) && ep.note > ep.bareme;
+      const coefInvalid = !Number.isFinite(ep.coefficient) || ep.coefficient <= 0;
+      return {
+        baremeInvalid,
+        noteNegative,
+        noteExceedsBareme,
+        coefInvalid,
+        hasError: baremeInvalid || noteNegative || noteExceedsBareme || coefInvalid,
+      };
+    });
+    return {
+      rowIssues,
+      hasAnyError: rowIssues.some((r) => r.hasError),
+      hasBaremeOverflow: rowIssues.some((r) => r.noteExceedsBareme),
+    };
+  }, [resultScores]);
+
   const liveWeightedPreview = useMemo(() => {
     if (resultScores.length === 0) return { moyenne: 0, admis: false };
     const totalCoef = resultScores.reduce((acc, e) => acc + (Number(e.coefficient) || 0), 0);
     if (totalCoef <= 0) return { moyenne: 0, admis: false };
     const weighted = resultScores.reduce((acc, e) => {
-      const bareme = Number(e.bareme) || 100;
+      const bareme = Number(e.bareme) > 0 ? Number(e.bareme) : 100;
       const note = Number(e.note) || 0;
       const coef = Number(e.coefficient) || 1;
       return acc + (note / bareme) * 100 * coef;
@@ -3635,8 +3657,9 @@ export const AdmissionsModule: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={resultScoreValidation.hasAnyError || resultScores.length === 0}
               onClick={async () => {
-                if (!resultEditorApp) return;
+                if (!resultEditorApp || resultScoreValidation.hasAnyError) return;
                 const res = await saveAdmissionResult(
                   resultEditorApp.id,
                   resultScores,
@@ -3645,7 +3668,7 @@ export const AdmissionsModule: React.FC = () => {
                 if (res.ok) setResultEditorApp(null);
                 else pushToast({ titre: 'Erreur notes', message: res.message, type: 'ERREUR' });
               }}
-              className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white"
+              className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Enregistrer le résultat
             </button>
@@ -3676,84 +3699,135 @@ export const AdmissionsModule: React.FC = () => {
             </div>
           </div>
 
+          {resultScoreValidation.hasAnyError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-[#C8102E] dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                {resultScoreValidation.hasBaremeOverflow
+                  ? 'Attention : la note saisie pour une ou plusieurs épreuves dépasse le barème. Chaque note doit être inférieure ou égale au barème correspondant.'
+                  : 'Attention : une ou plusieurs valeurs saisies (note, barème ou coefficient) sont invalides.'}
+              </span>
+            </div>
+          )}
+
           <div className="space-y-2">
-            {resultScores.map((ep, idx) => (
-              <div
-                key={ep.id}
-                className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#E3E8EF] p-2.5 dark:border-slate-800"
-              >
-                <input
-                  value={ep.matiere}
-                  onChange={(e) =>
-                    setResultScores((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, matiere: e.target.value } : x))
-                    )
-                  }
-                  className="col-span-5 rounded border border-[#E3E8EF] bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-                <div className="col-span-2">
-                  <label className="block text-[10px] text-[#64748B]">Note</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={ep.bareme}
-                    step="0.5"
-                    value={ep.note}
-                    onChange={(e) =>
-                      setResultScores((prev) =>
-                        prev.map((x, i) =>
-                          i === idx ? { ...x, note: Number(e.target.value) } : x
-                        )
-                      )
-                    }
-                    className="w-full rounded border border-[#E3E8EF] bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[10px] text-[#64748B]">Barème</label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={200}
-                    value={ep.bareme}
-                    onChange={(e) =>
-                      setResultScores((prev) =>
-                        prev.map((x, i) =>
-                          i === idx ? { ...x, bareme: Number(e.target.value) } : x
-                        )
-                      )
-                    }
-                    className="w-full rounded border border-[#E3E8EF] bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[10px] text-[#64748B]">Coef.</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={ep.coefficient}
-                    onChange={(e) =>
-                      setResultScores((prev) =>
-                        prev.map((x, i) =>
-                          i === idx ? { ...x, coefficient: Number(e.target.value) } : x
-                        )
-                      )
-                    }
-                    className="w-full rounded border border-[#E3E8EF] bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setResultScores((prev) => prev.filter((_, i) => i !== idx))
-                  }
-                  className="col-span-1 flex justify-center text-[#C8102E]"
+            {resultScores.map((ep, idx) => {
+              const issue = resultScoreValidation.rowIssues[idx];
+              return (
+                <div
+                  key={ep.id}
+                  className={`grid grid-cols-12 items-center gap-2 rounded-lg border p-2.5 transition-colors ${
+                    issue?.hasError
+                      ? 'border-[#C8102E] bg-red-50/50 dark:border-rose-700 dark:bg-rose-950/25'
+                      : 'border-[#E3E8EF] dark:border-slate-800'
+                  }`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
+                  <input
+                    value={ep.matiere}
+                    onChange={(e) =>
+                      setResultScores((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, matiere: e.target.value } : x))
+                      )
+                    }
+                    className="col-span-5 rounded border border-[#E3E8EF] bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <div className="col-span-2">
+                    <label className="block text-[10px] text-[#64748B]">Note</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={ep.bareme}
+                      step="0.5"
+                      value={ep.note}
+                      aria-invalid={issue?.noteExceedsBareme || issue?.noteNegative || false}
+                      onChange={(e) =>
+                        setResultScores((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, note: Number(e.target.value) } : x
+                          )
+                        )
+                      }
+                      className={`w-full rounded border bg-white px-2 py-1 focus:outline-none dark:bg-slate-900 ${
+                        issue?.noteExceedsBareme || issue?.noteNegative
+                          ? 'border-[#C8102E] font-semibold text-[#C8102E] ring-1 ring-[#C8102E]/40 dark:border-rose-500 dark:text-rose-300'
+                          : 'border-[#E3E8EF] dark:border-slate-700 dark:text-white'
+                      }`}
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] text-[#64748B]">Barème</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={200}
+                      value={ep.bareme}
+                      aria-invalid={issue?.baremeInvalid || false}
+                      onChange={(e) =>
+                        setResultScores((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, bareme: Number(e.target.value) } : x
+                          )
+                        )
+                      }
+                      className={`w-full rounded border bg-white px-2 py-1 focus:outline-none dark:bg-slate-900 ${
+                        issue?.baremeInvalid
+                          ? 'border-[#C8102E] font-semibold text-[#C8102E] dark:border-rose-500 dark:text-rose-300'
+                          : 'border-[#E3E8EF] dark:border-slate-700 dark:text-white'
+                      }`}
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] text-[#64748B]">Coef.</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={ep.coefficient}
+                      aria-invalid={issue?.coefInvalid || false}
+                      onChange={(e) =>
+                        setResultScores((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, coefficient: Number(e.target.value) } : x
+                          )
+                        )
+                      }
+                      className={`w-full rounded border bg-white px-2 py-1 focus:outline-none dark:bg-slate-900 ${
+                        issue?.coefInvalid
+                          ? 'border-[#C8102E] font-semibold text-[#C8102E] dark:border-rose-500 dark:text-rose-300'
+                          : 'border-[#E3E8EF] dark:border-slate-700 dark:text-white'
+                      }`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setResultScores((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="col-span-1 flex justify-center text-[#C8102E]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+
+                  {issue?.hasError && (
+                    <div className="col-span-12 flex items-center gap-1.5 pt-0.5 text-[11px] font-semibold text-[#C8102E] dark:text-rose-400">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {issue.noteExceedsBareme
+                          ? `La valeur saisie (${ep.note}) doit être inférieure ou égale au barème (${ep.bareme}).`
+                          : issue.noteNegative
+                            ? 'La note doit être supérieure ou égale à 0.'
+                            : issue.baremeInvalid
+                              ? 'Le barème doit être strictement supérieur à 0.'
+                              : 'Le coefficient doit être supérieur ou égal à 1.'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex gap-2">
