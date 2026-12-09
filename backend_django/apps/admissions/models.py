@@ -258,8 +258,8 @@ class AdmissionApplication(models.Model):
         verbose_name_plural = 'Dossiers de candidature UEH'
         constraints = [
             models.UniqueConstraint(
-                fields=['candidate_profile', 'entity'],
-                name='uniq_admission_candidate_entity',
+                fields=['candidate_profile', 'entity', 'annee_academique'],
+                name='uniq_admission_candidate_entity_campaign',
             )
         ]
 
@@ -275,6 +275,23 @@ class AdmissionDossierSequence(models.Model):
 
     class Meta:
         db_table = 'gp7_admission_dossier_sequence'
+
+
+class AdmissionCandidateCampaignBlock(models.Model):
+    """Plage consécutive de 3 numéros attribuée à un candidat pour une campagne académique donnée."""
+
+    id = models.AutoField(primary_key=True)
+    candidate_profile = models.ForeignKey(
+        AdmissionCandidateProfile,
+        on_delete=models.CASCADE,
+        related_name='campaign_blocks',
+    )
+    annee_academique = models.CharField(max_length=20)
+    dossier_base = models.PositiveIntegerField(unique=True)
+
+    class Meta:
+        db_table = 'gp7_admission_campaign_blocks'
+        unique_together = ('candidate_profile', 'annee_academique')
 
 
 class AdmissionExamResult(models.Model):

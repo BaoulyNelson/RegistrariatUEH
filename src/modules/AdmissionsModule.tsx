@@ -61,6 +61,11 @@ import {
 import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphics';
 import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
+import {
+  findCampaignAdmissionConflicts,
+  formatStudentTracksSummary,
+  STUDENT_STATUS_SHORT_LABELS,
+} from '../services/validationHelper';
 
 type AdmissionTab = 'dossiers' | 'nouvelle' | 'resultats' | 'guide' | 'configuration';
 
@@ -434,10 +439,14 @@ export const AdmissionsModule: React.FC = () => {
         ? new Set<EntityCode>()
         : new Set(
             db.admissionApplications
-              .filter((a) => a.candidatId === selectedCandidatId)
+              .filter(
+                (a) =>
+                  a.candidatId === selectedCandidatId &&
+                  a.anneeAcademique === appForm.anneeAcademique
+              )
               .map((a) => a.entityId)
           ),
-    [db.admissionApplications, selectedCandidatId]
+    [db.admissionApplications, selectedCandidatId, appForm.anneeAcademique]
   );
 
   const availableEntitiesForCandidate = useMemo(
@@ -487,10 +496,39 @@ export const AdmissionsModule: React.FC = () => {
     () =>
       selectedCandidatId === '__NEW__'
         ? 0
-        : db.admissionApplications.filter((a) => a.candidatId === selectedCandidatId)
-            .length,
-    [db.admissionApplications, selectedCandidatId]
+        : db.admissionApplications.filter(
+            (a) =>
+              a.candidatId === selectedCandidatId &&
+              a.anneeAcademique === appForm.anneeAcademique
+          ).length,
+    [db.admissionApplications, selectedCandidatId, appForm.anneeAcademique]
   );
+
+  const selectedCandidateTracks = useMemo(() => {
+    const linkedStudentIds =
+      selectedCandidatId === '__NEW__'
+        ? []
+        : db.admissionApplications
+            .filter((a) => a.candidatId === selectedCandidatId && a.studentIdGP7)
+            .map((a) => a.studentIdGP7!);
+    return findCampaignAdmissionConflicts(db.students, {
+      nif: profileForm.nif,
+      ninu: profileForm.ninu,
+      email: profileForm.email,
+      linkedStudentIds,
+      targetEntityId: appForm.entityId,
+      targetCampaign: appForm.anneeAcademique,
+    });
+  }, [
+    db.students,
+    db.admissionApplications,
+    selectedCandidatId,
+    profileForm.nif,
+    profileForm.ninu,
+    profileForm.email,
+    appForm.entityId,
+    appForm.anneeAcademique,
+  ]);
 
   const candidateDrafts = useMemo(
     () =>
@@ -920,6 +958,29 @@ export const AdmissionsModule: React.FC = () => {
                       const comp = cand ? evaluateAdmissionProfileCompleteness(cand) : null;
                       const stCfg = APP_STATUS_STYLES[app.statut];
                       const canManageThis = isStaffManager && (activeScope === 'DREG' || activeScope === app.entityId);
+                      const candLinkedStudentIds = db.admissionApplications
+                        .filter((x) => x.candidatId === app.candidatId && x.studentIdGP7)
+                        .map((x) => x.studentIdGP7!);
+                      const candTracks = cand
+                        ? findCampaignAdmissionConflicts(db.students, {
+                            nif: cand.nif,
+                            ninu: cand.ninu,
+                            email: cand.email,
+                            linkedStudentIds: candLinkedStudentIds,
+                            excludeStudentId: app.studentIdGP7,
+                            targetEntityId: app.entityId,
+                            targetCampaign: app.anneeAcademique,
+                          })
+                        : null;
+                      const hasBlockingActiveTrack =
+                        !app.importeDansGP7 &&
+                        Boolean(candTracks && candTracks.blockingTracks.length > 0);
+                      const hasSameCampaignOtherTracks =
+                        !app.importeDansGP7 &&
+                        !hasBlockingActiveTrack &&
+                        Boolean(
+                          candTracks && candTracks.sameCampaignOtherEntityActiveTracks.length > 0
+                        );
 
                       return (
                         <tr key={app.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
@@ -981,6 +1042,24 @@ export const AdmissionsModule: React.FC = () => {
                             {app.importeDansGP7 && (
                               <div className="mt-1 text-[10px] font-semibold text-[#0E9F6E] dark:text-emerald-400">
                                 Immatriculé GP7
+                              </div>
+                            )}
+                            {hasBlockingActiveTrack && candTracks && (
+                              <div
+                                title={`Parcours actif bloquant : ${formatStudentTracksSummary(candTracks.blockingTracks)}`}
+                                className="mt-1 inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8102E] dark:bg-rose-950/50 dark:text-rose-300"
+                              >
+                                <Lock className="h-2.5 w-2.5 shrink-0" />
+                                Parcours actif ({candTracks.blockingTracks.map((t) => t.entityId).join(', ')})
+                              </div>
+                            )}
+                            {hasSameCampaignOtherTracks && candTracks && (
+                              <div
+                                title={`Multi-immatriculation autorisée (${app.anneeAcademique}) : déjà immatriculé à ${formatStudentTracksSummary(candTracks.sameCampaignOtherEntityActiveTracks)}`}
+                                className="mt-1 inline-flex items-center gap-1 rounded bg-[#E8EEFB] px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950/50 dark:text-blue-300"
+                              >
+                                <Unlock className="h-2.5 w-2.5 shrink-0" />
+                                Multi-entités ({candTracks.sameCampaignOtherEntityActiveTracks.map((t) => t.entityId).join(', ')})
                               </div>
                             )}
                           </td>
@@ -2067,9 +2146,27 @@ export const AdmissionsModule: React.FC = () => {
                 <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-[#C8102E] dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    Le plafond réglementaire de {ADMISSION_MAX_CANDIDATURES} candidatures est atteint pour ce profil.
+                    Le plafond réglementaire de {ADMISSION_MAX_CANDIDATURES} candidatures est atteint pour la campagne {appForm.anneeAcademique}.
                   </span>
                 </div>
+              )}
+
+              {selectedCandidateTracks.blockingTracks.length > 0 ? (
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309] dark:text-amber-300" />
+                  <span>
+                    <strong>Contrôle global d&apos;identité :</strong> parcours actif incompatible détecté ({formatStudentTracksSummary(selectedCandidateTracks.blockingTracks)}). Toute validation ou nouvelle immatriculation pour {appForm.anneeAcademique} reste bloquée tant que ces dossiers ne sont pas clôturés (Dossier fermé, Abandon ou Diplômé).
+                  </span>
+                </div>
+              ) : (
+                selectedCandidateTracks.sameCampaignOtherEntityActiveTracks.length > 0 && (
+                  <div className="mt-3 flex items-start gap-2 rounded-lg border border-blue-200 bg-[#E8EEFB]/60 p-3 text-xs text-[#0F172A] dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">
+                    <Unlock className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-300" />
+                    <span>
+                      <strong>Multi-immatriculation autorisée ({appForm.anneeAcademique}) :</strong> ce candidat possède déjà un dossier actif dans {formatStudentTracksSummary(selectedCandidateTracks.sameCampaignOtherEntityActiveTracks)}, et peut s&apos;immatriculer dans d&apos;autres entités réussies de cette même campagne.
+                    </span>
+                  </div>
+                )
               )}
 
               <div className="mt-4 space-y-3 text-xs">
@@ -3184,6 +3281,20 @@ export const AdmissionsModule: React.FC = () => {
         {inspectedApp && (() => {
           const cand = profilesById[inspectedApp.candidatId];
           const comp = cand ? evaluateAdmissionProfileCompleteness(cand) : null;
+          const candLinkedIds = db.admissionApplications
+            .filter((x) => x.candidatId === inspectedApp.candidatId && x.studentIdGP7)
+            .map((x) => x.studentIdGP7!);
+          const candTracks = cand
+            ? findCampaignAdmissionConflicts(db.students, {
+                nif: cand.nif,
+                ninu: cand.ninu,
+                email: cand.email,
+                linkedStudentIds: candLinkedIds,
+                excludeStudentId: inspectedApp.studentIdGP7,
+                targetEntityId: inspectedApp.entityId,
+                targetCampaign: inspectedApp.anneeAcademique,
+              })
+            : null;
           return (
             <div className="space-y-4 text-xs">
               <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900/50">
@@ -3222,6 +3333,51 @@ export const AdmissionsModule: React.FC = () => {
                   <strong>{inspectedApp.salleNom || 'Non affectée'}</strong>
                 </div>
               </div>
+
+              {candTracks && candTracks.allTracks.length > 0 && (
+                <div
+                  className={`rounded-lg border p-3 ${
+                    candTracks.blockingTracks.length > 0
+                      ? 'border-rose-200 bg-rose-50/80 text-rose-950 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200'
+                      : 'border-emerald-200 bg-emerald-50/80 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    {candTracks.blockingTracks.length > 0 ? (
+                      <>
+                        <Lock className="h-3.5 w-3.5 text-[#C8102E] dark:text-rose-300" />
+                        <span>
+                          Contrôle global d&apos;identité : parcours universitaire actif incompatible (immatriculation bloquée pour {inspectedApp.anneeAcademique})
+                        </span>
+                      </>
+                    ) : candTracks.sameCampaignOtherEntityActiveTracks.length > 0 ? (
+                      <>
+                        <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
+                        <span>
+                          Multi-immatriculation autorisée : dossier(s) actif(s) sur la même campagne ({inspectedApp.anneeAcademique}) — immatriculation distincte autorisée à {inspectedApp.entityId}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="h-3.5 w-3.5 text-[#0E9F6E] dark:text-emerald-300" />
+                        <span>
+                          Contrôle global d&apos;identité : parcours antérieur(s) clôturé(s) — nouvelle admission examinable
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <ul className="mt-1.5 space-y-1 text-[11px]">
+                    {candTracks.allTracks.map((trk) => (
+                      <li key={trk.id} className="font-mono-tabular">
+                        • <strong>{trk.entityId}</strong> — {trk.codeEtudiant} ·{' '}
+                        <span className="font-semibold">
+                          {STUDENT_STATUS_SHORT_LABELS[trk.statut] || trk.statut}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {inspectedApp.motifRejet && (
                 <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[#C8102E] dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">

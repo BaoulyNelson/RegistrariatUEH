@@ -58,6 +58,10 @@ import { EntityLogoMark, OfficialSealSvg } from '../components/ui/OfficialGraphi
 import { ExclusiveNifCinFields, HaitiPhoneInput } from '../components/ui/HaitiFormFields';
 import { printDocument } from '../services/printHelper';
 import { getCandidateCopy } from '../i18n/candidateTranslations';
+import {
+  findCampaignAdmissionConflicts,
+  formatStudentTracksSummary,
+} from '../services/validationHelper';
 
 const MAX_DOC_BYTES = 2 * 1024 * 1024; // 2 MB par document
 
@@ -191,10 +195,47 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const [newDocType, setNewDocType] = useState<AdmissionDocumentType>('DIPLOME');
   const [newDocName, setNewDocName] = useState('');
 
-  // Entités où le candidat n'a pas encore effectué d'inscription
+  const [selectedCampaignYear, setSelectedCampaignYear] = useState<string>(
+    () => db.platformConfig.anneeAcademiqueActive || '2025-2026'
+  );
+
+  // Candidatures de la campagne ciblée (tout en conservant l'historique complet dans myApps)
+  const campaignApps = useMemo(
+    () =>
+      myApps.filter(
+        (a) => a.anneeAcademique === (selectedCampaignYear.trim() || '2025-2026')
+      ),
+    [myApps, selectedCampaignYear]
+  );
+
+  // Suivi global des parcours universitaires actifs/clôturés pour l'identité du candidat
+  const myIdentityTracks = useMemo(() => {
+    const linkedStudentIds = [
+      ...(currentUser.linkedStudentId ? [currentUser.linkedStudentId] : []),
+      ...myApps.filter((a) => a.studentIdGP7).map((a) => a.studentIdGP7!),
+    ];
+    return findCampaignAdmissionConflicts(db.students, {
+      nif: linkedProfile?.nif || profileForm.nif,
+      ninu: linkedProfile?.ninu || profileForm.ninu,
+      email: linkedProfile?.email || currentUser.email,
+      linkedStudentIds,
+      targetCampaign: selectedCampaignYear,
+    });
+  }, [
+    db.students,
+    myApps,
+    linkedProfile,
+    profileForm.nif,
+    profileForm.ninu,
+    currentUser.linkedStudentId,
+    currentUser.email,
+    selectedCampaignYear,
+  ]);
+
+  // Entités où le candidat n'a pas encore effectué d'inscription pour la campagne sélectionnée
   const alreadyAppliedEntityIds = useMemo(
-    () => new Set(myApps.map((a) => a.entityId)),
-    [myApps]
+    () => new Set(campaignApps.map((a) => a.entityId)),
+    [campaignApps]
   );
 
   const availableEntitiesForApp = useMemo(
@@ -1658,6 +1699,26 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
             </div>
           )}
 
+          {myIdentityTracks.blockingTracks.length > 0 ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-xs text-rose-950 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C8102E] dark:text-rose-300" />
+              <div>
+                <strong>Parcours universitaire actif incompatible détecté :</strong>{' '}
+                {formatStudentTracksSummary(myIdentityTracks.blockingTracks)}. Conformément aux règles de l&apos;UEH, toute nouvelle immatriculation pour la campagne {selectedCampaignYear} reste bloquée tant que vos dossiers actifs d&apos;une campagne antérieure ne sont pas clôturés (Dossier fermé, Abandon ou Diplômé).
+              </div>
+            </div>
+          ) : (
+            myIdentityTracks.sameCampaignOtherEntityActiveTracks.length > 0 && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-[#E8EEFB]/60 p-4 text-xs text-[#0F172A] dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#14307A] dark:text-blue-300" />
+                <div>
+                  <strong>Multi-immatriculation autorisée ({selectedCampaignYear}) :</strong>{' '}
+                  vous possédez déjà un parcours actif dans {formatStudentTracksSummary(myIdentityTracks.sameCampaignOtherEntityActiveTracks)}. Vous pouvez tout de même déposer et valider votre immatriculation dans d&apos;autres entités réussies au cours de cette même campagne.
+                </div>
+              </div>
+            )
+          )}
+
           {/* Formulaire choix d'entité, programme & paiement + Brouillons */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
@@ -1671,7 +1732,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   </p>
                 </div>
                 <span className="font-mono-tabular rounded-md bg-[#E8EEFB] px-2.5 py-1 text-[11px] font-bold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
-                  {copy.inscriptions.choicesBadge(myApps.length, ADMISSION_MAX_CANDIDATURES)}
+                  {copy.inscriptions.choicesBadge(campaignApps.length, ADMISSION_MAX_CANDIDATURES)}
                 </span>
               </div>
 
@@ -1733,9 +1794,11 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     </label>
                     <input
                       value={appForm.anneeAcademique}
-                      onChange={(e) =>
-                        setAppForm((p) => ({ ...p, anneeAcademique: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedCampaignYear(val);
+                        setAppForm((p) => ({ ...p, anneeAcademique: val }));
+                      }}
                       className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -1884,7 +1947,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                       availableEntitiesForApp.length === 0 ||
                       !appForm.entityId ||
                       alreadyAppliedEntityIds.has(appForm.entityId) ||
-                      myApps.length >= ADMISSION_MAX_CANDIDATURES ||
+                      campaignApps.length >= ADMISSION_MAX_CANDIDATURES ||
                       selectedEntityCfg?.inscriptionAdmissionOuverte === false
                     }
                     onClick={() => handleSubmitApp(false)}

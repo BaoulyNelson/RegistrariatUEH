@@ -1,5 +1,6 @@
 """Vues API DRF pour le module Concours & Admissions UEH (GP7 Web)."""
 import csv
+import re
 import uuid
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -22,6 +23,7 @@ from .emails import send_admission_confirmation_email
 from .models import (
     AdmissionApplication,
     AdmissionAuditLog,
+    AdmissionCandidateCampaignBlock,
     AdmissionCandidateProfile,
     AdmissionDossierSequence,
     AdmissionDraft,
@@ -43,6 +45,92 @@ from .serializers import (
 )
 
 MAX_CANDIDATURES_PER_YEAR = 3
+CLOSED_STUDENT_STATUSES = ('DOSSIER_FERME', 'ABANDON', 'DIPLOME')
+
+
+def _digits_only(value: str) -> str:
+    return ''.join(ch for ch in (value or '') if ch.isdigit())
+
+
+def _normalize_campaign_year(raw: str) -> str:
+    text = (raw or '').strip()
+    if not text:
+        return ''
+    m = re.search(r'(20\d{2})\s*[-/]\s*(20\d{2})', text)
+    if m:
+        return f'{m.group(1)}-{m.group(2)}'
+    m_yr = re.search(r'\b(20\d{2})\b', text)
+    if m_yr:
+        y = int(m_yr.group(1))
+        return f'{y}-{y + 1}'
+    return text.upper()
+
+
+def _resolve_student_campaign(stu: Student) -> str:
+    if getattr(stu, 'campagne_admission', ''):
+        return _normalize_campaign_year(stu.campagne_admission)
+    promo = stu.promotion or ''
+    m_span = re.search(r'(20\d{2})\s*[-/]\s*(20\d{2})', promo)
+    if m_span:
+        return f'{m_span.group(1)}-{m_span.group(2)}'
+    m_code = re.search(r'-(20\d{2})-', stu.code_etudiant or '')
+    if m_code:
+        y = int(m_code.group(1))
+        return f'{y}-{y + 1}'
+    m_promo = re.search(r'\b(20\d{2})\b', promo)
+    if m_promo:
+        y = int(m_promo.group(1))
+        return f'{y}-{y + 1}'
+    if stu.date_entree:
+        y = stu.date_entree.year
+        return f'{y}-{y + 1}'
+    return ''
+
+
+def _find_blocking_student_tracks(
+    profile: AdmissionCandidateProfile,
+    target_entity_id: str = '',
+    target_campaign: str = '',
+    exclude_student_id: str = '',
+):
+    nif_digits = _digits_only(profile.nif)
+    cin_digits = {d for d in (_digits_only(profile.cin), _digits_only(profile.ninu)) if d}
+    email_norm = (profile.email or '').strip().lower()
+    target_entity_norm = (target_entity_id or '').strip().upper()
+    target_campaign_norm = _normalize_campaign_year(target_campaign)
+
+    active_qs = Student.objects.select_related('entity', 'program').exclude(
+        statut__in=CLOSED_STUDENT_STATUSES
+    )
+    if exclude_student_id:
+        active_qs = active_qs.exclude(id=exclude_student_id)
+
+    blocking = []
+    same_campaign_other_entities = []
+    for stu in active_qs:
+        stu_nif = _digits_only(stu.nif)
+        stu_cin = _digits_only(stu.cin)
+        stu_email = (stu.email or '').strip().lower()
+        is_match = (
+            (nif_digits and stu_nif == nif_digits)
+            or (cin_digits and stu_cin in cin_digits)
+            or (email_norm and stu_email == email_norm)
+        )
+        if not is_match:
+            continue
+        stu_entity = (stu.entity_id or '').strip().upper()
+        stu_campaign = _resolve_student_campaign(stu)
+        if target_entity_norm and stu_entity == target_entity_norm:
+            blocking.append(stu)
+        elif target_campaign_norm and stu_campaign == target_campaign_norm:
+            same_campaign_other_entities.append(stu)
+        else:
+            blocking.append(stu)
+    return blocking, same_campaign_other_entities
+
+
+def _format_active_tracks(tracks) -> str:
+    return ', '.join(f'{t.entity_id} ({t.code_etudiant} · {t.statut})' for t in tracks)
 
 
 def _csv_safe(value):
@@ -192,9 +280,10 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 if AdmissionApplication.objects.filter(
                     candidate_profile=locked_profile,
                     entity=entity,
+                    annee_academique=annee,
                 ).exists():
                     return Response(
-                        {'detail': f'Inscription refusée : ce candidat possède déjà une inscription dans l’entité {entity.sigle}.'},
+                        {'detail': f'Inscription refusée : ce candidat possède déjà une inscription dans l’entité {entity.sigle} pour {annee}.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -204,7 +293,7 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 ).exclude(statut='REJETE').count()
                 if existing_count >= MAX_CANDIDATURES_PER_YEAR:
                     return Response(
-                        {'detail': f'Plafond atteint : maximum {MAX_CANDIDATURES_PER_YEAR} candidatures par candidat.'},
+                        {'detail': f'Plafond atteint : maximum {MAX_CANDIDATURES_PER_YEAR} candidatures par candidat pour {annee}.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -212,33 +301,54 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                     id=1,
                     defaults={'next_base': 315},
                 )
-                if locked_profile.dossier_base is None:
-                    base = max(315, seq_obj.next_base)
-                    while (
-                        AdmissionCandidateProfile.objects.filter(dossier_base=base).exists()
-                        or AdmissionApplication.objects.filter(
-                            numero_dossier__in=[str(base * 100 + s) for s in (1, 2, 3)]
-                        ).exists()
-                    ):
-                        base += 1
-                    locked_profile.dossier_base = base
-                    locked_profile.save(update_fields=['dossier_base'])
-                    seq_obj.next_base = base + 1
-                    seq_obj.save(update_fields=['next_base'])
+                campaign_block = AdmissionCandidateCampaignBlock.objects.filter(
+                    candidate_profile=locked_profile,
+                    annee_academique=annee,
+                ).first()
+
+                if campaign_block is None:
+                    if locked_profile.dossier_base is not None and not AdmissionCandidateCampaignBlock.objects.filter(
+                        dossier_base=locked_profile.dossier_base
+                    ).exists() and not AdmissionApplication.objects.filter(
+                        candidate_profile=locked_profile
+                    ).exclude(annee_academique=annee).exists():
+                        base = locked_profile.dossier_base
+                    else:
+                        base = max(315, seq_obj.next_base)
+                        while (
+                            AdmissionCandidateCampaignBlock.objects.filter(dossier_base=base).exists()
+                            or AdmissionCandidateProfile.objects.filter(dossier_base=base).exists()
+                            or AdmissionApplication.objects.filter(
+                                numero_dossier__in=[str(base * 100 + s) for s in (1, 2, 3)]
+                            ).exists()
+                        ):
+                            base += 1
+                    campaign_block = AdmissionCandidateCampaignBlock.objects.create(
+                        candidate_profile=locked_profile,
+                        annee_academique=annee,
+                        dossier_base=base,
+                    )
+                    if locked_profile.dossier_base is None:
+                        locked_profile.dossier_base = base
+                        locked_profile.save(update_fields=['dossier_base'])
+                    if base >= seq_obj.next_base:
+                        seq_obj.next_base = base + 1
+                        seq_obj.save(update_fields=['next_base'])
                 else:
-                    base = locked_profile.dossier_base
+                    base = campaign_block.dossier_base
 
                 reserved_numbers = [str(base * 100 + s) for s in (1, 2, 3)]
                 used_numbers = set(
                     AdmissionApplication.objects.filter(
                         candidate_profile=locked_profile,
+                        annee_academique=annee,
                         numero_dossier__in=reserved_numbers,
                     ).values_list('numero_dossier', flat=True)
                 )
                 numero = next((num for num in reserved_numbers if num not in used_numbers), None)
                 if not numero:
                     return Response(
-                        {'detail': 'Plage de 3 numéros de dossier déjà entièrement utilisée pour ce candidat.'},
+                        {'detail': f'Plage de 3 numéros de dossier déjà entièrement utilisée pour ce candidat ({annee}).'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -280,6 +390,42 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Décision invalide (VALIDE ou REJETE).'}, status=status.HTTP_400_BAD_REQUEST)
         if decision == 'REJETE' and not motif:
             return Response({'detail': 'Un motif de rejet est obligatoire.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if decision == 'VALIDE':
+            blocking_tracks, _ = _find_blocking_student_tracks(
+                app_obj.candidate_profile,
+                target_entity_id=app_obj.entity_id,
+                target_campaign=app_obj.annee_academique,
+                exclude_student_id=app_obj.linked_student_id,
+            )
+            if blocking_tracks:
+                active_summary = _format_active_tracks(blocking_tracks)
+                AdmissionAuditLog.objects.create(
+                    application=app_obj,
+                    entity_id=app_obj.entity_id,
+                    acteur=request.user.nom_complet,
+                    role=request.user.role,
+                    action='Validation bloquée — Parcours universitaire actif',
+                    details=f'Parcours actif incompatible ({app_obj.annee_academique}) : {active_summary}',
+                )
+                AuditLog.objects.create(
+                    utilisateur=request.user.nom_complet,
+                    role=request.user.role,
+                    entity_id=app_obj.entity_id,
+                    module='admissions',
+                    action='Validation admission bloquée (parcours actif)',
+                    cible=f'{app_obj.numero_dossier} ({active_summary})',
+                    niveau='SENSIBLE',
+                )
+                return Response(
+                    {
+                        'detail': (
+                            f'Examen et validation bloqués : ce candidat possède déjà un parcours universitaire actif incompatible '
+                            f'({active_summary}). Clôturez d’abord le parcours précédent (Dossier fermé, Abandon ou Diplômé).'
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         with transaction.atomic():
             app_obj.statut = decision
@@ -473,14 +619,49 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
         if not program:
             return Response({'detail': 'Aucun programme académique configuré pour cette entité.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        if Student.objects.filter(nif=profile.nif).exists() or Student.objects.filter(cin=profile.cin).exists():
+        blocking_tracks, _ = _find_blocking_student_tracks(
+            profile,
+            target_entity_id=app_obj.entity_id,
+            target_campaign=app_obj.annee_academique,
+            exclude_student_id=app_obj.linked_student_id,
+        )
+        if blocking_tracks:
+            active_summary = _format_active_tracks(blocking_tracks)
+            AdmissionAuditLog.objects.create(
+                application=app_obj,
+                entity_id=app_obj.entity_id,
+                acteur=request.user.nom_complet,
+                role=request.user.role,
+                action='Immatriculation bloquée — Parcours actif UEH',
+                details=f'Parcours actif incompatible ({app_obj.annee_academique}) : {active_summary}',
+            )
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=app_obj.entity_id,
+                module='admissions',
+                action='Immatriculation bloquée — Parcours actif UEH',
+                cible=f'{app_obj.numero_dossier} ({active_summary})',
+                niveau='CRITIQUE',
+            )
             return Response(
-                {'detail': 'Un dossier étudiant GP7 utilise déjà ce NIF ou ce CIN.'},
+                {
+                    'detail': (
+                        f'Immatriculation bloquée : ce candidat possède déjà un parcours universitaire actif incompatible '
+                        f'({active_summary}). Tant que les dossiers d’une campagne antérieure ne sont pas clôturés '
+                        f'(Dossier fermé, Abandon ou Diplômé), une nouvelle immatriculation à {app_obj.entity_id} ({app_obj.annee_academique}) est interdite.'
+                    )
+                },
                 status=status.HTTP_409_CONFLICT,
             )
 
         with transaction.atomic():
-            year = timezone.now().year
+            campaign_norm = _normalize_campaign_year(app_obj.annee_academique)
+            year = (
+                campaign_norm[:4]
+                if campaign_norm and len(campaign_norm) >= 4 and campaign_norm[:4].isdigit()
+                else str(timezone.now().year)
+            )
             seq_num = Student.objects.filter(entity=app_obj.entity).count() + 1
             code = f'UEH-{year}-{app_obj.entity_id}-{seq_num:05d}'
             while Student.objects.filter(code_etudiant=code).exists():
@@ -503,7 +684,8 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
                 entity=app_obj.entity,
                 program=program,
                 niveau_actuel='1ère année / Propédeutique',
-                promotion=str(year),
+                promotion=f'Promo {year}',
+                campagne_admission=campaign_norm or app_obj.annee_academique,
                 statut='DOSSIER_OUVERT',
                 frais_acquittes=True,
                 verification_dossier_effectuee=True,
@@ -511,6 +693,22 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
             )
             app_obj.statut = 'IMMATRICULE'
             app_obj.linked_student_id = student.id
+
+            cand_user = UserAccount.objects.filter(
+                Q(id=profile.user_id) | Q(email__iexact=profile.email)
+            ).first()
+            if cand_user and cand_user.role in ('CANDIDAT', 'ETUDIANT'):
+                admitted = list(cand_user.admitted_entities or [])
+                if app_obj.entity_id not in admitted:
+                    admitted.append(app_obj.entity_id)
+                cand_user.role = 'ETUDIANT'
+                cand_user.admitted_entities = admitted
+                cand_user.linked_student_id = student.id
+                if not cand_user.entity_id or cand_user.entity_id == 'AUCUNE':
+                    cand_user.entity_id = app_obj.entity_id
+                cand_user.save(
+                    update_fields=['role', 'entity_id', 'admitted_entities', 'linked_student_id']
+                )
 
             if app_obj.linked_admission_import_id:
                 AdmissionImportRecord.objects.filter(id=app_obj.linked_admission_import_id).update(

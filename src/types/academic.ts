@@ -240,6 +240,7 @@ export interface Student {
   conditionsPassageRemplies: boolean;
   verificationDossierEffectuee: boolean;
   sourceAdmission: string;
+  campagneAdmission?: string;
   avatarCouleur: string;
   dateEntree: string;
   casLimiteTag?: string;
@@ -773,6 +774,7 @@ export interface AdmissionAuditEntry {
   action:
     | 'SOUMISSION'
     | 'VALIDATION'
+    | 'VALIDATION_BLOQUEE'
     | 'REJET'
     | 'AFFECTATION_SALLE'
     | 'MODIFICATION_DOSSIER'
@@ -780,6 +782,7 @@ export interface AdmissionAuditEntry {
     | 'MODIF_RESULTAT'
     | 'OUVERTURE_ADMISSION'
     | 'IMMATRICULATION'
+    | 'IMMATRICULATION_BLOQUEE'
     | 'SUPPRESSION';
   details: string;
 }

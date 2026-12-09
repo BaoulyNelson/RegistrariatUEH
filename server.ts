@@ -86,6 +86,7 @@ async function startServer() {
     const body = (req.body || {}) as {
       candidatId?: unknown;
       entityId?: unknown;
+      anneeAcademique?: unknown;
       existingEntities?: unknown;
       existingDossiers?: unknown;
       preferredBase?: unknown;
@@ -101,6 +102,11 @@ async function startServer() {
 
     const candidatId = body.candidatId.trim();
     const entityId = body.entityId.trim().toUpperCase();
+    const anneeAcademique =
+      typeof body.anneeAcademique === 'string' && body.anneeAcademique.trim().length > 0
+        ? body.anneeAcademique.trim()
+        : '';
+    const registryKey = anneeAcademique ? `${candidatId}::${anneeAcademique}` : candidatId;
     const clientEntities = Array.isArray(body.existingEntities)
       ? body.existingEntities.filter((e): e is string => typeof e === 'string').map((e) => e.trim().toUpperCase())
       : [];
@@ -124,8 +130,8 @@ async function startServer() {
           }
         }
 
-        let rec = Object.prototype.hasOwnProperty.call(state.candidates, candidatId)
-          ? state.candidates[candidatId]
+        let rec = Object.prototype.hasOwnProperty.call(state.candidates, registryKey)
+          ? state.candidates[registryKey]
           : undefined;
 
         if (!rec) {
@@ -138,13 +144,13 @@ async function startServer() {
             slotsUsed: [],
             entitiesUsed: [],
           };
-          state.candidates[candidatId] = rec;
+          state.candidates[registryKey] = rec;
           if (base >= state.nextBase) {
             state.nextBase = base + 1;
           }
         }
 
-        // Fusionner les entités déjà enregistrées côté client si elles n'étaient pas encore dans le registre
+        // Fusionner les entités déjà enregistrées côté client pour cette campagne
         for (const ent of clientEntities) {
           if (ent && !rec.entitiesUsed.includes(ent)) {
             rec.entitiesUsed.push(ent);
@@ -156,7 +162,7 @@ async function startServer() {
             status: 409,
             payload: {
               ok: false,
-              message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityId}.`,
+              message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityId}${anneeAcademique ? ` (${anneeAcademique})` : ''}.`,
             },
           };
         }
@@ -177,7 +183,7 @@ async function startServer() {
             status: 400,
             payload: {
               ok: false,
-              message: `Limite réglementaire atteinte : maximum ${MAX_CANDIDATURES_PER_CANDIDATE} candidatures par candidat.`,
+              message: `Limite réglementaire atteinte : maximum ${MAX_CANDIDATURES_PER_CANDIDATE} candidatures par candidat${anneeAcademique ? ` pour la campagne ${anneeAcademique}` : ''}.`,
             },
           };
         }
@@ -223,6 +229,7 @@ async function startServer() {
     const body = (req.body || {}) as {
       candidatId?: unknown;
       entityId?: unknown;
+      anneeAcademique?: unknown;
       numeroDossier?: unknown;
     };
     if (!isSafeId(body.candidatId) || !isSafeId(body.entityId)) {
@@ -231,12 +238,21 @@ async function startServer() {
     }
     const candidatId = body.candidatId.trim();
     const entityId = body.entityId.trim().toUpperCase();
+    const anneeAcademique =
+      typeof body.anneeAcademique === 'string' && body.anneeAcademique.trim().length > 0
+        ? body.anneeAcademique.trim()
+        : '';
+    const registryKey = anneeAcademique ? `${candidatId}::${anneeAcademique}` : candidatId;
     const numeroDossier = typeof body.numeroDossier === 'string' ? body.numeroDossier.trim() : '';
 
     await withRegistryLock((state) => {
-      const rec = Object.prototype.hasOwnProperty.call(state.candidates, candidatId)
-        ? state.candidates[candidatId]
-        : undefined;
+      const rec =
+        (Object.prototype.hasOwnProperty.call(state.candidates, registryKey)
+          ? state.candidates[registryKey]
+          : undefined) ||
+        (Object.prototype.hasOwnProperty.call(state.candidates, candidatId)
+          ? state.candidates[candidatId]
+          : undefined);
       if (rec) {
         rec.entitiesUsed = rec.entitiesUsed.filter((e) => e !== entityId);
         if (/^\d+$/.test(numeroDossier)) {

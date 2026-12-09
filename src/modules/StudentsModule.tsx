@@ -10,6 +10,7 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import { exportRowsToExcel } from '../services/excelHelper';
 import {
+  classifyNifIdentityGroups,
   formatHaitiNifLive,
   getProfessorCourseIds,
   getProfessorStudentIds,
@@ -156,18 +157,10 @@ export const StudentsModule: React.FC = () => {
     }
   };
 
-  const duplicateNifs = useMemo(() => {
-    const counts: Record<string, number> = {};
-    db.students.forEach((s) => {
-      const key = normalizeNifDigits(s.nif) || s.nif.trim();
-      if (key) counts[key] = (counts[key] || 0) + 1;
-    });
-    return new Set(
-      Object.entries(counts)
-        .filter(([, count]) => count > 1)
-        .map(([nif]) => nif)
-    );
-  }, [db.students]);
+  const { duplicateNifs, multiEntitySameCampaignNifs } = useMemo(
+    () => classifyNifIdentityGroups(db.students),
+    [db.students]
+  );
 
   const profCourseIds = useMemo(
     () => getProfessorCourseIds(db.courses, currentUser),
@@ -367,22 +360,33 @@ export const StudentsModule: React.FC = () => {
       key: 'identite',
       header: 'NIF / CIN',
       sortValue: (s) => s.nif,
-      render: (s) => (
-        <div className="font-mono-tabular text-xs">
-          <div className="flex items-center gap-1">
-            <span>{s.nif}</span>
-            {duplicateNifs.has(normalizeNifDigits(s.nif) || s.nif) && (
-              <span
-                title="Doublon NIF détecté"
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#C8102E] dark:text-rose-400"
-              >
-                <AlertTriangle className="h-3 w-3" /> Doublon
-              </span>
-            )}
+      render: (s) => {
+        const nifKey = normalizeNifDigits(s.nif) || s.nif.trim();
+        return (
+          <div className="font-mono-tabular text-xs">
+            <div className="flex items-center gap-1">
+              <span>{s.nif}</span>
+              {duplicateNifs.has(nifKey) && (
+                <span
+                  title="Doublon NIF détecté"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#C8102E] dark:text-rose-400"
+                >
+                  <AlertTriangle className="h-3 w-3" /> Doublon
+                </span>
+              )}
+              {!duplicateNifs.has(nifKey) && multiEntitySameCampaignNifs.has(nifKey) && (
+                <span
+                  title="Multi-immatriculation autorisée sur plusieurs entités"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#14307A] dark:text-blue-400"
+                >
+                  Multi-entités
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-[#64748B] dark:text-slate-400">{s.cin}</div>
           </div>
-          <div className="text-[11px] text-[#64748B] dark:text-slate-400">{s.cin}</div>
-        </div>
-      ),
+        );
+      },
     },
     {
       key: 'programme',

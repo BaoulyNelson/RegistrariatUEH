@@ -458,4 +458,288 @@ class AdmissionsWorkflowAPITests(APITestCase):
         self.assertEqual(cand_user.entity_id, 'FAMV')
         self.assertEqual(cand_user.admitted_entities, ['FAMV'])
 
+    def test_global_identity_blocks_immatriculation_until_active_track_closed(self):
+        inaghei = EntityConfig.objects.create(
+            id='INAGHEI',
+            sigle='INAGHEI',
+            nom_complet="Institut National d'Administration, de Gestion et des Hautes Études Internationales",
+            email='inaghei@ueh.edu.ht',
+            doyen='Dr. Charles',
+            registraire_entite='Mme Joseph',
+            inscription_admission_ouverte=True,
+            horaires_admission=['AM', 'PM'],
+        )
+        program_fasch = Program.objects.create(
+            id='PRG-FASCH-SOC',
+            entity=self.fasch,
+            code='SOC-L1',
+            nom='Sociologie',
+            niveau='Propédeutique',
+            systeme='CREDIT',
+        )
+        program_inaghei = Program.objects.create(
+            id='PRG-INAGHEI-GES',
+            entity=inaghei,
+            code='GES-L1',
+            nom='Sciences de la Gestion',
+            niveau='Propédeutique',
+            systeme='CREDIT',
+        )
+        profile = self._create_complete_profile(
+            email='parcours.global@gmail.com',
+            nif='444-555-666-7',
+            cin='0044556677',
+        )
+        self.client.force_authenticate(user=self.admin_user)
 
+        # Campagne 2025-2026 : FASCH, FLA, IERAH (3 choix)
+        r_fasch = self.client.post(
+            '/api/admissions/applications/',
+            {
+                'candidate_profile': profile.id,
+                'entity': 'FASCH',
+                'option_concours': 'Sociologie',
+                'program': program_fasch.id,
+                'annee_academique': '2025-2026',
+                'horaire_souhaite': 'AM',
+                'banque': 'Sogebank',
+                'seq': '510001',
+                'till': '10',
+                'date_paiement': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_fasch.status_code, status.HTTP_201_CREATED)
+        app_fasch_id = r_fasch.data['id']
+
+        r_val_fasch = self.client.post(
+            f'/api/admissions/applications/{app_fasch_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_val_fasch.status_code, status.HTTP_200_OK)
+
+        r_imm_fasch = self.client.post(
+            f'/api/admissions/applications/{app_fasch_id}/immatriculate/',
+            {},
+            format='json',
+        )
+        self.assertEqual(r_imm_fasch.status_code, status.HTTP_200_OK)
+        fasch_student_id = r_imm_fasch.data['student_id']
+
+        # Campagne suivante 2026-2027 : nouvelle candidature INAGHEI autorisée dans l'historique
+        r_inaghei = self.client.post(
+            '/api/admissions/applications/',
+            {
+                'candidate_profile': profile.id,
+                'entity': 'INAGHEI',
+                'option_concours': 'Sciences de la Gestion',
+                'program': program_inaghei.id,
+                'annee_academique': '2026-2027',
+                'horaire_souhaite': 'AM',
+                'banque': 'Sogebank',
+                'seq': '610001',
+                'till': '15',
+                'date_paiement': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_inaghei.status_code, status.HTTP_201_CREATED)
+        app_inaghei_id = r_inaghei.data['id']
+
+        # Tant que FASCH est actif, l'examen/validation et l'immatriculation à INAGHEI sont bloqués
+        r_val_blocked = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_val_blocked.status_code, status.HTTP_409_CONFLICT)
+
+        # Clôture du parcours FASCH -> débloque examen et immatriculation INAGHEI
+        r_close = self.client.post(
+            f'/api/students/{fasch_student_id}/update_status/',
+            {'statut': 'DOSSIER_FERME', 'motif': 'Clôture réglementaire UEH'},
+            format='json',
+        )
+        self.assertEqual(r_close.status_code, status.HTTP_200_OK)
+
+        r_val_ok = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_val_ok.status_code, status.HTTP_200_OK)
+
+        r_imm_ok = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/immatriculate/',
+            {},
+            format='json',
+        )
+        self.assertEqual(r_imm_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(Student.objects.count(), 2)
+        self.assertEqual(AdmissionApplication.objects.filter(candidate_profile=profile).count(), 2)
+
+    def test_same_campaign_multi_entity_immatriculation_and_cross_campaign_blocking(self):
+        inaghei = EntityConfig.objects.create(
+            id='INAGHEI',
+            sigle='INAGHEI',
+            nom_complet="Institut National d'Administration, de Gestion et des Hautes Études Internationales",
+            email='inaghei@ueh.edu.ht',
+            doyen='Dr. Charles',
+            registraire_entite='Mme Joseph',
+            inscription_admission_ouverte=True,
+            horaires_admission=['AM', 'PM'],
+        )
+        program_fla = Program.objects.create(
+            id='PRG-FLA-LING',
+            entity=self.fla,
+            code='LING-L1',
+            nom='Linguistique',
+            niveau='Propédeutique',
+            systeme='CREDIT',
+        )
+        program_fasch = Program.objects.create(
+            id='PRG-FASCH-SOC2',
+            entity=self.fasch,
+            code='SOC-L1',
+            nom='Sociologie',
+            niveau='Propédeutique',
+            systeme='CREDIT',
+        )
+        program_inaghei = Program.objects.create(
+            id='PRG-INAGHEI-GES2',
+            entity=inaghei,
+            code='GES-L1',
+            nom='Sciences de la Gestion',
+            niveau='Propédeutique',
+            systeme='CREDIT',
+        )
+        profile = self._create_complete_profile(
+            email='multi.entite@gmail.com',
+            nif='777-888-999-1',
+            cin='0077889911',
+        )
+        self.client.force_authenticate(user=self.admin_user)
+
+        # 1. Même campagne 2025-2026 : dépôt + validation + immatriculation dans FAMV, FLA et FASCH
+        created_students = []
+        for idx, (ent_code, opt, prg_id) in enumerate([
+            ('FAMV', 'Agronomie', self.program_famv.id),
+            ('FLA', 'Linguistique', program_fla.id),
+            ('FASCH', 'Sociologie', program_fasch.id),
+        ]):
+            r_app = self.client.post(
+                '/api/admissions/applications/',
+                {
+                    'candidate_profile': profile.id,
+                    'entity': ent_code,
+                    'option_concours': opt,
+                    'program': prg_id,
+                    'annee_academique': '2025-2026',
+                    'horaire_souhaite': 'AM',
+                    'banque': 'Sogebank',
+                    'seq': f'71000{idx + 1}',
+                    'till': '22',
+                    'date_paiement': str(date.today()),
+                },
+                format='json',
+            )
+            self.assertEqual(r_app.status_code, status.HTTP_201_CREATED)
+            app_id = r_app.data['id']
+
+            r_res = self.client.post(
+                f'/api/admissions/applications/{app_id}/save_result/',
+                {
+                    'publie': True,
+                    'scores': [{'matiere_code': 'EP1', 'matiere_libelle': 'Épreuve 1', 'coefficient': 1, 'note_sur_100': 80}],
+                },
+                format='json',
+            )
+            self.assertEqual(r_res.status_code, status.HTTP_200_OK)
+
+            r_val = self.client.post(
+                f'/api/admissions/applications/{app_id}/validate_or_reject/',
+                {'decision': 'VALIDE'},
+                format='json',
+            )
+            self.assertEqual(r_val.status_code, status.HTTP_200_OK)
+
+            r_imm = self.client.post(
+                f'/api/admissions/applications/{app_id}/immatriculate/',
+                {},
+                format='json',
+            )
+            self.assertEqual(r_imm.status_code, status.HTTP_200_OK)
+            self.assertIn(f'UEH-2025-{ent_code}-', r_imm.data['code_etudiant'])
+            created_students.append(r_imm.data['student_id'])
+
+        # Vérifie que les 3 dossiers appartiennent bien à la même personne (même NIF/CIN)
+        self.assertEqual(Student.objects.filter(nif='777-888-999-1', cin='0077889911').count(), 3)
+        self.assertEqual(len({Student.objects.get(pk=sid).code_etudiant for sid in created_students}), 3)
+
+        # 2. Campagne suivante 2026-2027 : bloquée tant qu'au moins un parcours 2025-2026 est actif
+        r_inaghei = self.client.post(
+            '/api/admissions/applications/',
+            {
+                'candidate_profile': profile.id,
+                'entity': 'INAGHEI',
+                'option_concours': 'Sciences de la Gestion',
+                'program': program_inaghei.id,
+                'annee_academique': '2026-2027',
+                'horaire_souhaite': 'AM',
+                'banque': 'Sogebank',
+                'seq': '810001',
+                'till': '25',
+                'date_paiement': str(date.today()),
+            },
+            format='json',
+        )
+        self.assertEqual(r_inaghei.status_code, status.HTTP_201_CREATED)
+        app_inaghei_id = r_inaghei.data['id']
+
+        r_val_blocked = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_val_blocked.status_code, status.HTTP_409_CONFLICT)
+
+        # Clôture de 2 parcours sur 3 -> toujours bloqué tant que le 3e reste actif
+        for sid in created_students[:2]:
+            r_c = self.client.post(
+                f'/api/students/{sid}/update_status/',
+                {'statut': 'DOSSIER_FERME', 'motif': 'Clôture entité'},
+                format='json',
+            )
+            self.assertEqual(r_c.status_code, status.HTTP_200_OK)
+
+        r_still_blocked = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_still_blocked.status_code, status.HTTP_409_CONFLICT)
+
+        # Clôture du 3e parcours -> déblocage effectif pour 2026-2027 INAGHEI
+        r_c3 = self.client.post(
+            f'/api/students/{created_students[2]}/update_status/',
+            {'statut': 'DOSSIER_FERME', 'motif': 'Clôture finale'},
+            format='json',
+        )
+        self.assertEqual(r_c3.status_code, status.HTTP_200_OK)
+
+        r_val_ok = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/validate_or_reject/',
+            {'decision': 'VALIDE'},
+            format='json',
+        )
+        self.assertEqual(r_val_ok.status_code, status.HTTP_200_OK)
+
+        r_imm_ok = self.client.post(
+            f'/api/admissions/applications/{app_inaghei_id}/immatriculate/',
+            {},
+            format='json',
+        )
+        self.assertEqual(r_imm_ok.status_code, status.HTTP_200_OK)
+        self.assertIn('UEH-2026-INAGHEI-', r_imm_ok.data['code_etudiant'])
+        self.assertEqual(Student.objects.filter(nif='777-888-999-1').count(), 4)

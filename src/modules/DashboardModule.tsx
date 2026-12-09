@@ -32,6 +32,7 @@ import {
 import { useGP7 } from '../services/gp7Store';
 import { evaluateStudentAcademicStanding } from '../services/rulesEngine';
 import {
+  classifyNifIdentityGroups,
   getProfessorStudentIds,
   normalizeNifDigits,
   resolveStudentForUser,
@@ -156,20 +157,13 @@ export const DashboardModule: React.FC = () => {
       .map(([name, value]) => ({ name, value }));
   }, [scopedStudents]);
 
-  // Doublons NIF détectés (normalisés sur 10 chiffres)
+  // Doublons NIF détectés (conflits même entité ou campagnes incompatibles)
   const duplicateNifStudents = useMemo(() => {
-    const seen: Record<string, string[]> = {};
-    db.students.forEach((s) => {
-      const key = normalizeNifDigits(s.nif) || s.nif;
-      seen[key] = seen[key] || [];
-      seen[key].push(s.id);
+    const { duplicateNifs } = classifyNifIdentityGroups(db.students);
+    return scopedStudents.filter((s) => {
+      const key = normalizeNifDigits(s.nif) || s.nif.trim();
+      return Boolean(key && duplicateNifs.has(key));
     });
-    const dupIds = new Set(
-      Object.values(seen)
-        .filter((arr) => arr.length > 1)
-        .flat()
-    );
-    return scopedStudents.filter((s) => dupIds.has(s.id));
   }, [db.students, scopedStudents]);
 
   const edgeCaseStudents = useMemo(

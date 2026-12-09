@@ -6,6 +6,7 @@ import {
   GradeRecord,
   ScopeEntity,
   Student,
+  StudentStatus,
   UserAccount,
   UserRole,
 } from '../types/academic';
@@ -116,6 +117,220 @@ export function isValidHaitiCin(value: string): boolean {
   if (!/^[\d-]+$/.test(trimmed)) return false;
   const digits = normalizeCinDigits(trimmed);
   return digits.length >= 10 && digits.length <= 17;
+}
+
+export const CLOSED_STUDENT_STATUSES: ReadonlySet<StudentStatus> = new Set([
+  'DOSSIER_FERME',
+  'ABANDON',
+  'DIPLOME',
+]);
+
+export const STUDENT_STATUS_SHORT_LABELS: Record<StudentStatus, string> = {
+  EN_COURS: 'En cours',
+  DOSSIER_OUVERT: 'Dossier ouvert',
+  REPRISE: 'En reprise',
+  ECHEC: 'Échec',
+  DOSSIER_FERME: 'Dossier fermé',
+  ABANDON: 'Abandon',
+  CONGE: 'Congé académique',
+  DIPLOME: 'Diplômé',
+};
+
+export function isStudentTrackActive(student: Pick<Student, 'statut'>): boolean {
+  return !CLOSED_STUDENT_STATUSES.has(student.statut);
+}
+
+export interface CandidateIdentityMatchInput {
+  nif?: string;
+  cin?: string;
+  ninu?: string;
+  email?: string;
+  linkedStudentIds?: string[];
+  excludeStudentId?: string;
+}
+
+export interface CandidateTracksLookup {
+  allTracks: Student[];
+  activeTracks: Student[];
+  closedTracks: Student[];
+}
+
+export function findStudentTracksForIdentity(
+  students: Student[],
+  identity: CandidateIdentityMatchInput
+): CandidateTracksLookup {
+  const nifDigits = normalizeNifDigits(identity.nif || '');
+  const cinCandidates = new Set(
+    [identity.cin, identity.ninu]
+      .map((v) => normalizeCinDigits(v || ''))
+      .filter(Boolean)
+  );
+  const emailNorm = (identity.email || '').trim().toLowerCase();
+  const linkedIds = new Set((identity.linkedStudentIds || []).filter(Boolean));
+
+  const allTracks = students.filter((s) => {
+    if (identity.excludeStudentId && s.id === identity.excludeStudentId) {
+      return false;
+    }
+    if (linkedIds.size > 0 && linkedIds.has(s.id)) return true;
+    const sNif = normalizeNifDigits(s.nif || '');
+    if (nifDigits && sNif && sNif === nifDigits) return true;
+    const sCin = normalizeCinDigits(s.cin || '');
+    if (sCin && cinCandidates.has(sCin)) return true;
+    const sEmail = (s.email || '').trim().toLowerCase();
+    if (emailNorm && sEmail && sEmail === emailNorm) return true;
+    return false;
+  });
+
+  const activeTracks = allTracks.filter((s) => isStudentTrackActive(s));
+  const closedTracks = allTracks.filter((s) => !isStudentTrackActive(s));
+  return { allTracks, activeTracks, closedTracks };
+}
+
+export function formatStudentTracksSummary(tracks: Student[]): string {
+  return tracks
+    .map(
+      (t) =>
+        `${t.entityId} (${t.codeEtudiant} · ${STUDENT_STATUS_SHORT_LABELS[t.statut] || t.statut})`
+    )
+    .join(', ');
+}
+
+export function normalizeCampaignYear(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const spanMatch = trimmed.match(/(20\d{2})\s*[-/]\s*(20\d{2})/);
+  if (spanMatch) {
+    return `${spanMatch[1]}-${spanMatch[2]}`;
+  }
+  const yearMatch = trimmed.match(/\b(20\d{2})\b/);
+  if (yearMatch) {
+    const y = Number(yearMatch[1]);
+    return `${y}-${y + 1}`;
+  }
+  return trimmed.toUpperCase();
+}
+
+export function resolveStudentCampaign(
+  student: Pick<Student, 'campagneAdmission' | 'promotion' | 'codeEtudiant' | 'dateEntree'>
+): string {
+  if (student.campagneAdmission && student.campagneAdmission.trim()) {
+    return normalizeCampaignYear(student.campagneAdmission);
+  }
+  const promoSpan = (student.promotion || '').match(/(20\d{2})\s*[-/]\s*(20\d{2})/);
+  if (promoSpan) {
+    return `${promoSpan[1]}-${promoSpan[2]}`;
+  }
+  const codeMatch = (student.codeEtudiant || '').match(/-(20\d{2})-/);
+  if (codeMatch) {
+    const y = Number(codeMatch[1]);
+    return `${y}-${y + 1}`;
+  }
+  const promoYear = (student.promotion || '').match(/\b(20\d{2})\b/);
+  if (promoYear) {
+    const y = Number(promoYear[1]);
+    return `${y}-${y + 1}`;
+  }
+  const entryYear = (student.dateEntree || '').match(/^(20\d{2})-/);
+  if (entryYear) {
+    const y = Number(entryYear[1]);
+    return `${y}-${y + 1}`;
+  }
+  return '';
+}
+
+export interface CampaignAdmissionConflictInput extends CandidateIdentityMatchInput {
+  targetEntityId?: string;
+  targetCampaign?: string;
+}
+
+export interface CampaignAdmissionConflictResult extends CandidateTracksLookup {
+  targetCampaign: string;
+  sameEntityActiveTracks: Student[];
+  sameCampaignOtherEntityActiveTracks: Student[];
+  crossCampaignActiveTracks: Student[];
+  blockingTracks: Student[];
+}
+
+export function findCampaignAdmissionConflicts(
+  students: Student[],
+  identity: CampaignAdmissionConflictInput
+): CampaignAdmissionConflictResult {
+  const { allTracks, activeTracks, closedTracks } = findStudentTracksForIdentity(students, identity);
+  const targetCampaign = normalizeCampaignYear(identity.targetCampaign);
+  const targetEntityId = (identity.targetEntityId || '').trim().toUpperCase();
+
+  const sameEntityActiveTracks: Student[] = [];
+  const sameCampaignOtherEntityActiveTracks: Student[] = [];
+  const crossCampaignActiveTracks: Student[] = [];
+
+  for (const track of activeTracks) {
+    const trackEntity = (track.entityId || '').trim().toUpperCase();
+    const trackCampaign = resolveStudentCampaign(track);
+    if (targetEntityId && trackEntity === targetEntityId) {
+      sameEntityActiveTracks.push(track);
+    } else if (targetCampaign && trackCampaign === targetCampaign) {
+      sameCampaignOtherEntityActiveTracks.push(track);
+    } else {
+      crossCampaignActiveTracks.push(track);
+    }
+  }
+
+  const seenIds = new Set<string>();
+  const blockingTracks: Student[] = [];
+  for (const track of [...sameEntityActiveTracks, ...crossCampaignActiveTracks]) {
+    if (!seenIds.has(track.id)) {
+      seenIds.add(track.id);
+      blockingTracks.push(track);
+    }
+  }
+
+  return {
+    allTracks,
+    activeTracks,
+    closedTracks,
+    targetCampaign,
+    sameEntityActiveTracks,
+    sameCampaignOtherEntityActiveTracks,
+    crossCampaignActiveTracks,
+    blockingTracks,
+  };
+}
+
+export function classifyNifIdentityGroups(students: Student[]): {
+  duplicateNifs: Set<string>;
+  multiEntitySameCampaignNifs: Set<string>;
+} {
+  const groups: Record<string, Student[]> = {};
+  students.forEach((s) => {
+    const key = normalizeNifDigits(s.nif) || s.nif.trim();
+    if (!key) return;
+    groups[key] = groups[key] || [];
+    groups[key].push(s);
+  });
+
+  const duplicateNifs = new Set<string>();
+  const multiEntitySameCampaignNifs = new Set<string>();
+
+  Object.entries(groups).forEach(([nifKey, tracks]) => {
+    if (tracks.length <= 1) return;
+    const distinctEntities = new Set(tracks.map((t) => t.entityId));
+    const hasSameEntityCollision = distinctEntities.size < tracks.length;
+    const activeTracks = tracks.filter((t) => isStudentTrackActive(t));
+    const activeCampaigns = new Set(
+      activeTracks.map((t) => resolveStudentCampaign(t) || '__UNKNOWN__')
+    );
+    const hasCrossCampaignActiveCollision =
+      activeTracks.length > 1 && activeCampaigns.size > 1;
+
+    if (hasSameEntityCollision || hasCrossCampaignActiveCollision) {
+      duplicateNifs.add(nifKey);
+    } else {
+      multiEntitySameCampaignNifs.add(nifKey);
+    }
+  });
+
+  return { duplicateNifs, multiEntitySameCampaignNifs };
 }
 
 export function isValidBirthDate(isoDate: string): {

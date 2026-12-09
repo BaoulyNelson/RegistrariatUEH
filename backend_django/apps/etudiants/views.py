@@ -1,4 +1,5 @@
 """Vues API pour dossiers étudiants, inscriptions (Notes 1, 2, 3, 5), mouvements et admissions."""
+import re
 import uuid
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -20,6 +21,94 @@ from .serializers import (
     EnrollmentSerializer,
     StudentSerializer,
 )
+
+
+CLOSED_STUDENT_STATUSES = ('DOSSIER_FERME', 'ABANDON', 'DIPLOME')
+
+
+def _digits_only(value: str) -> str:
+    return ''.join(ch for ch in (value or '') if ch.isdigit())
+
+
+def _normalize_campaign_year(raw: str) -> str:
+    text = (raw or '').strip()
+    if not text:
+        return ''
+    m = re.search(r'(20\d{2})\s*[-/]\s*(20\d{2})', text)
+    if m:
+        return f'{m.group(1)}-{m.group(2)}'
+    m_yr = re.search(r'\b(20\d{2})\b', text)
+    if m_yr:
+        y = int(m_yr.group(1))
+        return f'{y}-{y + 1}'
+    return text.upper()
+
+
+def _resolve_student_campaign_fields(
+    campagne_admission: str = '',
+    promotion: str = '',
+    code_etudiant: str = '',
+    date_entree=None,
+) -> str:
+    if campagne_admission:
+        return _normalize_campaign_year(campagne_admission)
+    m_span = re.search(r'(20\d{2})\s*[-/]\s*(20\d{2})', promotion or '')
+    if m_span:
+        return f'{m_span.group(1)}-{m_span.group(2)}'
+    m_code = re.search(r'-(20\d{2})-', code_etudiant or '')
+    if m_code:
+        y = int(m_code.group(1))
+        return f'{y}-{y + 1}'
+    m_promo = re.search(r'\b(20\d{2})\b', promotion or '')
+    if m_promo:
+        y = int(m_promo.group(1))
+        return f'{y}-{y + 1}'
+    if date_entree:
+        y = date_entree.year
+        return f'{y}-{y + 1}'
+    return ''
+
+
+def _find_conflicting_active_students(
+    nif: str = '',
+    cin: str = '',
+    email: str = '',
+    target_entity_id: str = '',
+    target_campaign: str = '',
+    exclude_id: str = '',
+):
+    nif_digits = _digits_only(nif)
+    cin_digits = _digits_only(cin)
+    email_norm = (email or '').strip().lower()
+    target_entity_norm = (target_entity_id or '').strip().upper()
+    target_campaign_norm = _normalize_campaign_year(target_campaign)
+
+    qs = Student.objects.select_related('entity').exclude(statut__in=CLOSED_STUDENT_STATUSES)
+    if exclude_id:
+        qs = qs.exclude(id=exclude_id)
+    conflicts = []
+    for stu in qs:
+        is_match = (
+            (nif_digits and _digits_only(stu.nif) == nif_digits)
+            or (cin_digits and _digits_only(stu.cin) == cin_digits)
+            or (email_norm and (stu.email or '').strip().lower() == email_norm)
+        )
+        if not is_match:
+            continue
+        stu_entity = (stu.entity_id or '').strip().upper()
+        stu_campaign = _resolve_student_campaign_fields(
+            getattr(stu, 'campagne_admission', ''),
+            stu.promotion,
+            stu.code_etudiant,
+            stu.date_entree,
+        )
+        if target_entity_norm and stu_entity == target_entity_norm:
+            conflicts.append(stu)
+        elif target_campaign_norm and stu_campaign == target_campaign_norm:
+            continue
+        else:
+            conflicts.append(stu)
+    return conflicts
 
 
 class StudentViewSet(viewsets.ModelViewSet):
@@ -73,6 +162,36 @@ class StudentViewSet(viewsets.ModelViewSet):
         eligibility = can_student_register_pedagogically(student)
         return Response({'standing': result, 'eligibility': eligibility})
 
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        statut_val = serializer.validated_data.get('statut', 'DOSSIER_OUVERT')
+        if statut_val not in CLOSED_STUDENT_STATUSES:
+            target_entity = serializer.validated_data.get('entity')
+            target_campaign = _resolve_student_campaign_fields(
+                serializer.validated_data.get('campagne_admission', ''),
+                serializer.validated_data.get('promotion', ''),
+                serializer.validated_data.get('code_etudiant', ''),
+                serializer.validated_data.get('date_entree'),
+            )
+            conflicts = _find_conflicting_active_students(
+                nif=serializer.validated_data.get('nif', ''),
+                cin=serializer.validated_data.get('cin', ''),
+                email=serializer.validated_data.get('email', ''),
+                target_entity_id=target_entity.id if target_entity else '',
+                target_campaign=target_campaign,
+            )
+            if conflicts:
+                summary = ', '.join(f'{c.entity_id} ({c.code_etudiant} · {c.statut})' for c in conflicts)
+                return Response(
+                    {
+                        'detail': f'Immatriculation bloquée : parcours universitaire actif incompatible détecté ({summary}). Clôturez d’abord le dossier actif.'
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+        self.perform_create(serializer)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=['post'])
     def update_status(self, request, pk=None):
         if request.user.role not in REGISTRARIAT_ROLES:
@@ -80,6 +199,29 @@ class StudentViewSet(viewsets.ModelViewSet):
         student = self.get_object()
         new_status = request.data.get('statut')
         motif = request.data.get('motif', 'Décision administrative')
+        if new_status not in CLOSED_STUDENT_STATUSES:
+            target_campaign = _resolve_student_campaign_fields(
+                getattr(student, 'campagne_admission', ''),
+                student.promotion,
+                student.code_etudiant,
+                student.date_entree,
+            )
+            conflicts = _find_conflicting_active_students(
+                nif=student.nif,
+                cin=student.cin,
+                email=student.email,
+                target_entity_id=student.entity_id,
+                target_campaign=target_campaign,
+                exclude_id=student.id,
+            )
+            if conflicts:
+                summary = ', '.join(f'{c.entity_id} ({c.code_etudiant} · {c.statut})' for c in conflicts)
+                return Response(
+                    {
+                        'detail': f'Réactivation impossible : un parcours universitaire incompatible est actif pour cette identité ({summary}).'
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
         old_status = student.statut
         student.statut = new_status
         student.save(update_fields=['statut'])

@@ -14,15 +14,22 @@ import {
 } from '../i18n/translations';
 import {
   buildHaitiFullPhone,
+  CLOSED_STUDENT_STATUSES,
+  findCampaignAdmissionConflicts,
+  findStudentTracksForIdentity,
   formatHaitiNif,
+  formatStudentTracksSummary,
+  isStudentTrackActive,
   isValidBirthDate,
   isValidEmail,
   isValidHaitiCin,
   isValidHaitiNif,
   isValidPersonName,
   isValidPhone,
+  normalizeCampaignYear,
   normalizeCinDigits,
   normalizeNifDigits,
+  resolveStudentCampaign,
   resolveStudentForUser,
   validateEntityConfig,
 } from './validationHelper';
@@ -585,6 +592,7 @@ interface GP7ContextValue {
     fraisAcquittes: boolean;
     verificationDossierEffectuee: boolean;
     sourceAdmission?: string;
+    campagneAdmission?: string;
   }) => { ok: boolean; student?: Student; message: string };
   addAnnouncement: (ann: Omit<Announcement, 'id' | 'datePublication'>) => void;
   markAllNotificationsRead: () => void;
@@ -2721,6 +2729,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       });
       return;
     }
+    if (!CLOSED_STUDENT_STATUSES.has(newStatus)) {
+      const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+        nif: existingTarget.nif,
+        cin: existingTarget.cin,
+        email: existingTarget.email,
+        excludeStudentId: existingTarget.id,
+        targetEntityId: existingTarget.entityId,
+        targetCampaign: resolveStudentCampaign(existingTarget),
+      });
+      if (blockingTracks.length > 0) {
+        pushToast({
+          titre: 'Réouverture bloquée — Parcours actif',
+          message: `Impossible de réactiver ce dossier tant qu’un parcours universitaire incompatible est actif pour cette identité (${formatStudentTracksSummary(blockingTracks)}).`,
+          type: 'ERREUR',
+        });
+        return;
+      }
+    }
     setDb((prev) => {
       const stu = prev.students.find((s) => s.id === studentId);
       if (!stu) return prev;
@@ -3328,13 +3354,81 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const importAdmissionAsStudent = (admissionId: string): Student | null => {
     const adm = db.admissions.find((a) => a.id === admissionId);
     if (!adm || adm.statutImport === 'IMMATRICULE') return null;
+
+    const admNifDigits = normalizeNifDigits(adm.nif || '');
+    const admCinDigits = normalizeCinDigits(adm.cin || '');
+    const matchedProfile = db.admissionProfiles.find(
+      (p) =>
+        (admNifDigits && normalizeNifDigits(p.nif || '') === admNifDigits) ||
+        (admCinDigits && normalizeCinDigits(p.ninu || '') === admCinDigits)
+    );
+    const linkedStudentIds = matchedProfile
+      ? db.admissionApplications
+          .filter((a) => a.candidatId === matchedProfile.id && a.studentIdGP7)
+          .map((a) => a.studentIdGP7!)
+      : [];
+    const refYearMatch = adm.referenceAdmission.match(/-(20\d{2})-/);
+    const matchedBridgeApp = db.admissionApplications.find(
+      (a) =>
+        a.entityId === adm.entityId &&
+        adm.referenceAdmission.includes(a.numeroDossier)
+    );
+    const admCampaign = normalizeCampaignYear(
+      matchedBridgeApp?.anneeAcademique ||
+        refYearMatch?.[1] ||
+        db.platformConfig.anneeAcademiqueActive ||
+        '2025-2026'
+    );
+
+    const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+      nif: adm.nif,
+      cin: adm.cin,
+      email: matchedProfile?.email,
+      linkedStudentIds,
+      targetEntityId: adm.entityId,
+      targetCampaign: admCampaign,
+    });
+
+    if (blockingTracks.length > 0) {
+      const activeSummary = formatStudentTracksSummary(blockingTracks);
+      setDb((prev) => ({
+        ...prev,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: adm.entityId,
+            module: 'imports_exports',
+            action: 'Immatriculation bloquée — Parcours universitaire actif détecté',
+            cible: `${adm.referenceAdmission} (${activeSummary})`,
+            niveau: 'CRITIQUE',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+      pushToast({
+        titre: 'Immatriculation bloquée — Parcours actif',
+        message: `Ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Clôturez d’abord ce parcours (Dossier fermé, Abandon ou Diplômé).`,
+        type: 'ERREUR',
+      });
+      return null;
+    }
+
     const entStudents = db.students.filter((s) => s.entityId === adm.entityId);
-    const seq = 100 + entStudents.length + 1;
-    const codeEtudiant = `UEH-2025-${adm.entityId}-${String(seq).padStart(5, '0')}`;
+    const maxSeq = entStudents.reduce((acc, s) => {
+      const m = s.codeEtudiant.match(/(\d+)$/);
+      const n = m ? Number(m[1]) : 0;
+      return n > acc ? n : acc;
+    }, 100);
+    const seq = Math.max(101, maxSeq + 1);
+    const yearPrefix = admCampaign.slice(0, 4) || '2025';
+    const codeEtudiant = `UEH-${yearPrefix}-${adm.entityId}-${String(seq).padStart(5, '0')}`;
     const prg = db.programs.find((p) => p.id === adm.programId);
 
     const newStudent: Student = {
-      id: `STU-${adm.entityId}-${Date.now().toString().slice(-4)}`,
+      id: `STU-${adm.entityId}-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       codeEtudiant,
       nif: adm.nif,
       cin: adm.cin,
@@ -3343,18 +3437,19 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       sexe: adm.sexe,
       dateNaissance: adm.dateNaissance,
       lieuNaissance: adm.lieuNaissance,
-      email: `${adm.prenom.toLowerCase()}.${adm.nom.toLowerCase()}@etu.ueh.edu.ht`,
-      telephone: '+509 4800-0000',
-      adresse: 'Port-au-Prince, Haïti',
+      email: matchedProfile?.email || `${adm.prenom.toLowerCase()}.${adm.nom.toLowerCase()}@etu.ueh.edu.ht`,
+      telephone: matchedProfile?.telephone || '+509 4800-0000',
+      adresse: matchedProfile ? `${matchedProfile.adresse}, ${matchedProfile.ville}` : 'Port-au-Prince, Haïti',
       entityId: adm.entityId,
       programId: adm.programId,
       niveauActuel: prg?.niveau || 'Niveau 1',
-      promotion: 'Promo 2025',
+      promotion: `Promo ${yearPrefix}`,
       statut: 'DOSSIER_OUVERT',
       fraisAcquittes: adm.fraisAdmissionPayes,
       conditionsPassageRemplies: true,
       verificationDossierEffectuee: true,
       sourceAdmission: 'admission.ueh.edu.ht',
+      campagneAdmission: admCampaign,
       avatarCouleur: '#14307A',
       dateEntree: nowStamp().slice(0, 10),
     };
@@ -3520,12 +3615,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (
       db.admissionApplications.some(
-        (a) => a.candidatId === input.candidatId && a.entityId === input.entityId
+        (a) =>
+          a.candidatId === input.candidatId &&
+          a.entityId === input.entityId &&
+          a.anneeAcademique === input.anneeAcademique
       )
     ) {
       return {
         ok: false,
-        message: `Vous êtes déjà inscrit(e) dans l'entité ${entityCfg.sigle}.`,
+        message: `Vous êtes déjà inscrit(e) dans l'entité ${entityCfg.sigle} pour la campagne ${input.anneeAcademique}.`,
       };
     }
 
@@ -3652,19 +3750,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
 
-    const candApps = db.admissionApplications.filter(
-      (a) => a.candidatId === input.candidatId
+    const campaignYear =
+      input.anneeAcademique.trim() ||
+      db.platformConfig.anneeAcademiqueActive ||
+      '2025-2026';
+    const candCampaignApps = db.admissionApplications.filter(
+      (a) =>
+        a.candidatId === input.candidatId &&
+        a.anneeAcademique === campaignYear
     );
-    if (candApps.some((a) => a.entityId === input.entityId)) {
+    if (candCampaignApps.some((a) => a.entityId === input.entityId)) {
       return {
         ok: false,
-        message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityCfg.sigle}.`,
+        message: `Inscription refusée : ce candidat possède déjà une inscription dans l'entité ${entityCfg.sigle} pour ${campaignYear}.`,
       };
     }
-    if (candApps.length >= ADMISSION_MAX_CANDIDATURES) {
+    if (candCampaignApps.length >= ADMISSION_MAX_CANDIDATURES) {
       return {
         ok: false,
-        message: `Limite réglementaire atteinte : un candidat ne peut soumettre au maximum que ${ADMISSION_MAX_CANDIDATURES} candidatures.`,
+        message: `Limite réglementaire atteinte : un candidat ne peut soumettre au maximum que ${ADMISSION_MAX_CANDIDATURES} candidatures pour la campagne ${campaignYear}.`,
       };
     }
 
@@ -3687,11 +3791,20 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const cand = db.admissionProfiles.find((c) => c.id === input.candidatId);
+    const campaignDossierNums = candCampaignApps
+      .map((a) => a.numeroDossier)
+      .filter((n) => /^\d{5}$/.test(n));
+    const campaignPreferredBase =
+      campaignDossierNums.length > 0
+        ? Math.floor(Number(campaignDossierNums[0]) / 100)
+        : db.admissionApplications.some((a) => a.candidatId === input.candidatId)
+          ? undefined
+          : cand?.dossierBase;
 
-    // Réservation atomique côté serveur (plage de 3 numéros consécutifs par candidat, ex: 31501, 31502, 31503)
+    // Réservation atomique côté serveur (plage de 3 numéros consécutifs par candidat et campagne, ex: 31501, 31502, 31503)
     let numeroDossier = '';
-    let allocatedBase = cand?.dossierBase;
-    let rang = candApps.length;
+    let allocatedBase = campaignPreferredBase;
+    let rang = candCampaignApps.length;
 
     try {
       const reserveRes = await fetch('/api/local-admissions/reserve-dossier', {
@@ -3700,9 +3813,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         body: JSON.stringify({
           candidatId: input.candidatId,
           entityId: input.entityId,
-          existingEntities: candApps.map((a) => a.entityId),
+          anneeAcademique: campaignYear,
+          existingEntities: candCampaignApps.map((a) => a.entityId),
           existingDossiers: db.admissionApplications.map((a) => a.numeroDossier),
-          preferredBase: cand?.dossierBase,
+          preferredBase: campaignPreferredBase,
         }),
       });
       if (reserveRes.ok) {
@@ -3754,12 +3868,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       const reservedSlots = [1, 2, 3].map((slot) => String(allocatedBase! * 100 + slot));
-      const existingNums = new Set(candApps.map((a) => a.numeroDossier));
+      const existingNums = new Set(candCampaignApps.map((a) => a.numeroDossier));
       const nextIdx = reservedSlots.findIndex((num) => !existingNums.has(num));
       if (nextIdx === -1) {
         return {
           ok: false,
-          message: `Limite réglementaire atteinte : plage de ${ADMISSION_MAX_CANDIDATURES} dossiers déjà utilisée.`,
+          message: `Limite réglementaire atteinte : plage de ${ADMISSION_MAX_CANDIDATURES} dossiers déjà utilisée pour ${campaignYear}.`,
         };
       }
       rang = nextIdx;
@@ -3773,7 +3887,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       candidatId: input.candidatId,
       entityId: input.entityId,
       optionNom: input.optionNom,
-      anneeAcademique: input.anneeAcademique,
+      anneeAcademique: campaignYear,
       horaire: input.horaire,
       seq: seqDigits,
       till: tillDigits,
@@ -3880,6 +3994,56 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const cand = db.admissionProfiles.find((c) => c.id === app.candidatId);
+
+    if (statut === 'VALIDE' && cand) {
+      const linkedStudentIds = db.admissionApplications
+        .filter((a) => a.candidatId === app.candidatId && a.studentIdGP7)
+        .map((a) => a.studentIdGP7!);
+      const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+        nif: cand.nif,
+        ninu: cand.ninu,
+        email: cand.email,
+        linkedStudentIds,
+        excludeStudentId: app.studentIdGP7,
+        targetEntityId: app.entityId,
+        targetCampaign: app.anneeAcademique,
+      });
+      if (blockingTracks.length > 0) {
+        const activeSummary = formatStudentTracksSummary(blockingTracks);
+        const blockedMsg = `Examen / validation impossible : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Une nouvelle admission pour ${app.anneeAcademique} ne peut être examinée qu'après clôture du parcours précédent (Dossier fermé, Abandon ou Diplômé).`;
+        setDb((prev) => ({
+          ...prev,
+          admissionAuditLogs: [
+            {
+              id: `ADMAUD-${Date.now()}`,
+              horodatage: nowStamp(),
+              utilisateur: currentUser.nomComplet,
+              entityId: app.entityId,
+              numeroDossier: app.numeroDossier,
+              action: 'VALIDATION_BLOQUEE',
+              details: `Validation bloquée pour parcours actif incompatible (${app.anneeAcademique}) : ${activeSummary}.`,
+            },
+            ...prev.admissionAuditLogs,
+          ],
+          auditLogs: [
+            {
+              id: `AUD-${Date.now()}`,
+              horodatage: nowStamp(),
+              utilisateur: currentUser.nomComplet,
+              role: activeRole,
+              entityId: app.entityId,
+              module: 'admissions',
+              action: 'Validation admission bloquée — Parcours actif UEH',
+              cible: `#${app.numeroDossier} (${activeSummary})`,
+              niveau: 'SENSIBLE',
+            },
+            ...prev.auditLogs,
+          ],
+        }));
+        return { ok: false, message: blockedMsg };
+      }
+    }
+
     const entPrograms = db.programs.filter((p) => p.entityId === app.entityId);
     const matchedProgram =
       entPrograms.find((p) =>
@@ -4260,6 +4424,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         body: JSON.stringify({
           candidatId: app.candidatId,
           entityId: app.entityId,
+          anneeAcademique: app.anneeAcademique,
           numeroDossier: app.numeroDossier,
         }),
       }).catch(() => undefined);
@@ -4493,6 +4658,53 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
+    const linkedStudentIds = db.admissionApplications
+      .filter((a) => a.candidatId === app.candidatId && a.studentIdGP7)
+      .map((a) => a.studentIdGP7!);
+    const { blockingTracks } = findCampaignAdmissionConflicts(db.students, {
+      nif: cand.nif,
+      ninu: cand.ninu,
+      email: cand.email,
+      linkedStudentIds,
+      excludeStudentId: app.studentIdGP7,
+      targetEntityId: app.entityId,
+      targetCampaign: app.anneeAcademique,
+    });
+    if (blockingTracks.length > 0) {
+      const activeSummary = formatStudentTracksSummary(blockingTracks);
+      const blockedMsg = `Immatriculation bloquée : ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Tant que ses dossiers d'une campagne antérieure ne sont pas clôturés (Dossier fermé, Abandon ou Diplômé), une nouvelle immatriculation à ${app.entityId} (${app.anneeAcademique}) est interdite.`;
+      setDb((prev) => ({
+        ...prev,
+        admissionAuditLogs: [
+          {
+            id: `ADMAUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            entityId: app.entityId,
+            numeroDossier: app.numeroDossier,
+            action: 'IMMATRICULATION_BLOQUEE',
+            details: `Tentative d'immatriculation bloquée (${app.anneeAcademique}) : parcours actif incompatible (${activeSummary}).`,
+          },
+          ...prev.admissionAuditLogs,
+        ],
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: currentUser.nomComplet,
+            role: activeRole,
+            entityId: app.entityId,
+            module: 'admissions',
+            action: 'Immatriculation bloquée — Parcours actif UEH',
+            cible: `#${app.numeroDossier} (${activeSummary})`,
+            niveau: 'CRITIQUE',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: false, message: blockedMsg };
+    }
+
     if (IS_BACKEND_API_MODE) {
       try {
         const res = await immatriculateFromAdmissionApi(applicationId);
@@ -4525,11 +4737,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const entStudents = db.students.filter((s) => s.entityId === app.entityId);
-    const seqNum = 100 + entStudents.length + 1;
+    const maxSeq = entStudents.reduce((acc, s) => {
+      const m = s.codeEtudiant.match(/(\d+)$/);
+      const n = m ? Number(m[1]) : 0;
+      return n > acc ? n : acc;
+    }, 100);
+    const seqNum = Math.max(101, maxSeq + 1);
     const yearPrefix = app.anneeAcademique.slice(0, 4) || '2025';
-    const codeEtudiant = `UEH-${yearPrefix}-${app.entityId}-${String(seqNum).padStart(5, '0')}`;
+    let codeEtudiant = `UEH-${yearPrefix}-${app.entityId}-${String(seqNum).padStart(5, '0')}`;
+    let candidateSeq = seqNum;
+    while (db.students.some((s) => s.codeEtudiant === codeEtudiant)) {
+      candidateSeq += 1;
+      codeEtudiant = `UEH-${yearPrefix}-${app.entityId}-${String(candidateSeq).padStart(5, '0')}`;
+    }
     const newStudent: Student = {
-      id: `STU-${app.entityId}-${Date.now().toString().slice(-5)}`,
+      id: `STU-${app.entityId}-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       codeEtudiant,
       nif: hasValidNif ? formatHaitiNif(cand.nif!) : '',
       cin: hasValidCin ? cand.ninu!.trim() : '',
@@ -4550,6 +4772,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       conditionsPassageRemplies: true,
       verificationDossierEffectuee: true,
       sourceAdmission: 'admission.ueh.edu.ht',
+      campagneAdmission: normalizeCampaignYear(app.anneeAcademique),
       avatarCouleur: '#14307A',
       dateEntree: nowStamp().slice(0, 10),
     };
@@ -4565,9 +4788,34 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       details: `Immatriculé dans GP7 sous le code ${codeEtudiant} (${matchedProgram.nom}).`,
     };
 
+    const matchedCandUser = db.users.find(
+      (u) =>
+        (u.role === 'CANDIDAT' || u.role === 'ETUDIANT') &&
+        ((cand.userId && u.id === cand.userId) ||
+          u.email.toLowerCase() === cand.email.toLowerCase())
+    );
+
     setDb((prev) => ({
       ...prev,
       students: [newStudent, ...prev.students],
+      users: matchedCandUser
+        ? prev.users.map((u) =>
+            u.id === matchedCandUser.id
+              ? {
+                  ...u,
+                  role: 'ETUDIANT',
+                  entityId:
+                    !u.entityId || u.entityId === 'AUCUNE'
+                      ? app.entityId
+                      : u.entityId,
+                  admittedEntities: Array.from(
+                    new Set([...(u.admittedEntities || []), app.entityId])
+                  ),
+                  linkedStudentId: newStudent.id,
+                }
+              : u
+          )
+        : prev.users,
       admissionApplications: prev.admissionApplications.map((a) =>
         a.id === applicationId
           ? { ...a, importeDansGP7: true, studentIdGP7: newStudent.id }
@@ -4687,29 +4935,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const nif = formatHaitiNif(nifRaw);
-    const nifDigits = normalizeNifDigits(nif);
-    const cinDigits = normalizeCinDigits(cin);
-
-    const existingNif = db.students.find(
-      (s) => normalizeNifDigits(s.nif) === nifDigits
-    );
-    if (existingNif) {
-      return {
-        ok: false,
-        message: `Un étudiant possède déjà ce NIF (${existingNif.codeEtudiant} — ${existingNif.prenom} ${existingNif.nom}).`,
-      };
-    }
-
-    const existingCin = db.students.find(
-      (s) => normalizeCinDigits(s.cin) === cinDigits
-    );
-    if (existingCin) {
-      return {
-        ok: false,
-        message: `Un étudiant possède déjà ce CIN (${existingCin.codeEtudiant} — ${existingCin.prenom} ${existingCin.nom}).`,
-      };
-    }
-
     const rawEmail = input.email?.trim() || '';
     if (rawEmail && !isValidEmail(rawEmail)) {
       return {
@@ -4717,6 +4942,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: 'L’adresse courriel saisie n’est pas dans un format valide.',
       };
     }
+
+    const targetCampaign = normalizeCampaignYear(
+      input.campagneAdmission ||
+        input.promotion ||
+        db.platformConfig.anneeAcademiqueActive ||
+        '2025-2026'
+    );
+    const identityTracks = findCampaignAdmissionConflicts(db.students, {
+      nif,
+      cin,
+      email: rawEmail,
+      targetEntityId: input.entityId,
+      targetCampaign,
+    });
+    if (identityTracks.blockingTracks.length > 0) {
+      return {
+        ok: false,
+        message: `Immatriculation bloquée : un parcours universitaire actif incompatible existe déjà pour cette identité (${formatStudentTracksSummary(identityTracks.blockingTracks)}). Clôturez d’abord ce parcours (Dossier fermé, Abandon ou Diplômé).`,
+      };
+    }
+
     const rawPhone = input.telephone?.trim() || '';
     if (rawPhone && rawPhone !== '+509' && !isValidPhone(rawPhone)) {
       return {
@@ -4742,7 +4988,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return n > acc ? n : acc;
     }, 100);
     const seq = Math.max(101, maxSeq + 1);
-    const codeEtudiant = `UEH-2025-${input.entityId}-${String(seq).padStart(5, '0')}`;
+    const yearPrefix = targetCampaign.slice(0, 4) || '2025';
+    const codeEtudiant = `UEH-${yearPrefix}-${input.entityId}-${String(seq).padStart(5, '0')}`;
 
     const slug = `${prenom}.${nom}`
       .toLowerCase()
@@ -4751,16 +4998,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       .replace(/[^a-z0-9.]/g, '');
     const email = rawEmail || `${slug || 'etudiant'}.${seq}@etu.ueh.edu.ht`;
 
-    if (db.students.some((s) => s.email.toLowerCase() === email.toLowerCase())) {
+    const emailConflicts = findCampaignAdmissionConflicts(db.students, {
+      email,
+      targetEntityId: input.entityId,
+      targetCampaign,
+    });
+    if (emailConflicts.blockingTracks.length > 0) {
       return {
         ok: false,
-        message: `Un dossier étudiant utilise déjà le courriel ${email}.`,
+        message: `Un parcours étudiant actif incompatible utilise déjà le courriel ${email} (${formatStudentTracksSummary(emailConflicts.blockingTracks)}).`,
       };
     }
 
     const palette = ['#14307A', '#0E9F6E', '#926B0B', '#1D4ED8', '#0F766E'];
     const avatarCouleur = palette[db.students.length % palette.length];
-    const studentId = `STU-${input.entityId}-${Date.now().toString().slice(-5)}`;
+    const studentId = `STU-${input.entityId}-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const today = nowStamp().slice(0, 10);
 
     const newStudent: Student = {
@@ -4779,12 +5031,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       entityId: input.entityId,
       programId: input.programId,
       niveauActuel: input.niveauActuel.trim() || selectedProgram.niveau || 'Niveau 1',
-      promotion: input.promotion.trim() || 'Promo 2025',
+      promotion: input.promotion.trim() || `Promo ${yearPrefix}`,
       statut: input.statut,
       fraisAcquittes: input.fraisAcquittes,
       conditionsPassageRemplies: true,
       verificationDossierEffectuee: input.verificationDossierEffectuee,
       sourceAdmission: input.sourceAdmission?.trim() || 'Saisie manuelle DReg',
+      campagneAdmission: targetCampaign,
       avatarCouleur,
       dateEntree: today,
     };
@@ -6999,8 +7252,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return { added: 0, skipped: rows.length, message: 'Rôle non autorisé.' };
     }
     const validRows = rows.filter((r) => r.valide);
-    const existingNifs = new Set(db.students.map((s) => normalizeNifDigits(s.nif)));
-    const existingCins = new Set(db.students.map((s) => normalizeCinDigits(s.cin)));
+    const activeCampaign = normalizeCampaignYear(
+      db.platformConfig.anneeAcademiqueActive || '2025-2026'
+    );
+    const yearPrefix = activeCampaign.slice(0, 4) || '2025';
     const newStudents: Student[] = [];
     let skipped = rows.length - validRows.length;
     const today = nowStamp().slice(0, 10);
@@ -7010,9 +7265,16 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         skipped += 1;
         return;
       }
-      const nifD = normalizeNifDigits(r.nif);
-      const cinD = normalizeCinDigits(r.cin);
-      if (existingNifs.has(nifD) || existingCins.has(cinD)) {
+      const { blockingTracks } = findCampaignAdmissionConflicts(
+        [...db.students, ...newStudents],
+        {
+          nif: r.nif,
+          cin: r.cin,
+          targetEntityId: r.entityId,
+          targetCampaign: activeCampaign,
+        }
+      );
+      if (blockingTracks.length > 0) {
         skipped += 1;
         return;
       }
@@ -7024,10 +7286,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         skipped += 1;
         return;
       }
-      existingNifs.add(nifD);
-      existingCins.add(cinD);
       const seq = 200 + db.students.length + newStudents.length + idx;
-      const codeEtudiant = `UEH-2025-${r.entityId}-${String(seq).padStart(5, '0')}`;
+      const codeEtudiant = `UEH-${yearPrefix}-${r.entityId}-${String(seq).padStart(5, '0')}`;
       const slug = `${r.prenom}.${r.nom}`
         .toLowerCase()
         .normalize('NFD')
@@ -7050,12 +7310,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         entityId: r.entityId,
         programId: prg.id,
         niveauActuel: r.niveauActuel,
-        promotion: 'Promo 2025',
+        promotion: `Promo ${yearPrefix}`,
         statut: 'DOSSIER_OUVERT',
         fraisAcquittes: false,
         conditionsPassageRemplies: true,
         verificationDossierEffectuee: true,
         sourceAdmission: 'Import Excel GP7',
+        campagneAdmission: activeCampaign,
         avatarCouleur: '#14307A',
         dateEntree: today,
       });
