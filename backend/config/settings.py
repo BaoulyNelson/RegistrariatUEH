@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BASE_DIR.parent
 
-# Charge d'abord le .env racine du projet, puis complète éventuellement avec backend_django/.env
+# Charge le .env racine au démarrage de Django, puis complète avec backend/.env sans écraser ses valeurs.
 load_dotenv(PROJECT_ROOT / '.env')
 load_dotenv(BASE_DIR / '.env', override=False)
 

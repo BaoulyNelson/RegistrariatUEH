@@ -5,11 +5,11 @@ Architecture backend Django 4.2 + DRF alignée sur les modèles TypeScript, règ
 ## Structure
 
 ```
-backend_django/
+backend/
 ├── manage.py
 ├── requirements.txt
 ├── .env.example
-├── config/                  # Settings (charge le .env racine, MySQL par défaut), URLs racine, OpenAPI (/api/docs/)
+├── config/                  # Settings (charge le .env racine au démarrage, MySQL par défaut), URLs racine, OpenAPI (/api/docs/)
 ├── core/                    # RBAC, isolation entité/étudiant, validateurs NIF/CIN, moteur de règles UEH
 └── apps/
     ├── entites/             # Entités académiques dynamiques & PlatformConfig
@@ -26,13 +26,13 @@ backend_django/
 ## Démarrage rapide (MySQL & .env racine)
 
 ```bash
-cp .env.example .env
+copy .env.example .env
 # Configurer DB_NAME, DB_USER, DB_PASSWORD, DJANGO_SECRET_KEY dans le .env racine
 # Activer VITE_USE_BACKEND_API=true dans le .env racine pour connecter le frontend sans localStorage
 
-cd backend_django
+cd backend
 python -m venv venv
-source venv/bin/activate  # Windows : venv\Scripts\activate
+venv\Scripts\activate
 pip install -r requirements.txt
 python manage.py makemigrations
 python manage.py migrate
