@@ -1,4 +1,5 @@
 """Sérialiseurs pour comptes, authentification, invitations, Google OAuth et matrice RBAC."""
+import re
 from rest_framework import serializers
 from .models import RolePermissionMatrix, UserAccount, UserInvitation
 
@@ -36,6 +37,13 @@ class UserAccountSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'email_verifie', 'dernier_acces', 'admitted_entities']
 
 
+class SelfUserAccountSerializer(UserAccountSerializer):
+    """Inclut le code PIN personnel uniquement sur les points d'accès authentifiés de l'utilisateur connecté."""
+
+    class Meta(UserAccountSerializer.Meta):
+        fields = [*UserAccountSerializer.Meta.fields, 'pin_code']
+
+
 class SelfProfileUpdateSerializer(serializers.ModelSerializer):
     """Champs modifiables par l'utilisateur connecté lui-même (aucune élévation de rôle/entité)."""
 
@@ -54,6 +62,14 @@ class SelfProfileUpdateSerializer(serializers.ModelSerializer):
             'double_facteur_active',
         ]
 
+    def validate_pin_code(self, value):
+        cleaned = (value or '').strip()
+        if not re.fullmatch(r'\d{4,8}', cleaned):
+            raise serializers.ValidationError(
+                'Le code PIN de session doit contenir exclusivement entre 4 et 8 chiffres.'
+            )
+        return cleaned
+
 
 class LoginSerializer(serializers.Serializer):
     identifier = serializers.CharField()
@@ -67,7 +83,10 @@ class FirstLoginPasswordSerializer(serializers.Serializer):
 
 class TwoFactorSerializer(serializers.Serializer):
     user_id = serializers.CharField()
-    code = serializers.RegexField(r'^\d{6}$')
+    code = serializers.RegexField(
+        r'^\d{4,8}$',
+        error_messages={'invalid': 'Le code PIN / 2FA doit contenir entre 4 et 8 chiffres.'},
+    )
 
 
 class GoogleAuthSerializer(serializers.Serializer):

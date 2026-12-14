@@ -50,6 +50,7 @@ from .serializers import (
     ResendVerificationSerializer,
     RolePermissionMatrixSerializer,
     SelfProfileUpdateSerializer,
+    SelfUserAccountSerializer,
     TwoFactorSerializer,
     UserAccountSerializer,
     UserInvitationSerializer,
@@ -243,7 +244,7 @@ def _issue_jwt_payload(user: UserAccount) -> dict:
     return {
         'access': str(refresh.access_token),
         'refresh': str(refresh),
-        'user': UserAccountSerializer(user).data,
+        'user': SelfUserAccountSerializer(user).data,
     }
 
 
@@ -381,6 +382,22 @@ class VerifyTwoFactorView(APIView):
         user = UserAccount.objects.filter(id=serializer.validated_data['user_id'], actif=True).first()
         if not user:
             return Response({'detail': 'Session expirée.'}, status=status.HTTP_404_NOT_FOUND)
+        expected_pin = (user.pin_code or '2025').strip()
+        submitted_code = serializer.validated_data['code'].strip()
+        if not secrets.compare_digest(submitted_code, expected_pin):
+            AuditLog.objects.create(
+                utilisateur=user.nom_complet,
+                role=user.role,
+                entity_id=user.entity_id,
+                module='profile',
+                action='Échec validation 2FA / PIN de session',
+                cible=user.email,
+                niveau='ALERTE',
+            )
+            return Response(
+                {'detail': 'Code PIN / 2FA incorrect. Saisissez le code configuré dans votre profil (Sécurité & Session).'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         remember = bool(request.data.get('remember', True))
         return _issue_jwt_response(request, user, remember=remember)
 
@@ -457,13 +474,13 @@ class MeProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(UserAccountSerializer(request.user).data)
+        return Response(SelfUserAccountSerializer(request.user).data)
 
     def patch(self, request):
         serializer = SelfProfileUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(UserAccountSerializer(request.user).data)
+        return Response(SelfUserAccountSerializer(request.user).data)
 
     def delete(self, request):
         user = request.user
@@ -1132,7 +1149,7 @@ class CookieTokenRefreshView(APIView):
             access_token = str(token.access_token)
             return Response({
                 'access': access_token,
-                'user': UserAccountSerializer(user).data,
+                'user': SelfUserAccountSerializer(user).data,
             })
         except TokenError:
             response = Response({'detail': 'Session expirée. Veuillez vous reconnecter.'}, status=status.HTTP_401_UNAUTHORIZED)

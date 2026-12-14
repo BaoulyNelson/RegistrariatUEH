@@ -198,9 +198,10 @@ export const LoginScreen: React.FC = () => {
   const [showFirstConfirmPassword, setShowFirstConfirmPassword] = useState(false);
   const [resetError, setResetError] = useState('');
 
-  // État 2FA simulée
+  // État 2FA / Code PIN de session
   const [pending2FAUser, setPending2FAUser] = useState<UserAccount | null>(null);
   const [otpCode, setOtpCode] = useState('');
+  const [showOtpCode, setShowOtpCode] = useState(false);
   const [otpError, setOtpError] = useState('');
 
   // État mot de passe oublié simulé
@@ -1644,8 +1645,7 @@ export const LoginScreen: React.FC = () => {
                 </div>
 
                 <div className="rounded-xl border border-[#14307A]/20 bg-[#E8EEFB]/60 p-3 text-xs text-[#14307A] dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
-                  {copy.twoFaNoticePrefix}{' '}
-                  <strong className="font-mono-tabular">202500</strong> {copy.twoFaNoticeSuffix}
+                  {copy.twoFaNoticePrefix}
                 </div>
 
                 {otpError && (
@@ -1664,20 +1664,30 @@ export const LoginScreen: React.FC = () => {
                   >
                     {copy.twoFaCodeLabel}
                   </label>
-                  <input
-                    id="login-2fa"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    autoFocus
-                    value={otpCode}
-                    onChange={(e) => {
-                      setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      if (otpError) setOtpError('');
-                    }}
-                    placeholder="202500"
-                    className="font-mono-tabular w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-4 py-3 text-center text-lg font-bold tracking-[0.35em] text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                  <div className="relative">
+                    <input
+                      id="login-2fa"
+                      type={showOtpCode ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      autoFocus
+                      value={otpCode}
+                      onChange={(e) => {
+                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8));
+                        if (otpError) setOtpError('');
+                      }}
+                      placeholder="••••"
+                      className="font-mono-tabular w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] py-3 pl-4 pr-11 text-center text-lg font-bold tracking-[0.35em] text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowOtpCode((v) => !v)}
+                      aria-label={showOtpCode ? copy.hidePasswordAria : copy.showPasswordAria}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white"
+                    >
+                      {showOtpCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex gap-2">

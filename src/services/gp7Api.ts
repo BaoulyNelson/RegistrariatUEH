@@ -542,6 +542,7 @@ interface DrfUserAccount {
   bio?: string;
   doit_changer_mot_de_passe?: boolean;
   role_editorial?: EditorialRole;
+  pin_code?: string;
 }
 
 interface DrfRolePermission {
@@ -1107,6 +1108,7 @@ export function mapDrfUser(raw: DrfUserAccount): UserAccount {
     bio: raw.bio || undefined,
     doitChangerMotDePasse: Boolean(raw.doit_changer_mot_de_passe),
     roleEditorial: raw.role_editorial || 'LECTEUR',
+    pinCode: raw.pin_code || undefined,
   };
 }
 

@@ -275,7 +275,7 @@ function mapApiUserToAccount(u: ApiAuthUser): UserAccount {
     doitChangerMotDePasse: u.doit_changer_mot_de_passe,
     roleEditorial: (u.role_editorial as EditorialRole) || 'LECTEUR',
     dernierAcces: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    pinCode: '2025',
+    pinCode: u.pin_code || '2025',
   };
 }
 
@@ -1358,10 +1358,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
             };
           }
         });
+        const existingTarget = prev.users.find((u) => u.id === targetUid);
         const mergedUsers =
           backend.users.length > 0
             ? backend.users.some((u) => u.id === targetUid)
-              ? backend.users
+              ? backend.users.map((u) =>
+                  u.id === targetUid
+                    ? { ...u, pinCode: u.pinCode || existingTarget?.pinCode }
+                    : u
+                )
               : [
                   ...prev.users.filter((u) => u.id === targetUid),
                   ...backend.users,
@@ -1579,14 +1584,48 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
-    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (!iconLink) return;
-    const customLogo = db.platformConfig?.logoPlateformeDataUrl;
-    if (customLogo && (customLogo.startsWith('data:image/') || customLogo.startsWith('https://') || customLogo.startsWith('/'))) {
-      iconLink.href = customLogo;
-    } else {
-      iconLink.href = '/favicon.svg';
+    const customLogo = db.platformConfig?.logoPlateformeDataUrl?.trim();
+    const hasCustomLogo = Boolean(
+      customLogo &&
+        (customLogo.startsWith('data:image/') ||
+          customLogo.startsWith('https://') ||
+          customLogo.startsWith('http://') ||
+          customLogo.startsWith('/'))
+    );
+    const nextHref = hasCustomLogo && customLogo ? customLogo : '/favicon.svg';
+
+    let nextType = '';
+    if (nextHref.startsWith('data:image/')) {
+      const semiIdx = nextHref.indexOf(';');
+      if (semiIdx > 5) {
+        nextType = nextHref.slice(5, semiIdx).toLowerCase();
+      }
+    } else if (/\.svg(\?.*)?$/i.test(nextHref)) {
+      nextType = 'image/svg+xml';
+    } else if (/\.png(\?.*)?$/i.test(nextHref)) {
+      nextType = 'image/png';
+    } else if (/\.jpe?g(\?.*)?$/i.test(nextHref)) {
+      nextType = 'image/jpeg';
+    } else if (/\.webp(\?.*)?$/i.test(nextHref)) {
+      nextType = 'image/webp';
+    } else if (/\.ico(\?.*)?$/i.test(nextHref)) {
+      nextType = 'image/x-icon';
     }
+
+    const head = document.head;
+    head
+      .querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]')
+      .forEach((node) => node.parentNode?.removeChild(node));
+
+    (['icon', 'shortcut icon'] as const).forEach((rel) => {
+      const link = document.createElement('link');
+      link.rel = rel;
+      if (nextType) {
+        link.type = nextType;
+      }
+      link.href = nextHref;
+      head.appendChild(link);
+    });
   }, [db.platformConfig?.logoPlateformeDataUrl]);
 
   useEffect(() => {
@@ -2058,10 +2097,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     remember
   ) => {
     const cleanCode = code.trim();
-    if (!/^\d{6}$/.test(cleanCode)) {
+    if (!/^\d{4,8}$/.test(cleanCode)) {
       return {
         ok: false,
-        message: 'Veuillez saisir un code de vérification à 6 chiffres (ex. 202500).',
+        message: 'Veuillez saisir votre code PIN de session / 2FA (4 à 8 chiffres).',
       };
     }
     if (IS_BACKEND_API_MODE) {
@@ -2083,6 +2122,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const user = db.users.find((u) => u.id === userId && u.actif);
     if (!user) {
       return { ok: false, message: 'Session de connexion expirée.' };
+    }
+    const expectedPin = (user.pinCode || '2025').trim();
+    if (cleanCode !== expectedPin) {
+      return {
+        ok: false,
+        message: 'Code PIN / 2FA incorrect. Saisissez le code configuré dans votre profil (Sécurité & Session).',
+      };
     }
     finalizeSessionForUser(user, remember);
     return { ok: true };

@@ -195,6 +195,7 @@ export interface ApiAuthUser {
   double_facteur_active: boolean;
   doit_changer_mot_de_passe: boolean;
   role_editorial?: string;
+  pin_code?: string;
 }
 
 export interface ApiAuthResponse {

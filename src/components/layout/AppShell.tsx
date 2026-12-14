@@ -136,7 +136,7 @@ const SHELL_COPY: Record<
     lockPinNoticePrefix: string;
     lockPinNoticeSuffix: string;
     lockPinLabel: string;
-    lockPinInvalid: (pin: string) => string;
+    lockPinInvalid: () => string;
     closeBtn: string;
     unlockBtn: string;
     lockSignOutLink: string;
@@ -217,11 +217,11 @@ const SHELL_COPY: Record<
     lockModalTitle: 'Session verrouillée — Sécurité GP7 Web',
     lockUserPrefix: 'Utilisateur :',
     lockPinNoticePrefix:
-      'La session est protégée. Saisissez votre code PIN (par défaut',
-    lockPinNoticeSuffix: ') pour reprendre ou fermez cette fenêtre pour annuler.',
+      'La session est protégée. Saisissez votre code PIN personnel',
+    lockPinNoticeSuffix: 'pour reprendre ou fermez cette fenêtre pour annuler.',
     lockPinLabel: 'Code de déverrouillage (PIN / 2FA)',
-    lockPinInvalid: (pin) =>
-      `Code PIN incorrect. Utilisez votre code configuré (par défaut : ${pin}).`,
+    lockPinInvalid: () =>
+      'Code PIN incorrect. Veuillez saisir le code configuré dans votre profil (Sécurité & Session).',
     closeBtn: 'Fermer',
     unlockBtn: 'Déverrouiller la session',
     lockSignOutLink: 'Fermer la session et changer de compte',
@@ -303,11 +303,11 @@ const SHELL_COPY: Record<
     closeGuideBtn: 'Close Guide',
     lockModalTitle: 'Session Locked — GP7 Web Security',
     lockUserPrefix: 'User:',
-    lockPinNoticePrefix: 'Session is protected. Enter your PIN code (default',
-    lockPinNoticeSuffix: ') to resume or close this dialog to cancel.',
+    lockPinNoticePrefix: 'Session is protected. Enter your personal PIN code',
+    lockPinNoticeSuffix: 'to resume or close this dialog to cancel.',
     lockPinLabel: 'Unlock Code (PIN / 2FA)',
-    lockPinInvalid: (pin) =>
-      `Incorrect PIN code. Use your configured code (default: ${pin}).`,
+    lockPinInvalid: () =>
+      'Incorrect PIN code. Please enter the code configured in your profile (Security & Session).',
     closeBtn: 'Close',
     unlockBtn: 'Unlock Session',
     lockSignOutLink: 'Sign out and switch account',
@@ -385,11 +385,11 @@ const SHELL_COPY: Record<
     closeGuideBtn: 'Fèmen gid la',
     lockModalTitle: 'Sesyon vewouye — Sekirite GP7 Web',
     lockUserPrefix: 'Itilizatè :',
-    lockPinNoticePrefix: 'Sesyon an pwoteje. Antre kòd PIN ou (pa defo',
-    lockPinNoticeSuffix: ') pou kontinye oswa fèmen fenèt la pou anile.',
+    lockPinNoticePrefix: 'Sesyon an pwoteje. Antre kòd PIN pèsonèl ou',
+    lockPinNoticeSuffix: 'pou kontinye oswa fèmen fenèt la pou anile.',
     lockPinLabel: 'Kòd pou debloke (PIN / 2FA)',
-    lockPinInvalid: (pin) =>
-      `Kòd PIN la pa bon. Itilize kòd ou a (pa defo : ${pin}).`,
+    lockPinInvalid: () =>
+      'Kòd PIN la pa bon. Antre kòd ki konfigire nan pwofil ou a.',
     closeBtn: 'Fèmen',
     unlockBtn: 'Debloke sesyon an',
     lockSignOutLink: 'Fèmen sesyon an epi chanje kont',
@@ -469,11 +469,11 @@ const SHELL_COPY: Record<
     closeGuideBtn: 'Cerrar guía',
     lockModalTitle: 'Sesión bloqueada — Seguridad GP7 Web',
     lockUserPrefix: 'Usuario:',
-    lockPinNoticePrefix: 'La sesión está protegida. Ingrese su PIN (por defecto',
-    lockPinNoticeSuffix: ') para reanudar o cierre esta ventana para cancelar.',
+    lockPinNoticePrefix: 'La sesión está protegida. Ingrese su código PIN personal',
+    lockPinNoticeSuffix: 'para reanudar o cierre esta ventana para cancelar.',
     lockPinLabel: 'Código de desbloqueo (PIN / 2FA)',
-    lockPinInvalid: (pin) =>
-      `Código PIN incorrecto. Use su código configurado (por defecto: ${pin}).`,
+    lockPinInvalid: () =>
+      'Código PIN incorrecto. Ingrese el código configurado en su perfil.',
     closeBtn: 'Cerrar',
     unlockBtn: 'Desbloquear sesión',
     lockSignOutLink: 'Cerrar sesión y cambiar de cuenta',
@@ -1858,7 +1858,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               setShowUnlockPin(false);
               setUnlockError('');
             } else {
-              setUnlockError(shell.lockPinInvalid(expectedPin));
+              setUnlockError(shell.lockPinInvalid());
             }
           }}
           className="space-y-4"
@@ -1866,9 +1866,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
           <div className="flex items-center gap-3 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
             <KeyRound className="h-5 w-5 shrink-0 text-[#14307A] dark:text-blue-400" />
             <div>
-              {shell.lockPinNoticePrefix}{' '}
-              <strong className="font-mono-tabular">2025</strong>
-              {shell.lockPinNoticeSuffix}
+              {shell.lockPinNoticePrefix} {shell.lockPinNoticeSuffix}
             </div>
           </div>
           <div>
@@ -1882,13 +1880,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               <input
                 id="session-unlock-pin"
                 type={showUnlockPin ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={8}
                 autoFocus
                 value={unlockPin}
                 onChange={(e) => {
-                  setUnlockPin(e.target.value);
+                  setUnlockPin(e.target.value.replace(/\D/g, '').slice(0, 8));
                   if (unlockError) setUnlockError('');
                 }}
-                placeholder="2025"
+                placeholder="••••"
                 className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 pr-10 text-sm text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
               <button

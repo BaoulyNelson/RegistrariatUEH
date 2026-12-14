@@ -465,7 +465,7 @@ export const ProfileModule: React.FC = () => {
                 </button>
               </div>
               <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">
-                Code par défaut de démonstration : <span className="font-mono-tabular font-semibold">2025</span>.
+                Code PIN personnel utilisé pour le déverrouillage de session et la validation en deux étapes (4 à 8 chiffres).
               </p>
             </div>
 
