@@ -1,5 +1,5 @@
 // Espace dédié au rôle CANDIDAT (non encore rattaché à une entité) : Introductions, Mon Profil, Mes Inscriptions, Mes Résultats
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -162,14 +162,28 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     };
   };
 
+  const isLinkedProfileComplete = useMemo(
+    () =>
+      Boolean(
+        linkedProfile &&
+          evaluateAdmissionProfileCompleteness(linkedProfile).isComplete
+      ),
+    [linkedProfile]
+  );
+  const canShowProfileRecap = isLinkedProfileComplete || myApps.length >= 1;
+
   const [profileForm, setProfileForm] = useState<AdmissionCandidateProfile>(() =>
     linkedProfile
       ? JSON.parse(JSON.stringify(linkedProfile))
       : buildPrefilledBlankProfile()
   );
   const [profileStep, setProfileStep] = useState(0);
-  // Si au moins 1 inscription est soumise, Mon Profil s'ouvre d'abord sur le Récapitulatif
-  const [editingProfile, setEditingProfile] = useState(false);
+  // Si le profil enregistré est déjà complet (ou >= 1 inscription soumise), Mon Profil s'ouvre sur le Récapitulatif
+  const [editingProfile, setEditingProfile] = useState<boolean>(
+    () => !canShowProfileRecap
+  );
+  const userForcedEditRef = useRef(false);
+  const prevSectionRef = useRef(activeSection);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [activeIdField, setActiveIdField] = useState<'nif' | 'ninu' | null>(null);
 
@@ -183,10 +197,25 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   }, [linkedProfile?.id, currentUser.id, currentUser.email, currentUser.prenom, currentUser.nom]);
 
   useEffect(() => {
-    if (myApps.length === 0) {
-      setEditingProfile(true);
+    if (prevSectionRef.current !== activeSection) {
+      prevSectionRef.current = activeSection;
+      if (activeSection === 'candidat_profil') {
+        userForcedEditRef.current = false;
+        setEditingProfile(!canShowProfileRecap);
+        if (!canShowProfileRecap) {
+          setProfileStep(0);
+        }
+      }
     }
-  }, [myApps.length]);
+  }, [activeSection, canShowProfileRecap]);
+
+  useEffect(() => {
+    if (!canShowProfileRecap) {
+      setEditingProfile(true);
+    } else if (!userForcedEditRef.current) {
+      setEditingProfile(false);
+    }
+  }, [canShowProfileRecap]);
 
   const [newSchool, setNewSchool] = useState({
     nom: '',
@@ -404,7 +433,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     [profileForm]
   );
 
-  const showProfileRecap = myApps.length >= 1 && !editingProfile;
+  const showProfileRecap = canShowProfileRecap && !editingProfile;
 
   const handleSaveProfile = async (): Promise<AdmissionCandidateProfile | null> => {
     if (isSavingProfile) return null;
@@ -413,8 +442,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       const res = await upsertAdmissionProfile(profileForm);
       if (res.ok && res.profile) {
         setProfileForm(JSON.parse(JSON.stringify(res.profile)));
-        if (myApps.length >= 1) {
+        userForcedEditRef.current = false;
+        if (
+          evaluateAdmissionProfileCompleteness(res.profile).isComplete ||
+          myApps.length >= 1
+        ) {
           setEditingProfile(false);
+          setProfileStep(0);
         }
         return res.profile;
       }
@@ -460,9 +494,277 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           documents: [doc, ...prev.documents],
         }));
       }
+      pushToast({
+        titre: copy.toasts.fileUploadedTitle,
+        message: copy.toasts.fileUploadedMsg(file.name),
+        type: 'SUCCES',
+      });
     };
     reader.readAsDataURL(file);
   };
+
+  const renderProfileSummarySections = (onEditStep: (stepIndex: number) => void) => (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
+              {copy.profile.identityTitle}
+            </h3>
+            <button
+              type="button"
+              onClick={() => onEditStep(0)}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+            >
+              <Edit3 className="h-3 w-3" />
+              {copy.profile.editStepBtn}
+            </button>
+          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.firstName}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.prenom || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.lastName}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.nom || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.birthDatePlace}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.dateNaissance || '—'} · {profileForm.lieuNaissance || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.genderNat}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.sexe === 'FEMININ'
+                  ? copy.profile.genderFemale
+                  : profileForm.sexe === 'MASCULIN'
+                    ? copy.profile.genderMale
+                    : copy.profile.genderOther}{' '}
+                · {profileForm.nationalite || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.guardianSummaryLabel}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.nomParentResponsable?.trim() || copy.profile.notProvided}
+              </dd>
+            </div>
+            {profileForm.nif?.trim() ? (
+              <div>
+                <dt className="text-[#64748B] dark:text-slate-400">NIF</dt>
+                <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
+                  {profileForm.nif}
+                </dd>
+              </div>
+            ) : (
+              <div>
+                <dt className="text-[#64748B] dark:text-slate-400">CIN / NINU</dt>
+                <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
+                  {profileForm.ninu || copy.profile.notProvided}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+
+        <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
+              {copy.profile.steps.adresse}
+            </h3>
+            <button
+              type="button"
+              onClick={() => onEditStep(1)}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+            >
+              <Edit3 className="h-3 w-3" />
+              {copy.profile.editStepBtn}
+            </button>
+          </div>
+          <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.emailLabel}</dt>
+              <dd className="truncate font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.email || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.phoneLabel}</dt>
+              <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.telephone || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.deptLabel}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.departementGeographique || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.cityLabel}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.ville || '—'}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.fullAddressLabel}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.adresse
+                  ? `${profileForm.adresse}, ${profileForm.ville} (${profileForm.departementGeographique})`
+                  : copy.profile.addressNotProvided}
+              </dd>
+            </div>
+          </dl>
+        </div>
+
+        <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
+              {copy.profile.steps.secondaire}
+            </h3>
+            <button
+              type="button"
+              onClick={() => onEditStep(2)}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+            >
+              <Edit3 className="h-3 w-3" />
+              {copy.profile.editStepBtn}
+            </button>
+          </div>
+          <dl className="mt-3 space-y-2 text-xs">
+            <div>
+              <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.secSchoolLabel}</dt>
+              <dd className="font-semibold text-[#0F172A] dark:text-white">
+                {profileForm.etablissementScolaire ||
+                  profileForm.ecoles[0]?.nom ||
+                  copy.profile.notProvided}{' '}
+                {profileForm.anneeObtention ? `(${profileForm.anneeObtention})` : ''}
+              </dd>
+            </div>
+            {profileForm.ecoles.length > 0 && (
+              <div>
+                <dt className="text-[#64748B] dark:text-slate-400">
+                  {copy.profile.schoolsListLabel} ({profileForm.ecoles.length})
+                </dt>
+                <dd className="mt-1 space-y-1">
+                  {profileForm.ecoles.map((ec) => (
+                    <div
+                      key={ec.id}
+                      className="rounded border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      {ec.nom} · {ec.zone} ({ec.anneeObtention})
+                    </div>
+                  ))}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+
+        <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
+              {copy.profile.higherTracksListLabel} ({profileForm.parcours.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => onEditStep(3)}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+            >
+              <Edit3 className="h-3 w-3" />
+              {copy.profile.editStepBtn}
+            </button>
+          </div>
+          {profileForm.parcours.length === 0 ? (
+            <p className="mt-3 text-xs text-[#64748B] dark:text-slate-400">
+              {copy.profile.noHigherTrackLabel}
+            </p>
+          ) : (
+            <div className="mt-3 space-y-1.5">
+              {profileForm.parcours.map((pr) => (
+                <div
+                  key={pr.id}
+                  className="rounded border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="font-semibold text-[#0F172A] dark:text-white">
+                    {pr.etablissement} ({pr.niveau})
+                  </div>
+                  <div className="text-[#64748B] dark:text-slate-400">
+                    {pr.programme} · {pr.anneeObtention}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Pièces justificatives */}
+      <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
+            {copy.profile.docsSectionTitle(profileForm.documents.length)}
+          </h3>
+          <button
+            type="button"
+            onClick={() => onEditStep(3)}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+          >
+            <Edit3 className="h-3 w-3" />
+            {copy.profile.editStepBtn}
+          </button>
+        </div>
+        {profileForm.documents.length === 0 ? (
+          <p className="mt-2 text-xs text-[#64748B] dark:text-slate-400">
+            {copy.profile.noDocsYet}
+          </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {profileForm.documents.map((d) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#14307A] dark:text-blue-300">
+                    <span className="truncate">{copy.docTypeLabels[d.typeDocument]}</span>
+                    <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0E9F6E] dark:bg-emerald-950/60 dark:text-emerald-300">
+                      {copy.profile.uploadedBadge}
+                    </span>
+                  </div>
+                  <div className="truncate text-[11px] text-[#475569] dark:text-slate-400">
+                    {d.nomFichier}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewDoc({
+                      title: copy.docTypeLabels[d.typeDocument],
+                      fileName: d.nomFichier,
+                      date: d.dateTeleversement,
+                      dataUrl: d.dataUrl,
+                    })
+                  }
+                  aria-label={copy.profile.previewAria(d.nomFichier)}
+                  className="shrink-0 rounded-md p-1.5 text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                >
+                  <Eye className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   const handleSubmitApp = async (asDraft: boolean) => {
     if (isSubmittingApp) return;
@@ -779,7 +1081,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
           </div>
 
           {showProfileRecap ? (
-            /* MODE RÉCAPITULATIF (après au moins 1 inscription soumise) */
+            /* MODE RÉCAPITULATIF (profil complet enregistré ou >= 1 inscription soumise) */
             <div className="space-y-5 rounded-xl border border-[#E3E8EF] bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#11192C]">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E8EF] pb-4 dark:border-slate-800">
                 <div>
@@ -797,6 +1099,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    userForcedEditRef.current = true;
                     setEditingProfile(true);
                     setProfileStep(0);
                   }}
@@ -807,146 +1110,14 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                  <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    {copy.profile.identityTitle}
-                  </h3>
-                  <dl className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.firstName}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.prenom || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.lastName}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.nom || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.birthDatePlace}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.dateNaissance} · {profileForm.lieuNaissance || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.genderNat}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.sexe === 'FEMININ'
-                          ? copy.profile.genderFemale
-                          : profileForm.sexe === 'MASCULIN'
-                            ? copy.profile.genderMale
-                            : copy.profile.genderOther}{' '}
-                        · {profileForm.nationalite}
-                      </dd>
-                    </div>
-                    {profileForm.nif?.trim() ? (
-                      <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">NIF</dt>
-                        <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                          {profileForm.nif}
-                        </dd>
-                      </div>
-                    ) : (
-                      <div>
-                        <dt className="text-[#64748B] dark:text-slate-400">CIN / NINU</dt>
-                        <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                          {profileForm.ninu || copy.profile.notProvided}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                </div>
-
-                <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                  <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    {copy.profile.contactSchoolTitle}
-                  </h3>
-                  <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.emailLabel}</dt>
-                      <dd className="truncate font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.email || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.phoneLabel}</dt>
-                      <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.telephone || '—'}
-                      </dd>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.fullAddressLabel}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.adresse
-                          ? `${profileForm.adresse}, ${profileForm.ville} (${profileForm.departementGeographique})`
-                          : copy.profile.addressNotProvided}
-                      </dd>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <dt className="text-[#64748B] dark:text-slate-400">{copy.profile.secSchoolLabel}</dt>
-                      <dd className="font-semibold text-[#0F172A] dark:text-white">
-                        {profileForm.etablissementScolaire ||
-                          profileForm.ecoles[0]?.nom ||
-                          '—'}{' '}
-                        {profileForm.anneeObtention ? `(${profileForm.anneeObtention})` : ''}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
-
-              {/* Pièces justificatives */}
-              <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-                    {copy.profile.docsSectionTitle(profileForm.documents.length)}
-                  </h3>
-                </div>
-                {profileForm.documents.length === 0 ? (
-                  <p className="mt-2 text-xs text-[#64748B] dark:text-slate-400">
-                    {copy.profile.noDocsYet}
-                  </p>
-                ) : (
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {profileForm.documents.map((d) => (
-                      <div
-                        key={d.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#14307A] dark:text-blue-300">
-                            {copy.docTypeLabels[d.typeDocument]}
-                          </div>
-                          <div className="truncate text-[11px] text-[#475569] dark:text-slate-400">
-                            {d.nomFichier}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreviewDoc({
-                              title: copy.docTypeLabels[d.typeDocument],
-                              fileName: d.nomFichier,
-                              date: d.dateTeleversement,
-                              dataUrl: d.dataUrl,
-                            })
-                          }
-                          aria-label={copy.profile.previewAria(d.nomFichier)}
-                          className="shrink-0 rounded-md p-1.5 text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {renderProfileSummarySections((stepIdx) => {
+                userForcedEditRef.current = true;
+                setEditingProfile(true);
+                setProfileStep(stepIdx);
+              })}
             </div>
           ) : (
-            /* MODE ÉDITION DU PROFIL (4 ÉTAPES) */
+            /* MODE ÉDITION DU PROFIL (5 ÉTAPES DONT RÉCAPITULATIF) */
             <div className="rounded-xl border border-[#E3E8EF] bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#11192C]">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E8EF] pb-4 dark:border-slate-800">
                 <div>
@@ -957,10 +1128,13 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     {copy.profile.editSubtitle}
                   </p>
                 </div>
-                {myApps.length >= 1 && (
+                {canShowProfileRecap && (
                   <button
                     type="button"
-                    onClick={() => setEditingProfile(false)}
+                    onClick={() => {
+                      userForcedEditRef.current = false;
+                      setEditingProfile(false);
+                    }}
                     className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     {copy.profile.viewRecapBtn}
@@ -975,6 +1149,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                     { id: 'adresse', label: copy.profile.steps.adresse },
                     { id: 'secondaire', label: copy.profile.steps.secondaire },
                     { id: 'superieur', label: copy.profile.steps.superieur },
+                    { id: 'recap', label: copy.profile.steps.recap },
                   ]}
                   currentIndex={profileStep}
                   onStepClick={setProfileStep}
@@ -1173,9 +1348,10 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                       type="file"
                                       accept=".pdf,.jpg,.jpeg,.png"
                                       className="sr-only"
-                                      onChange={(e) =>
-                                        handleUploadDoc(e.target.files?.[0], dt)
-                                      }
+                                      onChange={(e) => {
+                                        handleUploadDoc(e.target.files?.[0], dt);
+                                        e.target.value = '';
+                                      }}
                                     />
                                   </label>
                                 ))}
@@ -1431,27 +1607,93 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
-                          <div>
-                            <div className="font-semibold text-[#0F172A] dark:text-white">
-                              {copy.profile.baccDocTitle}
+                        <div className="space-y-2.5 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-[#0F172A] dark:text-white">
+                                {copy.profile.baccDocTitle}
+                              </div>
+                              <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                                {copy.profile.baccDocHint}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-[#64748B] dark:text-slate-400">
-                              {copy.profile.baccDocHint}
-                            </div>
+                            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-3 py-1.5 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
+                              <Upload className="h-3.5 w-3.5" />
+                              {copy.profile.attachDiplomaBtn}
+                              <input
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  handleUploadDoc(e.target.files?.[0], 'DIPLOME');
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
                           </div>
-                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E8EEFB] px-3 py-1.5 text-[11px] font-semibold text-[#14307A] dark:bg-blue-950/60 dark:text-blue-300">
-                            <Upload className="h-3.5 w-3.5" />
-                            {copy.profile.attachDiplomaBtn}
-                            <input
-                              type="file"
-                              accept=".pdf,.jpg,.jpeg,.png"
-                              className="sr-only"
-                              onChange={(e) =>
-                                handleUploadDoc(e.target.files?.[0], 'DIPLOME')
-                              }
-                            />
-                          </label>
+
+                          {profileForm.documents.filter((d) => d.typeDocument === 'DIPLOME')
+                            .length > 0 && (
+                            <div className="space-y-1.5 border-t border-[#E3E8EF] pt-2.5 dark:border-slate-800">
+                              {profileForm.documents
+                                .filter((d) => d.typeDocument === 'DIPLOME')
+                                .map((doc) => (
+                                  <div
+                                    key={doc.id}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-[11px] dark:border-emerald-900/60 dark:bg-slate-900"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <FileCheck2 className="h-4 w-4 shrink-0 text-[#0E9F6E]" />
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="truncate font-semibold text-[#0F172A] dark:text-white">
+                                            {doc.nomFichier}
+                                          </span>
+                                          <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0E9F6E] dark:bg-emerald-950/60 dark:text-emerald-300">
+                                            {copy.profile.uploadedBadge}
+                                          </span>
+                                        </div>
+                                        <div className="text-[10px] text-[#64748B] dark:text-slate-400">
+                                          {copy.docTypeLabels[doc.typeDocument]} ·{' '}
+                                          {doc.dateTeleversement}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewDoc({
+                                            title: copy.docTypeLabels[doc.typeDocument],
+                                            fileName: doc.nomFichier,
+                                            date: doc.dateTeleversement,
+                                            dataUrl: doc.dataUrl,
+                                          })
+                                        }
+                                        aria-label={copy.profile.previewAria(doc.nomFichier)}
+                                        className="rounded p-1 text-[#14307A] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                                      >
+                                        <Eye className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setProfileForm((p) => ({
+                                            ...p,
+                                            documents: p.documents.filter(
+                                              (x) => x.id !== doc.id
+                                            ),
+                                          }))
+                                        }
+                                        className="rounded p-1 text-[#C8102E] hover:bg-red-50 dark:hover:bg-rose-950/40"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -1584,9 +1826,10 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                 type="file"
                                 accept=".pdf,.jpg,.jpeg,.png"
                                 className="sr-only"
-                                onChange={(e) =>
-                                  handleUploadDoc(e.target.files?.[0], newDocType)
-                                }
+                                onChange={(e) => {
+                                  handleUploadDoc(e.target.files?.[0], newDocType);
+                                  e.target.value = '';
+                                }}
                               />
                             </label>
                             <button
@@ -1665,6 +1908,40 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                         </div>
                       </div>
                     )}
+                    {/* ÉTAPE 4 : RÉCAPITULATIF COMPLET AVANT ENREGISTREMENT */}
+                    {profileStep === 4 && (
+                      <div className="mt-4 space-y-4">
+                        <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/40">
+                          <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                            {copy.profile.recapStepTitle}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                            {copy.profile.recapStepSubtitle}
+                          </p>
+                          {profileCompleteness.isComplete ? (
+                            <div className="mt-3 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-[#0E9F6E] dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                              <CheckCircle2 className="h-4 w-4 shrink-0" />
+                              <span>{copy.profile.recapReadyNote}</span>
+                            </div>
+                          ) : (
+                            <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-[#B45309] dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                              <span>
+                                {copy.profile.missingElementsPrefix}{' '}
+                                {[
+                                  ...profileCompleteness.missingFields,
+                                  ...profileCompleteness.missingDocuments,
+                                ].join(', ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {renderProfileSummarySections((stepIdx) =>
+                          setProfileStep(stepIdx)
+                        )}
+                      </div>
+                    )}
                   </>
                 );
               })()}
@@ -1682,8 +1959,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={profileStep === 3}
-                    onClick={() => setProfileStep((s) => Math.min(3, s + 1))}
+                    disabled={profileStep === 4}
+                    onClick={() => setProfileStep((s) => Math.min(4, s + 1))}
                     className="rounded-lg border border-[#14307A]/30 bg-[#E8EEFB] px-3 py-1.5 text-xs font-semibold text-[#14307A] disabled:opacity-40 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                   >
                     {copy.profile.nextStep}

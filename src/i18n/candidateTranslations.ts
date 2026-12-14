@@ -14,6 +14,8 @@ export interface CandidateCopy {
     incompleteTitle: string;
     fileTooLargeTitle: string;
     fileTooLargeMsg: string;
+    fileUploadedTitle: string;
+    fileUploadedMsg: (fileName: string) => string;
     draftErrorTitle: string;
     submissionRefusedTitle: string;
   };
@@ -78,7 +80,17 @@ export interface CandidateCopy {
       adresse: string;
       secondaire: string;
       superieur: string;
+      recap: string;
     };
+    recapStepTitle: string;
+    recapStepSubtitle: string;
+    recapReadyNote: string;
+    schoolsListLabel: string;
+    higherTracksListLabel: string;
+    noHigherTrackLabel: string;
+    editStepBtn: string;
+    guardianSummaryLabel: string;
+    uploadedBadge: string;
     firstNamePrefilled: string;
     lastNamePrefilled: string;
     emailPrefilled: string;
@@ -251,6 +263,8 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       incompleteTitle: 'Profil incomplet ou invalide',
       fileTooLargeTitle: 'Fichier trop volumineux',
       fileTooLargeMsg: 'La taille maximale autorisée est de 2 MB par document.',
+      fileUploadedTitle: 'Document téléversé',
+      fileUploadedMsg: (fileName) => `Fichier prêt : ${fileName}`,
       draftErrorTitle: 'Erreur brouillon',
       submissionRefusedTitle: 'Soumission refusée',
     },
@@ -296,7 +310,9 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       missingElementsPrefix: 'Éléments manquants :',
       recapBadge: 'Récapitulatif du profil candidat',
       recapSub: (count) =>
-        `Profil utilisé pour vos inscriptions au concours d'admission UEH (${count} dossier${count > 1 ? 's' : ''} soumis).`,
+        count > 0
+          ? `Profil utilisé pour vos inscriptions au concours d'admission UEH (${count} dossier${count > 1 ? 's' : ''} soumis).`
+          : "Profil candidat complet et enregistré — vous pouvez désormais déposer vos inscriptions au concours d'admission UEH.",
       editProfileBtn: 'Modifier mon profil',
       identityTitle: 'Identité & État civil',
       firstName: 'Prénom',
@@ -322,7 +338,19 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
         adresse: 'Adresse & commune',
         secondaire: 'Scolarité secondaire',
         superieur: 'Études sup. & justificatifs',
+        recap: 'Récapitulatif',
       },
+      recapStepTitle: 'Récapitulatif de toutes les données fournies',
+      recapStepSubtitle:
+        'Relisez attentivement vos informations personnelles, votre parcours scolaire et vos pièces justificatives avant d’enregistrer votre profil.',
+      recapReadyNote:
+        'Toutes les informations et pièces obligatoires sont renseignées. Cliquez sur « Enregistrer mon profil » pour valider.',
+      schoolsListLabel: 'Écoles secondaires fréquentées',
+      higherTracksListLabel: 'Études supérieures déclarées',
+      noHigherTrackLabel: 'Aucun parcours universitaire antérieur déclaré.',
+      editStepBtn: 'Modifier',
+      guardianSummaryLabel: 'Parent / Responsable légal',
+      uploadedBadge: 'Téléversé',
       firstNamePrefilled: 'Prénom * (prérempli)',
       lastNamePrefilled: 'Nom * (prérempli)',
       emailPrefilled: 'Adresse e-mail * (préremplie)',
@@ -498,6 +526,8 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       incompleteTitle: 'Incomplete or invalid profile',
       fileTooLargeTitle: 'File too large',
       fileTooLargeMsg: 'Maximum allowed size is 2 MB per document.',
+      fileUploadedTitle: 'Document uploaded',
+      fileUploadedMsg: (fileName) => `File ready: ${fileName}`,
       draftErrorTitle: 'Draft error',
       submissionRefusedTitle: 'Submission refused',
     },
@@ -541,7 +571,9 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       missingElementsPrefix: 'Missing items:',
       recapBadge: 'Candidate profile summary',
       recapSub: (count) =>
-        `Profile used for your UEH entrance exam applications (${count} file${count > 1 ? 's' : ''} submitted).`,
+        count > 0
+          ? `Profile used for your UEH entrance exam applications (${count} file${count > 1 ? 's' : ''} submitted).`
+          : 'Candidate profile complete and saved — you can now submit your UEH entrance exam applications.',
       editProfileBtn: 'Edit my profile',
       identityTitle: 'Identity & Civil Status',
       firstName: 'First name',
@@ -567,7 +599,19 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
         adresse: 'Address & city',
         secondaire: 'High school history',
         superieur: 'Higher ed. & files',
+        recap: 'Summary',
       },
+      recapStepTitle: 'Summary of all provided information',
+      recapStepSubtitle:
+        'Carefully review your personal details, academic history, and uploaded documents before saving your profile.',
+      recapReadyNote:
+        'All required details and supporting documents are provided. Click "Save my profile" to confirm.',
+      schoolsListLabel: 'High schools attended',
+      higherTracksListLabel: 'Declared higher education',
+      noHigherTrackLabel: 'No prior university track declared.',
+      editStepBtn: 'Edit',
+      guardianSummaryLabel: 'Parent / Legal guardian',
+      uploadedBadge: 'Uploaded',
       firstNamePrefilled: 'First name * (pre-filled)',
       lastNamePrefilled: 'Last name * (pre-filled)',
       emailPrefilled: 'Email address * (pre-filled)',
@@ -743,6 +787,8 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       incompleteTitle: 'Pwofil enkonplè oswa pa valid',
       fileTooLargeTitle: 'Fichye a twò gwo',
       fileTooLargeMsg: 'Gwosè maksimòm ki otorize se 2 MB pou chak dokiman.',
+      fileUploadedTitle: 'Dokiman telechaje',
+      fileUploadedMsg: (fileName) => `Fichye prè : ${fileName}`,
       draftErrorTitle: 'Erè bouyon',
       submissionRefusedTitle: 'Soumisyon refize',
     },
@@ -787,7 +833,9 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       missingElementsPrefix: 'Eleman ki manke :',
       recapBadge: 'Rezime pwofil kandida a',
       recapSub: (count) =>
-        `Pwofil sa a itilize pou enskripsyon ou nan konkou admisyon UEH (${count} dosye soumèt).`,
+        count > 0
+          ? `Pwofil sa a itilize pou enskripsyon ou nan konkou admisyon UEH (${count} dosye soumèt).`
+          : 'Pwofil kandida konplè e anrejistre — ou ka depoze enskripsyon ou yo nan konkou admisyon UEH.',
       editProfileBtn: 'Modifye pwofil mwen',
       identityTitle: 'Idantite ak Eta sivil',
       firstName: 'Non',
@@ -813,7 +861,19 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
         adresse: 'Adrès ak komin',
         secondaire: 'Etid segondè',
         superieur: 'Etid siperyè ak pyès',
+        recap: 'Rezime',
       },
+      recapStepTitle: 'Rezime tout enfòmasyon ou bay yo',
+      recapStepSubtitle:
+        'Reli tout enfòmasyon pèsonèl ou yo, pakou lekòl ou ak pyès jistifikatif ou yo anvan ou anrejistre pwofil la.',
+      recapReadyNote:
+        'Tout enfòmasyon ak pyès obligatwa yo ranpli. Klike sou « Anrejistre pwofil mwen » pou konfime.',
+      schoolsListLabel: 'Lekòl segondè ou frekante',
+      higherTracksListLabel: 'Etid siperyè ou deklare',
+      noHigherTrackLabel: 'Okenn pakou inivèsitè anvan pa deklare.',
+      editStepBtn: 'Modifye',
+      guardianSummaryLabel: 'Paran / Responsab legal',
+      uploadedBadge: 'Telechaje',
       firstNamePrefilled: 'Non * (deja ranpli)',
       lastNamePrefilled: 'Siyati * (deja ranpli)',
       emailPrefilled: 'Adrès imèl * (deja ranpli)',
@@ -989,6 +1049,8 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       incompleteTitle: 'Perfil incompleto o no válido',
       fileTooLargeTitle: 'Archivo demasiado grande',
       fileTooLargeMsg: 'El tamaño máximo permitido es de 2 MB por documento.',
+      fileUploadedTitle: 'Documento subido',
+      fileUploadedMsg: (fileName) => `Archivo listo: ${fileName}`,
       draftErrorTitle: 'Error de borrador',
       submissionRefusedTitle: 'Envío rechazado',
     },
@@ -1033,7 +1095,9 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
       missingElementsPrefix: 'Elementos faltantes:',
       recapBadge: 'Resumen del perfil de candidato',
       recapSub: (count) =>
-        `Perfil utilizado para sus inscripciones al examen de admisión UEH (${count} expediente${count > 1 ? 's' : ''} enviado${count > 1 ? 's' : ''}).`,
+        count > 0
+          ? `Perfil utilizado para sus inscripciones al examen de admisión UEH (${count} expediente${count > 1 ? 's' : ''} enviado${count > 1 ? 's' : ''}).`
+          : 'Perfil de candidato completo y guardado — ya puede presentar sus inscripciones al examen de admisión UEH.',
       editProfileBtn: 'Editar mi perfil',
       identityTitle: 'Identidad y Estado civil',
       firstName: 'Nombre',
@@ -1059,7 +1123,19 @@ export const CANDIDATE_COPY: Record<AppLanguage, CandidateCopy> = {
         adresse: 'Dirección y comuna',
         secondaire: 'Educación secundaria',
         superieur: 'Estudios sup. y archivos',
+        recap: 'Resumen',
       },
+      recapStepTitle: 'Resumen de todos los datos proporcionados',
+      recapStepSubtitle:
+        'Revise atentamente su información personal, su historial académico y sus comprobantes antes de guardar su perfil.',
+      recapReadyNote:
+        'Toda la información y los documentos obligatorios están completos. Haga clic en «Guardar mi perfil» para confirmar.',
+      schoolsListLabel: 'Escuelas secundarias cursadas',
+      higherTracksListLabel: 'Estudios superiores declarados',
+      noHigherTrackLabel: 'No se declaró historial universitario previo.',
+      editStepBtn: 'Editar',
+      guardianSummaryLabel: 'Padre / Tutor legal',
+      uploadedBadge: 'Subido',
       firstNamePrefilled: 'Nombre * (prerrellenado)',
       lastNamePrefilled: 'Apellido * (prerrellenado)',
       emailPrefilled: 'Correo electrónico * (prerrellenado)',
