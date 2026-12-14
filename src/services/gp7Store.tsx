@@ -61,6 +61,7 @@ import {
   AdmissionCandidateProfile,
   AdmissionDraft,
   AdmissionExamSubjectScore,
+  AdmissionPriorSchool,
   AdmissionRoom,
   AdmissionShift,
   Announcement,
@@ -146,6 +147,7 @@ import {
   fetchAllAdmissionData,
   immatriculateFromAdmissionApi,
   publishAdmissionRankingListApi,
+  removeAdmissionDocumentApi,
   saveAdmissionDraftApi,
   saveAdmissionResultApi,
   submitAdmissionApplicationApi,
@@ -596,6 +598,7 @@ interface GP7ContextValue {
   upsertAdmissionProfile: (
     profile: AdmissionCandidateProfile
   ) => Promise<{ ok: boolean; profile?: AdmissionCandidateProfile; message: string }>;
+  removeAdmissionDocument: (profileId: string, docId: string) => Promise<void>;
   saveAdmissionDraft: (input: {
     candidatId: string;
     entityId: EntityCode;
@@ -4794,8 +4797,46 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const cleanEmail = (profile.email || '').trim().toLowerCase();
+    const trimmedSchoolName = (profile.etablissementScolaire || '').trim();
+    const trimmedSchoolYear = (profile.anneeObtention || '').trim() || '2025';
+    let syncedEcoles: AdmissionPriorSchool[] = [...profile.ecoles];
+    if (trimmedSchoolName) {
+      const existingIdx = syncedEcoles.findIndex(
+        (s) => s.nom.trim().toLowerCase() === trimmedSchoolName.toLowerCase()
+      );
+      if (existingIdx === -1) {
+        const entry: AdmissionPriorSchool = {
+          id: `ECO-${Date.now()}`,
+          nom: trimmedSchoolName,
+          zone: profile.ville?.trim() || 'Port-au-Prince',
+          anneeObtention: trimmedSchoolYear,
+        };
+        syncedEcoles =
+          syncedEcoles.length <= 1 ? [entry] : [entry, ...syncedEcoles];
+      } else {
+        const matched = syncedEcoles[existingIdx];
+        const yearChanged =
+          Boolean(trimmedSchoolYear) &&
+          matched.anneeObtention !== trimmedSchoolYear;
+        const updatedMatched: AdmissionPriorSchool = {
+          ...matched,
+          id: yearChanged ? `ECO-${Date.now()}` : matched.id,
+          anneeObtention: trimmedSchoolYear || matched.anneeObtention,
+        };
+        syncedEcoles = [
+          updatedMatched,
+          ...syncedEcoles.filter((_, idx) => idx !== existingIdx),
+        ];
+      }
+    }
+
     const normalizedProfile: AdmissionCandidateProfile = {
       ...profile,
+      etablissementScolaire:
+        trimmedSchoolName || syncedEcoles[0]?.nom || '',
+      anneeObtention:
+        trimmedSchoolYear || syncedEcoles[0]?.anneeObtention || '2025',
+      ecoles: syncedEcoles,
       email: cleanEmail,
       telephone: normalizedPhone,
       nif: cleanNif ? formatHaitiNif(cleanNif) : '',
@@ -4878,6 +4919,36 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       type: 'SUCCES',
     });
     return { ok: true, profile: savedProfile, message: 'Profil candidat enregistré.' };
+  };
+
+  const removeAdmissionDocument: GP7ContextValue['removeAdmissionDocument'] = async (
+    profileId,
+    docId
+  ) => {
+    const isTempProfile =
+      !profileId ||
+      profileId.startsWith('CAND-TMP') ||
+      /^CAND-\d{10,}$/.test(profileId);
+    const isTempDoc = !docId || /^DOC-\d{10,}$/.test(docId);
+
+    if (IS_BACKEND_API_MODE && !isTempProfile && !isTempDoc) {
+      try {
+        await removeAdmissionDocumentApi(profileId, docId);
+      } catch (err) {
+        if (!(err instanceof ApiRequestError && err.status === 404)) {
+          throw err;
+        }
+      }
+    }
+
+    setDb((prev) => ({
+      ...prev,
+      admissionProfiles: prev.admissionProfiles.map((p) =>
+        p.id === profileId
+          ? { ...p, documents: p.documents.filter((d) => d.id !== docId) }
+          : p
+      ),
+    }));
   };
 
   const saveAdmissionDraft: GP7ContextValue['saveAdmissionDraft'] = async (input) => {
@@ -10104,6 +10175,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         assignProfessorToCourse,
         importAdmissionAsStudent,
         upsertAdmissionProfile,
+        removeAdmissionDocument,
         saveAdmissionDraft,
         deleteAdmissionDraft,
         submitAdmissionApplication,

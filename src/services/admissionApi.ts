@@ -413,12 +413,14 @@ export async function upsertAdmissionProfileApi(
   }
 
   const desiredSchoolIds = new Set(profile.ecoles.map((s) => s.id));
-  const desiredSchoolKeys = new Set(
-    profile.ecoles.map((s) => `${s.nom}|${Number(s.anneeObtention) || 2024}`)
+  const tempSchoolKeys = new Set(
+    profile.ecoles
+      .filter((s) => !s.id || /^ECO-\d+$/.test(s.id))
+      .map((s) => `${s.nom}|${Number(s.anneeObtention) || 2024}`)
   );
   for (const existingSch of saved.prior_schools || []) {
     const key = `${existingSch.nom_ecole}|${existingSch.annee_fin}`;
-    if (!desiredSchoolIds.has(existingSch.id) && !desiredSchoolKeys.has(key)) {
+    if (!desiredSchoolIds.has(existingSch.id) && !tempSchoolKeys.has(key)) {
       await apiRequest(`/api/admissions/profiles/${saved.id}/remove_prior_school/`, {
         method: 'POST',
         body: JSON.stringify({ id: existingSch.id }),
@@ -426,12 +428,20 @@ export async function upsertAdmissionProfileApi(
     }
   }
 
+  const remainingSchoolIds = new Set(
+    (saved.prior_schools || [])
+      .filter((s) => desiredSchoolIds.has(s.id))
+      .map((s) => s.id)
+  );
   const existingSchoolKeys = new Set(
     (saved.prior_schools || []).map((s) => `${s.nom_ecole}|${s.annee_fin}`)
   );
   for (const sch of profile.ecoles) {
     const yearFin = Number(sch.anneeObtention) || 2024;
-    if (!existingSchoolKeys.has(`${sch.nom}|${yearFin}`)) {
+    if (
+      !remainingSchoolIds.has(sch.id) &&
+      !existingSchoolKeys.has(`${sch.nom}|${yearFin}`)
+    ) {
       await apiRequest(`/api/admissions/profiles/${saved.id}/add_prior_school/`, {
         method: 'POST',
         body: JSON.stringify({
@@ -483,12 +493,14 @@ export async function upsertAdmissionProfileApi(
   }
 
   const desiredDocIds = new Set(profile.documents.map((d) => d.id));
-  const desiredDocKeys = new Set(
-    profile.documents.map((d) => `${d.typeDocument}|${d.nomFichier}`)
+  const tempDocKeys = new Set(
+    profile.documents
+      .filter((d) => !d.id || /^DOC-\d{10,}$/.test(d.id))
+      .map((d) => `${d.typeDocument}|${d.nomFichier}`)
   );
   for (const existingDoc of saved.documents || []) {
     const key = `${existingDoc.type}|${existingDoc.fichier_nom}`;
-    if (!desiredDocIds.has(existingDoc.id) && !desiredDocKeys.has(key)) {
+    if (!desiredDocIds.has(existingDoc.id) && !tempDocKeys.has(key)) {
       await apiRequest(`/api/admissions/profiles/${saved.id}/remove_document/`, {
         method: 'POST',
         body: JSON.stringify({ id: existingDoc.id }),
@@ -496,11 +508,20 @@ export async function upsertAdmissionProfileApi(
     }
   }
 
+  const remainingDocIds = new Set(
+    (saved.documents || [])
+      .filter((d) => desiredDocIds.has(d.id))
+      .map((d) => d.id)
+  );
   const existingDocKeys = new Set(
     (saved.documents || []).map((d) => `${d.type}|${d.fichier_nom}`)
   );
   for (const doc of profile.documents) {
-    if (!existingDocKeys.has(`${doc.typeDocument}|${doc.nomFichier}`)) {
+    const isTempDoc = !doc.id || /^DOC-\d{10,}$/.test(doc.id);
+    if (
+      !remainingDocIds.has(doc.id) &&
+      (!isTempDoc || !existingDocKeys.has(`${doc.typeDocument}|${doc.nomFichier}`))
+    ) {
       await apiRequest(`/api/admissions/profiles/${saved.id}/add_document/`, {
         method: 'POST',
         body: JSON.stringify({
@@ -515,6 +536,16 @@ export async function upsertAdmissionProfileApi(
 
   const refreshed = await apiRequest<DrfProfile>(`/api/admissions/profiles/${saved.id}/`);
   return mapDrfProfile(refreshed);
+}
+
+export async function removeAdmissionDocumentApi(
+  profileId: string,
+  docId: string
+): Promise<void> {
+  await apiRequest(`/api/admissions/profiles/${profileId}/remove_document/`, {
+    method: 'POST',
+    body: JSON.stringify({ id: docId }),
+  });
 }
 
 export async function submitAdmissionApplicationApi(input: {

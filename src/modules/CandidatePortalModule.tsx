@@ -87,6 +87,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     getModuleMeta,
     pushToast,
     upsertAdmissionProfile,
+    removeAdmissionDocument,
     saveAdmissionDraft,
     deleteAdmissionDraft,
     submitAdmissionApplication,
@@ -162,6 +163,60 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     };
   };
 
+  const draftStorageKey = `gp7_candidate_profile_draft_v1_${currentUser.id}`;
+
+  const readProfileDraft = (): {
+    form: AdmissionCandidateProfile;
+    step: number;
+  } | null => {
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.form && typeof parsed.form === 'object') {
+        return {
+          form: parsed.form as AdmissionCandidateProfile,
+          step: typeof parsed.step === 'number' ? parsed.step : 0,
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  };
+
+  const writeProfileDraft = (form: AdmissionCandidateProfile, step: number) => {
+    try {
+      localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({ form, step, updatedAt: Date.now() })
+      );
+    } catch {
+      try {
+        const compactForm: AdmissionCandidateProfile = {
+          ...form,
+          documents: form.documents.map((d) => ({ ...d, dataUrl: undefined })),
+        };
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({ form: compactForm, step, updatedAt: Date.now() })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  };
+
+  const clearProfileDraft = () => {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const initialDraft = readProfileDraft();
+
   const isLinkedProfileComplete = useMemo(
     () =>
       Boolean(
@@ -172,34 +227,92 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   );
   const canShowProfileRecap = isLinkedProfileComplete || myApps.length >= 1;
 
-  const [profileForm, setProfileForm] = useState<AdmissionCandidateProfile>(() =>
-    linkedProfile
+  const isDraftDirtyRef = useRef<boolean>(Boolean(initialDraft));
+  const [profileForm, setProfileForm] = useState<AdmissionCandidateProfile>(() => {
+    if (initialDraft) {
+      return {
+        ...buildPrefilledBlankProfile(),
+        ...initialDraft.form,
+        id: linkedProfile?.id || initialDraft.form.id,
+        userId: currentUser.id,
+        email: currentUser.email || initialDraft.form.email || '',
+      };
+    }
+    return linkedProfile
       ? JSON.parse(JSON.stringify(linkedProfile))
-      : buildPrefilledBlankProfile()
+      : buildPrefilledBlankProfile();
+  });
+  const [profileStep, setProfileStep] = useState<number>(() =>
+    initialDraft ? Math.min(4, Math.max(0, initialDraft.step)) : 0
   );
-  const [profileStep, setProfileStep] = useState(0);
-  // Si le profil enregistré est déjà complet (ou >= 1 inscription soumise), Mon Profil s'ouvre sur le Récapitulatif
+  // Si le profil enregistré est déjà complet (ou >= 1 inscription soumise) sans brouillon local en cours, Mon Profil s'ouvre sur le Récapitulatif
   const [editingProfile, setEditingProfile] = useState<boolean>(
-    () => !canShowProfileRecap
+    () => Boolean(initialDraft) || !canShowProfileRecap
   );
-  const userForcedEditRef = useRef(false);
+  const userForcedEditRef = useRef<boolean>(Boolean(initialDraft));
   const prevSectionRef = useRef(activeSection);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [activeIdField, setActiveIdField] = useState<'nif' | 'ninu' | null>(null);
 
+  const updateProfileForm: React.Dispatch<
+    React.SetStateAction<AdmissionCandidateProfile>
+  > = (updater) => {
+    isDraftDirtyRef.current = true;
+    setProfileForm(updater);
+  };
+
   useEffect(() => {
+    const savedDraft = readProfileDraft();
+    if (savedDraft) {
+      isDraftDirtyRef.current = true;
+      userForcedEditRef.current = true;
+      setProfileForm({
+        ...buildPrefilledBlankProfile(),
+        ...savedDraft.form,
+        id: linkedProfile?.id || savedDraft.form.id,
+        userId: currentUser.id,
+        email: currentUser.email || savedDraft.form.email || '',
+      });
+      setProfileStep(Math.min(4, Math.max(0, savedDraft.step)));
+      setEditingProfile(true);
+      return;
+    }
+    isDraftDirtyRef.current = false;
     if (linkedProfile) {
       setProfileForm(JSON.parse(JSON.stringify(linkedProfile)));
     } else {
       setProfileForm(buildPrefilledBlankProfile());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linkedProfile?.id, currentUser.id, currentUser.email, currentUser.prenom, currentUser.nom]);
+  }, [currentUser.id]);
+
+  useEffect(() => {
+    if (isDraftDirtyRef.current) {
+      if (linkedProfile?.id) {
+        setProfileForm((prev) =>
+          prev.id === linkedProfile.id ? prev : { ...prev, id: linkedProfile.id }
+        );
+      }
+      return;
+    }
+    if (linkedProfile) {
+      setProfileForm(JSON.parse(JSON.stringify(linkedProfile)));
+    } else {
+      setProfileForm(buildPrefilledBlankProfile());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedProfile, currentUser.email, currentUser.prenom, currentUser.nom]);
+
+  useEffect(() => {
+    if (!isDraftDirtyRef.current) return;
+    writeProfileDraft(profileForm, profileStep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileForm, profileStep, draftStorageKey]);
 
   useEffect(() => {
     if (prevSectionRef.current !== activeSection) {
       prevSectionRef.current = activeSection;
-      if (activeSection === 'candidat_profil') {
+      if (activeSection === 'candidat_profil' && !isDraftDirtyRef.current) {
         userForcedEditRef.current = false;
         setEditingProfile(!canShowProfileRecap);
         if (!canShowProfileRecap) {
@@ -212,7 +325,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   useEffect(() => {
     if (!canShowProfileRecap) {
       setEditingProfile(true);
-    } else if (!userForcedEditRef.current) {
+    } else if (!userForcedEditRef.current && !isDraftDirtyRef.current) {
       setEditingProfile(false);
     }
   }, [canShowProfileRecap]);
@@ -441,6 +554,8 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     try {
       const res = await upsertAdmissionProfile(profileForm);
       if (res.ok && res.profile) {
+        isDraftDirtyRef.current = false;
+        clearProfileDraft();
         setProfileForm(JSON.parse(JSON.stringify(res.profile)));
         userForcedEditRef.current = false;
         if (
@@ -489,7 +604,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       if (onDone) {
         onDone(doc);
       } else {
-        setProfileForm((prev) => ({
+        updateProfileForm((prev) => ({
           ...prev,
           documents: [doc, ...prev.documents],
         }));
@@ -501,6 +616,18 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
       });
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleRemoveDoc = (docId: string) => {
+    updateProfileForm((prev) => ({
+      ...prev,
+      documents: prev.documents.filter((x) => x.id !== docId),
+    }));
+    if (linkedProfile && linkedProfile.documents.some((d) => d.id === docId)) {
+      void removeAdmissionDocument(linkedProfile.id, docId).catch(() => {
+        // En cas d'échec réseau transitoire, le brouillon local conserve la suppression jusqu'à l'enregistrement
+      });
+    }
   };
 
   const renderProfileSummarySections = (onEditStep: (stepIndex: number) => void) => (
@@ -1178,7 +1305,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.prenom}
                               onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, prenom: e.target.value }))
+                                updateProfileForm((p) => ({ ...p, prenom: e.target.value }))
                               }
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
@@ -1190,7 +1317,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.nom}
                               onChange={(e) =>
-                                setProfileForm((p) => ({ ...p, nom: e.target.value }))
+                                updateProfileForm((p) => ({ ...p, nom: e.target.value }))
                               }
                               className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             />
@@ -1214,7 +1341,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               required
                               value={profileForm.telephone}
                               onChange={(fullPhone) =>
-                                setProfileForm((p) => ({ ...p, telephone: fullPhone }))
+                                updateProfileForm((p) => ({ ...p, telephone: fullPhone }))
                               }
                             />
                           </div>
@@ -1226,7 +1353,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               type="date"
                               value={profileForm.dateNaissance}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   dateNaissance: e.target.value,
                                 }))
@@ -1241,7 +1368,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.lieuNaissance}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   lieuNaissance: e.target.value,
                                 }))
@@ -1256,7 +1383,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <select
                               value={profileForm.sexe}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   sexe: e.target.value as AdmissionCandidateProfile['sexe'],
                                 }))
@@ -1275,7 +1402,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.nationalite}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   nationalite: e.target.value,
                                 }))
@@ -1287,7 +1414,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             nif={profileForm.nif || ''}
                             ninu={profileForm.ninu || ''}
                             onChange={({ nif, ninu }) =>
-                              setProfileForm((p) => ({ ...p, nif, ninu }))
+                              updateProfileForm((p) => ({ ...p, nif, ninu }))
                             }
                             nifLabel={copy.profile.nifLabel}
                             nifPlaceholder={copy.profile.nifPlaceholder}
@@ -1308,7 +1435,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.nomParentResponsable || ''}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   nomParentResponsable: e.target.value,
                                 }))
@@ -1398,14 +1525,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          setProfileForm((p) => ({
-                                            ...p,
-                                            documents: p.documents.filter(
-                                              (x) => x.id !== d.id
-                                            ),
-                                          }))
-                                        }
+                                        onClick={() => handleRemoveDoc(d.id)}
                                         className="rounded p-1 text-[#C8102E] hover:bg-red-50 dark:hover:bg-rose-950/40"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
@@ -1432,7 +1552,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               const dept = e.target.value;
                               const firstVille =
                                 HAITI_DEPARTMENTS_COMMUNES[dept]?.[0] || '';
-                              setProfileForm((p) => ({
+                              updateProfileForm((p) => ({
                                 ...p,
                                 departementGeographique: dept,
                                 ville: firstVille,
@@ -1454,7 +1574,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           <select
                             value={profileForm.ville}
                             onChange={(e) =>
-                              setProfileForm((p) => ({ ...p, ville: e.target.value }))
+                              updateProfileForm((p) => ({ ...p, ville: e.target.value }))
                             }
                             className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                           >
@@ -1476,7 +1596,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                           <input
                             value={profileForm.adresse}
                             onChange={(e) =>
-                              setProfileForm((p) => ({ ...p, adresse: e.target.value }))
+                              updateProfileForm((p) => ({ ...p, adresse: e.target.value }))
                             }
                             placeholder={copy.profile.addressPlaceholder}
                             className="w-full rounded-lg border border-[#E3E8EF] bg-white px-3 py-2 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -1496,7 +1616,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.etablissementScolaire}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   etablissementScolaire: e.target.value,
                                 }))
@@ -1512,7 +1632,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                             <input
                               value={profileForm.anneeObtention}
                               onChange={(e) =>
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   anneeObtention: e.target.value,
                                 }))
@@ -1543,7 +1663,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setProfileForm((p) => ({
+                                  updateProfileForm((p) => ({
                                     ...p,
                                     ecoles: p.ecoles.filter((x) => x.id !== ec.id),
                                   }))
@@ -1592,11 +1712,11 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   zone: newSchool.zone.trim() || profileForm.ville,
                                   anneeObtention: newSchool.anneeObtention || '2025',
                                 };
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   etablissementScolaire: entry.nom,
                                   anneeObtention: entry.anneeObtention,
-                                  ecoles: [...p.ecoles, entry],
+                                  ecoles: [entry, ...p.ecoles],
                                 }));
                                 setNewSchool((s) => ({ ...s, nom: '' }));
                               }}
@@ -1677,14 +1797,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          setProfileForm((p) => ({
-                                            ...p,
-                                            documents: p.documents.filter(
-                                              (x) => x.id !== doc.id
-                                            ),
-                                          }))
-                                        }
+                                        onClick={() => handleRemoveDoc(doc.id)}
                                         className="rounded p-1 text-[#C8102E] hover:bg-red-50 dark:hover:bg-rose-950/40"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
@@ -1721,7 +1834,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setProfileForm((p) => ({
+                                  updateProfileForm((p) => ({
                                     ...p,
                                     parcours: p.parcours.filter((x) => x.id !== pr.id),
                                   }))
@@ -1778,7 +1891,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   anneeObtention: newTrack.anneeObtention,
                                   typeDocument: copy.profile.defaultOtherTrackDoc,
                                 };
-                                setProfileForm((p) => ({
+                                updateProfileForm((p) => ({
                                   ...p,
                                   parcours: [...p.parcours, entry],
                                 }));
@@ -1838,7 +1951,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                 const nomFichier =
                                   newDocName.trim() ||
                                   `${profileForm.nom || 'Nom'}_${profileForm.prenom || 'Prenom'}_${newDocType}.pdf`;
-                                setProfileForm((prev) => ({
+                                updateProfileForm((prev) => ({
                                   ...prev,
                                   documents: [
                                     {
@@ -1889,14 +2002,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setProfileForm((p) => ({
-                                        ...p,
-                                        documents: p.documents.filter(
-                                          (x) => x.id !== doc.id
-                                        ),
-                                      }))
-                                    }
+                                    onClick={() => handleRemoveDoc(doc.id)}
                                     className="rounded p-1 text-[#C8102E] hover:bg-red-50"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
