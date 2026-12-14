@@ -13,18 +13,7 @@ import {
   AdmissionShift,
   EntityCode,
 } from '../types/academic';
-import { apiRequest } from './apiClient';
-
-interface PaginatedResponse<T> {
-  count: number;
-  results: T[];
-}
-
-function unwrapList<T>(data: T[] | PaginatedResponse<T>): T[] {
-  if (Array.isArray(data)) return data;
-  if (data && Array.isArray(data.results)) return data.results;
-  return [];
-}
+import { apiRequest, fetchAllPages } from './apiClient';
 
 interface DrfProfile {
   id: string;
@@ -282,12 +271,12 @@ export async function fetchAllAdmissionData(): Promise<{
   >;
 }> {
   const [profilesRaw, appsRaw, roomsRaw, draftsRaw, auditRaw, entitiesRaw] = await Promise.all([
-    apiRequest<DrfProfile[] | PaginatedResponse<DrfProfile>>('/api/admissions/profiles/'),
-    apiRequest<DrfApplication[] | PaginatedResponse<DrfApplication>>('/api/admissions/applications/'),
-    apiRequest<DrfRoom[] | PaginatedResponse<DrfRoom>>('/api/admissions/rooms/'),
-    apiRequest<DrfDraft[] | PaginatedResponse<DrfDraft>>('/api/admissions/drafts/'),
-    apiRequest<DrfAudit[] | PaginatedResponse<DrfAudit>>('/api/admissions/audit-logs/').catch(() => []),
-    apiRequest<DrfEntityConfigSummary[] | PaginatedResponse<DrfEntityConfigSummary>>('/api/entites/').catch(() => []),
+    fetchAllPages<DrfProfile>('/api/admissions/profiles/'),
+    fetchAllPages<DrfApplication>('/api/admissions/applications/'),
+    fetchAllPages<DrfRoom>('/api/admissions/rooms/'),
+    fetchAllPages<DrfDraft>('/api/admissions/drafts/'),
+    fetchAllPages<DrfAudit>('/api/admissions/audit-logs/').catch(() => [] as DrfAudit[]),
+    fetchAllPages<DrfEntityConfigSummary>('/api/entites/').catch(() => [] as DrfEntityConfigSummary[]),
   ]);
 
   const entityAdmissionSettings: Record<
@@ -302,7 +291,7 @@ export async function fetchAllAdmissionData(): Promise<{
       quotasOptionsAdmission: Record<string, number>;
     }
   > = {};
-  unwrapList(entitiesRaw).forEach((ent) => {
+  entitiesRaw.forEach((ent) => {
     entityAdmissionSettings[ent.id] = {
       inscriptionAdmissionOuverte: ent.inscription_admission_ouverte ?? true,
       horairesAdmission:
@@ -321,16 +310,16 @@ export async function fetchAllAdmissionData(): Promise<{
   });
 
   return {
-    profiles: unwrapList(profilesRaw).map(mapDrfProfile),
-    applications: unwrapList(appsRaw).map(mapDrfApplication),
-    rooms: unwrapList(roomsRaw).map((r) => ({
+    profiles: profilesRaw.map(mapDrfProfile),
+    applications: appsRaw.map(mapDrfApplication),
+    rooms: roomsRaw.map((r) => ({
       id: r.id,
       entityId: r.entity as EntityCode,
       nom: r.nom,
       capacite: r.capacite,
       horaire: r.horaire,
     })),
-    drafts: unwrapList(draftsRaw).map((d) => ({
+    drafts: draftsRaw.map((d) => ({
       id: d.id,
       candidatId: d.candidate_profile,
       entityId: d.entity as EntityCode,
@@ -342,14 +331,18 @@ export async function fetchAllAdmissionData(): Promise<{
       dateDepot: d.date_paiement || '',
       dateModification: d.updated_at,
     })),
-    auditLogs: unwrapList(auditRaw).map((a) => {
+    auditLogs: auditRaw.map((a) => {
       const upper = (a.action || '').toUpperCase();
       let mappedAction: AdmissionAuditEntry['action'] = 'MODIFICATION_DOSSIER';
       if (upper.includes('SUPPRESS')) mappedAction = 'SUPPRESSION';
+      else if (upper.includes('BLOQU') && upper.includes('VALID')) mappedAction = 'VALIDATION_BLOQUEE';
+      else if (upper.includes('BLOQU') && upper.includes('IMMATRIC')) mappedAction = 'IMMATRICULATION_BLOQUEE';
       else if (upper.includes('DÉPÔT') || upper.includes('SOUMIS')) mappedAction = 'SOUMISSION';
       else if (upper.includes('VALIDE')) mappedAction = 'VALIDATION';
       else if (upper.includes('REJET')) mappedAction = 'REJET';
       else if (upper.includes('SALLE')) mappedAction = 'AFFECTATION_SALLE';
+      else if (upper.includes('PUBLICATION LISTE')) mappedAction = 'PUBLICATION_CLASSEMENT';
+      else if (upper.includes('CRITÈRES') || upper.includes('QUOTA')) mappedAction = 'CONFIG_QUOTA_CONCOURS';
       else if (upper.includes('RÉSULTAT') || upper.includes('RESULTAT')) mappedAction = 'MODIF_RESULTAT';
       else if (upper.includes('OUVERT') || upper.includes('PARAM')) mappedAction = 'OUVERTURE_ADMISSION';
       else if (upper.includes('IMMATRICUL')) mappedAction = 'IMMATRICULATION';

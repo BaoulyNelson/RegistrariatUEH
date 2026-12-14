@@ -258,8 +258,8 @@ export const Student360Drawer: React.FC = () => {
             {!student.fraisAcquittes && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = validateStudentPayment(student.id);
+                onClick={async () => {
+                  const res = await validateStudentPayment(student.id);
                   if (!res.ok) {
                     pushToast({
                       titre: 'Contrôle réglementaire (Note 5)',

@@ -39,6 +39,7 @@ class AssignmentRubricCriterionSerializer(serializers.ModelSerializer):
     class Meta:
         model = AssignmentRubricCriterion
         fields = ['id', 'titre', 'description', 'points_max', 'ordre']
+        extra_kwargs = {'id': {'required': False}}
 
 
 class AssignmentCommentSerializer(serializers.ModelSerializer):
@@ -80,6 +81,22 @@ class AssignmentSerializer(serializers.ModelSerializer):
                 points_max=item['points_max'],
                 ordre=item.get('ordre', idx),
             )
+        return assignment
+
+    def update(self, instance, validated_data):
+        rubric_data = validated_data.pop('rubric', None)
+        assignment = super().update(instance, validated_data)
+        if rubric_data is not None:
+            assignment.rubric.all().delete()
+            for idx, item in enumerate(rubric_data):
+                AssignmentRubricCriterion.objects.create(
+                    id=item.get('id') or f'RUB-{assignment.id}-{idx + 1}',
+                    assignment=assignment,
+                    titre=item['titre'],
+                    description=item.get('description', ''),
+                    points_max=item['points_max'],
+                    ordre=item.get('ordre', idx),
+                )
         return assignment
 
 

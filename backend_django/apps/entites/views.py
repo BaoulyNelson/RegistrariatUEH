@@ -101,6 +101,23 @@ class EntityConfigViewSet(viewsets.ModelViewSet):
                 telephone=entity.telephone,
                 statut='TITULAIRE',
             )
+            from apps.admissions.models import AdmissionRoom
+            AdmissionRoom.objects.create(
+                id=f'SAL-{code}-AM1',
+                entity=entity,
+                nom=f'Salle Concours {sigle}-A (Matin)',
+                horaire='AM',
+                capacite=45,
+                localisation=f'Campus {sigle} — Pavillon Principal',
+            )
+            AdmissionRoom.objects.create(
+                id=f'SAL-{code}-PM1',
+                entity=entity,
+                nom=f'Salle Concours {sigle}-B (Après-midi)',
+                horaire='PM',
+                capacite=40,
+                localisation=f'Campus {sigle} — Annexe 1',
+            )
             AuditLog.objects.create(
                 utilisateur=request.user.nom_complet,
                 role=request.user.role,
@@ -139,3 +156,21 @@ class PlatformConfigView(APIView):
             niveau='SENSIBLE',
         )
         return Response(serializer.data)
+
+
+class PlatformConfigResetView(APIView):
+    permission_classes = [IsAdminOnly]
+
+    def post(self, request):
+        PlatformConfig.objects.filter(pk=1).delete()
+        cfg = PlatformConfig.objects.create(pk=1)
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id='DREG',
+            module='platform_config',
+            action='Réinitialisation configuration générale aux valeurs par défaut',
+            cible='PlatformConfig#1',
+            niveau='CRITIQUE',
+        )
+        return Response(PlatformConfigSerializer(cfg).data)

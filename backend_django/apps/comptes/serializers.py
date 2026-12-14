@@ -4,12 +4,15 @@ from .models import RolePermissionMatrix, UserAccount, UserInvitation
 
 
 class UserAccountSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True)
+
     class Meta:
         model = UserAccount
         fields = [
             'id',
             'username',
             'email',
+            'password',
             'first_name',
             'last_name',
             'nom_complet',
@@ -31,6 +34,25 @@ class UserAccountSerializer(serializers.ModelSerializer):
             'role_editorial',
         ]
         read_only_fields = ['id', 'email_verifie', 'dernier_acces', 'admitted_entities']
+
+
+class SelfProfileUpdateSerializer(serializers.ModelSerializer):
+    """Champs modifiables par l'utilisateur connecté lui-même (aucune élévation de rôle/entité)."""
+
+    class Meta:
+        model = UserAccount
+        fields = [
+            'nom_complet',
+            'first_name',
+            'last_name',
+            'telephone',
+            'titre_poste',
+            'departement',
+            'bio',
+            'photo_data_url',
+            'pin_code',
+            'double_facteur_active',
+        ]
 
 
 class LoginSerializer(serializers.Serializer):

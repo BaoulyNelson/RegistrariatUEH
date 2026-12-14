@@ -15,9 +15,11 @@ class GradeRecordSerializer(serializers.ModelSerializer):
         model = GradeRecord
         fields = '__all__'
         read_only_fields = ['moyenne_cours', 'date_saisie']
+        extra_kwargs = {'id': {'required': False}}
 
 
 class ThesisDefenseSerializer(serializers.ModelSerializer):
     class Meta:
         model = ThesisDefense
         fields = '__all__'
+        extra_kwargs = {'id': {'required': False}}

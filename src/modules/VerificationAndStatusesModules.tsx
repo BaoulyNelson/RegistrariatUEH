@@ -263,8 +263,8 @@ export const VerificationModule: React.FC = () => {
             <button
               type="button"
               disabled={!canVerifyOrPay || foundStudent.fraisAcquittes}
-              onClick={() => {
-                const res = validateStudentPayment(foundStudent.id);
+              onClick={async () => {
+                const res = await validateStudentPayment(foundStudent.id);
                 if (!res.ok) {
                   pushToast({
                     titre: 'Blocage Note 5',

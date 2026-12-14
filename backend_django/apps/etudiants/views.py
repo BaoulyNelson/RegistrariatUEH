@@ -1,6 +1,7 @@
 """Vues API pour dossiers étudiants, inscriptions (Notes 1, 2, 3, 5), mouvements et admissions."""
 import re
 import uuid
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -9,7 +10,8 @@ from rest_framework.response import Response
 
 from core.permissions import REGISTRARIAT_ROLES, IsRegistrarOrReadOnly, scope_queryset_by_entity
 from core.rules_engine import can_student_register_pedagogically, evaluate_student_academic_standing
-from apps.cours.models import Course
+from apps.actes_paiements.models import PaymentRecord
+from apps.cours.models import AcademicPeriod, Course
 from apps.entites.models import PlatformConfig
 from apps.notes.models import GradeRecord
 from apps.portail.models import AuditLog
@@ -170,6 +172,19 @@ class StudentViewSet(viewsets.ModelViewSet):
         eligibility = can_student_register_pedagogically(student)
         return Response({'standing': result, 'eligibility': eligibility})
 
+    def _next_student_code(self, entity, campaign_year: str = '') -> str:
+        year = (
+            campaign_year[:4]
+            if campaign_year and len(campaign_year) >= 4 and campaign_year[:4].isdigit()
+            else str(timezone.now().year)
+        )
+        seq_num = Student.objects.filter(entity=entity).count() + 1
+        code = f'UEH-{year}-{entity.id}-{seq_num:05d}'
+        while Student.objects.filter(code_etudiant=code).exists():
+            seq_num += 1
+            code = f'UEH-{year}-{entity.id}-{seq_num:05d}'
+        return code
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -197,8 +212,43 @@ class StudentViewSet(viewsets.ModelViewSet):
                 },
                 status=status.HTTP_409_CONFLICT,
             )
-        self.perform_create(serializer)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        with transaction.atomic():
+            stu_id = serializer.validated_data.get('id') or f'STU-{uuid.uuid4().hex[:8].upper()}'
+            code = serializer.validated_data.get('code_etudiant') or self._next_student_code(target_entity, target_campaign)
+            student = serializer.save(
+                id=stu_id,
+                code_etudiant=code,
+                campagne_admission=serializer.validated_data.get('campagne_admission') or target_campaign,
+            )
+            if student.frais_acquittes and student.verification_dossier_effectuee:
+                period_obj = (
+                    AcademicPeriod.objects.filter(entity=target_entity, statut='EN_COURS').first()
+                    or AcademicPeriod.objects.filter(entity=target_entity).first()
+                )
+                if period_obj and not PaymentRecord.objects.filter(student=student, period=period_obj).exists():
+                    PaymentRecord.objects.create(
+                        id=f'PAY-{uuid.uuid4().hex[:8].upper()}',
+                        student=student,
+                        entity=target_entity,
+                        period=period_obj,
+                        montant_htg=target_entity.frais_scolarite_annuel_htg,
+                        mode_paiement='CAISSE_UEH',
+                        reference_bordereau=f'BORD-{target_entity.sigle}-{timezone.now().strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:3].upper()}',
+                        date_paiement=timezone.now().date(),
+                        statut='ACQUITTE',
+                        valide_par=request.user.nom_complet,
+                        date_validation=timezone.now().date(),
+                    )
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=student.entity_id,
+                module='students',
+                action='Création / immatriculation dossier étudiant',
+                cible=f'{student.code_etudiant} — {student.prenom} {student.nom}',
+                niveau='SENSIBLE',
+            )
+        return Response(StudentSerializer(student).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def update_status(self, request, pk=None):
@@ -232,7 +282,8 @@ class StudentViewSet(viewsets.ModelViewSet):
                 )
         old_status = student.statut
         student.statut = new_status
-        student.save(update_fields=['statut'])
+        student.conditions_passage_remplies = new_status in ('EN_COURS', 'DOSSIER_OUVERT', 'DIPLOME')
+        student.save(update_fields=['statut', 'conditions_passage_remplies'])
         AuditLog.objects.create(
             utilisateur=request.user.nom_complet,
             role=request.user.role,
@@ -245,6 +296,85 @@ class StudentViewSet(viewsets.ModelViewSet):
             niveau='CRITIQUE' if new_status in ('DOSSIER_FERME', 'ABANDON') else 'SENSIBLE',
         )
         return Response(StudentSerializer(student).data)
+
+    @action(detail=False, methods=['post'])
+    def promote_bulk(self, request):
+        if request.user.role not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        student_ids = request.data.get('student_ids', [])
+        target_level = (request.data.get('target_level') or '').strip()
+        if not student_ids or not target_level:
+            return Response({'detail': 'student_ids et target_level requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = self.get_queryset().filter(id__in=student_ids)
+        updated = qs.update(
+            niveau_actuel=target_level,
+            conditions_passage_remplies=True,
+            statut='EN_COURS',
+        )
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=request.user.entity_id,
+            module='deliberations',
+            action=f'Promotion collective vers {target_level}',
+            cible=f'{updated} étudiant(s)',
+            niveau='CRITIQUE',
+        )
+        return Response({'promoted_count': updated, 'target_level': target_level})
+
+    @action(detail=False, methods=['post'])
+    def bulk_import(self, request):
+        if request.user.role not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        rows = request.data.get('rows', [])
+        if not isinstance(rows, list):
+            return Response({'detail': 'Liste rows requise.'}, status=status.HTTP_400_BAD_REQUEST)
+        added = 0
+        skipped = 0
+        created_students = []
+        for r in rows:
+            entity_id = r.get('entity') or request.user.entity_id
+            if request.user.role in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
+                skipped += 1
+                continue
+            ser = StudentSerializer(data={**r, 'entity': entity_id})
+            if not ser.is_valid():
+                skipped += 1
+                continue
+            d = ser.validated_data
+            target_campaign = _resolve_student_campaign_fields(
+                d.get('campagne_admission', ''),
+                d.get('promotion', ''),
+                d.get('code_etudiant', ''),
+                d.get('date_entree'),
+            )
+            conflicts = _find_conflicting_active_students(
+                nif=d.get('nif', ''),
+                cin=d.get('cin', ''),
+                email=d.get('email', ''),
+                target_entity_id=entity_id,
+                target_campaign=target_campaign,
+                new_status_is_closed=(d.get('statut', 'DOSSIER_OUVERT') in CLOSED_STUDENT_STATUSES),
+            )
+            if conflicts:
+                skipped += 1
+                continue
+            stu_id = d.get('id') or f'STU-{uuid.uuid4().hex[:8].upper()}'
+            code = d.get('code_etudiant') or self._next_student_code(d['entity'], target_campaign)
+            stu = ser.save(id=stu_id, code_etudiant=code, campagne_admission=d.get('campagne_admission') or target_campaign)
+            created_students.append(StudentSerializer(stu).data)
+            added += 1
+        if added:
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=request.user.entity_id,
+                module='admin_import',
+                action=f'Importation en masse de {added} étudiant(s)',
+                cible=f'{added} ajouté(s), {skipped} ignoré(s)',
+                niveau='SENSIBLE',
+            )
+        return Response({'added': added, 'skipped': skipped, 'created': created_students})
 
 
 class EnrollmentViewSet(viewsets.ModelViewSet):
@@ -324,6 +454,19 @@ class AcademicMovementViewSet(viewsets.ModelViewSet):
             return qs.filter(student_id=user.linked_student_id)
         return scope_queryset_by_entity(qs, user)
 
+    def perform_create(self, serializer):
+        mv_id = serializer.validated_data.get('id') or f'MOV-{uuid.uuid4().hex[:8].upper()}'
+        mv = serializer.save(id=mv_id)
+        AuditLog.objects.create(
+            utilisateur=self.request.user.nom_complet,
+            role=self.request.user.role,
+            entity_id=mv.entity_id,
+            module='movements',
+            action=f'Demande mouvement académique ({mv.type})',
+            cible=mv.student.code_etudiant,
+            niveau='INFO',
+        )
+
     @action(detail=True, methods=['post'])
     def decide(self, request, pk=None):
         if request.user.role not in REGISTRARIAT_ROLES:
@@ -332,9 +475,37 @@ class AcademicMovementViewSet(viewsets.ModelViewSet):
         decision = request.data.get('statut')
         if decision not in ('APPROUVE', 'REFUSE'):
             return Response({'detail': 'Statut invalide.'}, status=status.HTTP_400_BAD_REQUEST)
-        mv.statut = decision
-        mv.traite_par = request.user.nom_complet
-        mv.save(update_fields=['statut', 'traite_par'])
+        with transaction.atomic():
+            mv.statut = decision
+            mv.traite_par = request.user.nom_complet
+            mv.save(update_fields=['statut', 'traite_par'])
+
+            if decision == 'APPROUVE':
+                stu = mv.student
+                if mv.type == 'CONGE':
+                    stu.statut = 'CONGE'
+                    stu.save(update_fields=['statut'])
+                elif mv.type == 'ABANDON':
+                    stu.statut = 'ABANDON'
+                    stu.conditions_passage_remplies = False
+                    stu.save(update_fields=['statut', 'conditions_passage_remplies'])
+                elif mv.type == 'REPRISE_DOSSIER':
+                    stu.statut = 'DOSSIER_OUVERT'
+                    stu.conditions_passage_remplies = True
+                    stu.save(update_fields=['statut', 'conditions_passage_remplies'])
+                elif mv.type == 'TRANSFERT' and mv.entite_cible:
+                    stu.entity_id = mv.entite_cible
+                    stu.save(update_fields=['entity'])
+
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=mv.entity_id,
+                module='movements',
+                action=f'Décision mouvement ({mv.type} -> {decision})',
+                cible=mv.student.code_etudiant,
+                niveau='SENSIBLE',
+            )
         return Response(AcademicMovementSerializer(mv).data)
 
 
@@ -345,3 +516,77 @@ class AdmissionImportRecordViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return scope_queryset_by_entity(super().get_queryset(), self.request.user)
+
+    def perform_create(self, serializer):
+        imp_id = serializer.validated_data.get('id') or f'ADM-IMP-{uuid.uuid4().hex[:6].upper()}'
+        serializer.save(id=imp_id)
+
+    @action(detail=True, methods=['post'])
+    def immatriculate(self, request, pk=None):
+        if request.user.role not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        adm = self.get_object()
+        if adm.statut_import == 'IMMATRICULE':
+            return Response({'detail': 'Ce dossier d’admission est déjà immatriculé.'}, status=status.HTTP_400_BAD_REQUEST)
+        platform = PlatformConfig.objects.first()
+        campaign = platform.annee_academique_active if platform else '2025-2026'
+        conflicts = _find_conflicting_active_students(
+            nif=adm.nif,
+            cin=adm.cin,
+            email=f'{adm.prenom}.{adm.nom}@ueh.edu.ht',
+            target_entity_id=adm.entity_id,
+            target_campaign=campaign,
+        )
+        if conflicts:
+            summary = ', '.join(f'{c.entity_id} ({c.code_etudiant} · {c.statut})' for c in conflicts)
+            return Response(
+                {'detail': f'Immatriculation bloquée : parcours incompatible actif ({summary}).'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        with transaction.atomic():
+            year = campaign[:4] if campaign[:4].isdigit() else str(timezone.now().year)
+            seq_num = Student.objects.filter(entity=adm.entity).count() + 1
+            code = f'UEH-{year}-{adm.entity_id}-{seq_num:05d}'
+            while Student.objects.filter(code_etudiant=code).exists():
+                seq_num += 1
+                code = f'UEH-{year}-{adm.entity_id}-{seq_num:05d}'
+            student = Student.objects.create(
+                id=f'STU-{uuid.uuid4().hex[:8].upper()}',
+                code_etudiant=code,
+                nif=adm.nif,
+                cin=adm.cin,
+                nom=adm.nom,
+                prenom=adm.prenom,
+                sexe=adm.sexe,
+                date_naissance=adm.date_naissance,
+                lieu_naissance=adm.lieu_naissance,
+                email=f'{adm.prenom}.{adm.nom}@ueh.edu.ht'.lower().replace(' ', ''),
+                telephone='+509 3700-0000',
+                adresse='Port-au-Prince, Haïti',
+                entity=adm.entity,
+                program=adm.program,
+                niveau_actuel=adm.program.niveau,
+                promotion=f'Promo {year}',
+                campagne_admission=campaign,
+                statut='DOSSIER_OUVERT',
+                frais_acquittes=adm.frais_admission_payes,
+                conditions_passage_remplies=True,
+                verification_dossier_effectuee=False,
+                date_entree=timezone.now().date(),
+            )
+            adm.statut_import = 'IMMATRICULE'
+            adm.save(update_fields=['statut_import'])
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=adm.entity_id,
+                module='admin_import',
+                action='Immatriculation passerelle admission -> GP7 Web',
+                cible=f'{adm.reference_admission} -> {code}',
+                niveau='SENSIBLE',
+            )
+        return Response({
+            'student': StudentSerializer(student).data,
+            'admission': AdmissionImportRecordSerializer(adm).data,
+        })

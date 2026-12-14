@@ -1,5 +1,6 @@
 """Vues API pour actes académiques (QR verify, révocation) et paiements (contrôle Note 5)."""
 import uuid
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -9,6 +10,7 @@ from rest_framework.views import APIView
 
 from core.permissions import REGISTRARIAT_ROLES, scope_queryset_by_entity
 from core.rules_engine import evaluate_student_academic_standing
+from apps.cours.models import AcademicPeriod
 from apps.entites.models import PlatformConfig
 from apps.etudiants.models import Student
 from apps.notes.models import GradeRecord
@@ -201,3 +203,149 @@ class PaymentRecordViewSet(viewsets.ModelViewSet):
             niveau='SENSIBLE',
         )
         return Response(PaymentRecordSerializer(payment).data)
+
+    @action(detail=False, methods=['post'])
+    def validate_for_student(self, request):
+        if request.user.role not in REGISTRARIAT_ROLES:
+            return Response({'detail': 'Validation réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
+        student_id = request.data.get('student_id') or request.data.get('student')
+        student = Student.objects.select_related('entity').filter(pk=student_id).first()
+        if not student:
+            return Response({'detail': 'Étudiant introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        if request.user.role in ('DOYEN', 'SECRETARIAT') and student.entity_id != request.user.entity_id:
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
+
+        ok, msg = _check_note5_payment_eligibility(student)
+        if not ok:
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        period = (
+            AcademicPeriod.objects.filter(entity=student.entity, statut='EN_COURS').first()
+            or AcademicPeriod.objects.filter(entity=student.entity).first()
+        )
+        if not period:
+            return Response({'detail': 'Aucune période académique trouvée pour cette entité.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_amount = request.data.get('montant_htg')
+        custom_amount = None
+        if raw_amount is not None and raw_amount != '':
+            try:
+                custom_amount = float(raw_amount)
+            except (TypeError, ValueError):
+                return Response({'detail': 'Montant invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+            if custom_amount < 0:
+                return Response({'detail': 'Le montant doit être positif.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        resolved_amount = custom_amount if custom_amount is not None else student.entity.frais_scolarite_annuel_htg
+
+        with transaction.atomic():
+            pending = PaymentRecord.objects.filter(student=student, statut='EN_ATTENTE').first()
+            if pending:
+                pending.statut = 'ACQUITTE'
+                pending.montant_htg = resolved_amount
+                pending.valide_par = request.user.nom_complet
+                pending.date_validation = timezone.now().date()
+                pending.save(update_fields=['statut', 'montant_htg', 'valide_par', 'date_validation'])
+                payment = pending
+            else:
+                payment = PaymentRecord.objects.create(
+                    id=f'PAY-{uuid.uuid4().hex[:8].upper()}',
+                    student=student,
+                    entity=student.entity,
+                    period=period,
+                    montant_htg=resolved_amount,
+                    mode_paiement=request.data.get('mode_paiement', 'BANQUE_BNC'),
+                    reference_bordereau=request.data.get('reference_bordereau')
+                    or f'BNC-{student.entity.sigle}-{timezone.now().strftime("%Y%m%d%H%M%S")}',
+                    date_paiement=timezone.now().date(),
+                    statut='ACQUITTE',
+                    valide_par=request.user.nom_complet,
+                    date_validation=timezone.now().date(),
+                )
+            student.frais_acquittes = True
+            student.save(update_fields=['frais_acquittes'])
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=student.entity_id,
+                module='payments',
+                action='Validation frais de scolarité (Note 5)',
+                cible=f'{student.code_etudiant} · {payment.reference_bordereau}',
+                avant='Non acquitté',
+                apres=f'Acquitté ({resolved_amount} HTG)',
+                niveau='SENSIBLE',
+            )
+        return Response(PaymentRecordSerializer(payment).data)
+
+    @action(detail=False, methods=['post'])
+    def digital_pay(self, request):
+        student_id = (
+            request.user.linked_student_id
+            if request.user.role == 'ETUDIANT'
+            else (request.data.get('student_id') or request.data.get('student'))
+        )
+        student = Student.objects.select_related('entity').filter(pk=student_id).first()
+        if not student:
+            return Response({'detail': 'Dossier étudiant introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        if request.user.role in ('DOYEN', 'SECRETARIAT') and student.entity_id != request.user.entity_id:
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
+
+        ok, msg = _check_note5_payment_eligibility(student)
+        if not ok:
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        channel = request.data.get('mode_paiement', 'MONCASH')
+        if channel not in ('MONCASH', 'NATCASH'):
+            return Response({'detail': 'Canal mobile invalide (MONCASH ou NATCASH).'}, status=status.HTTP_400_BAD_REQUEST)
+        raw_phone = request.data.get('phone') or request.data.get('numero_telephone') or ''
+        phone = ''.join(ch for ch in str(raw_phone) if ch.isdigit())
+        if len(phone) < 8:
+            return Response({'detail': 'Numéro MonCash / NatCash invalide (8 chiffres minimum).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_amount = request.data.get('montant_htg')
+        custom_amount = None
+        if raw_amount is not None and raw_amount != '':
+            try:
+                custom_amount = float(raw_amount)
+            except (TypeError, ValueError):
+                return Response({'detail': 'Montant invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+            if custom_amount < 0:
+                return Response({'detail': 'Le montant doit être positif.'}, status=status.HTTP_400_BAD_REQUEST)
+        resolved_amount = custom_amount if custom_amount is not None else student.entity.frais_scolarite_annuel_htg
+
+        period = (
+            AcademicPeriod.objects.filter(entity=student.entity, statut='EN_COURS').first()
+            or AcademicPeriod.objects.filter(entity=student.entity).first()
+        )
+        if not period:
+            return Response({'detail': 'Aucune période académique trouvée pour cette entité.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        ref = f'{ "MC" if channel == "MONCASH" else "NC" }-{timezone.now().year}-{uuid.uuid4().hex[:6].upper()}'
+        with transaction.atomic():
+            payment = PaymentRecord.objects.create(
+                id=f'PAY-{uuid.uuid4().hex[:8].upper()}',
+                student=student,
+                entity=student.entity,
+                period=period,
+                montant_htg=resolved_amount,
+                mode_paiement=channel,
+                reference_bordereau=ref,
+                date_paiement=timezone.now().date(),
+                statut='ACQUITTE',
+                valide_par=f'Passerelle {channel} ({phone[-4:]})',
+                date_validation=timezone.now().date(),
+            )
+            student.frais_acquittes = True
+            student.save(update_fields=['frais_acquittes'])
+            AuditLog.objects.create(
+                utilisateur=request.user.nom_complet,
+                role=request.user.role,
+                entity_id=student.entity_id,
+                module='payments',
+                action=f'Paiement électronique {channel}',
+                cible=f'{student.code_etudiant} · Réf {ref}',
+                avant='Non acquitté',
+                apres=f'Acquitté ({payment.montant_htg} HTG)',
+                niveau='SENSIBLE',
+            )
+        return Response(PaymentRecordSerializer(payment).data, status=status.HTTP_201_CREATED)

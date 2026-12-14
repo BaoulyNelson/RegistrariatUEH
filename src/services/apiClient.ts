@@ -125,6 +125,48 @@ export async function apiRequest<T>(
   return data as T;
 }
 
+export interface PaginatedListResponse<T> {
+  count?: number;
+  next?: string | null;
+  previous?: string | null;
+  results?: T[];
+}
+
+function normalizeNextPath(nextUrl: string): string {
+  try {
+    if (nextUrl.startsWith('http://') || nextUrl.startsWith('https://')) {
+      const u = new URL(nextUrl);
+      return `${u.pathname}${u.search}`;
+    }
+  } catch {
+    // ignore URL parse error and fall back to string
+  }
+  return nextUrl.startsWith('/') ? nextUrl : `/${nextUrl}`;
+}
+
+export async function fetchAllPages<T>(path: string, maxPages = 200): Promise<T[]> {
+  const collected: T[] = [];
+  let nextPath: string | null = path;
+  let pageCount = 0;
+
+  while (nextPath && pageCount < maxPages) {
+    pageCount += 1;
+    const data: T[] | PaginatedListResponse<T> = await apiRequest<T[] | PaginatedListResponse<T>>(nextPath);
+    if (Array.isArray(data)) {
+      collected.push(...data);
+      break;
+    }
+    if (data && Array.isArray(data.results)) {
+      collected.push(...data.results);
+      nextPath = data.next ? normalizeNextPath(data.next) : null;
+    } else {
+      break;
+    }
+  }
+
+  return collected;
+}
+
 export interface ApiAuthUser {
   id: string;
   email: string;

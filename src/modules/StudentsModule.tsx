@@ -125,9 +125,9 @@ export const StudentsModule: React.FC = () => {
     if (firstPrg) setFormNiveau(firstPrg.niveau);
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addManualStudent({
+    const res = await addManualStudent({
       nom: formNom,
       prenom: formPrenom,
       sexe: formSexe,

@@ -279,9 +279,9 @@ export const EnrollmentWizardModule: React.FC = () => {
     }
   };
 
-  const handleConfirmEnrollment = () => {
+  const handleConfirmEnrollment = async () => {
     if (!selectedStudent || !currentPeriod) return;
-    const res = saveEnrollment({
+    const res = await saveEnrollment({
       studentId: selectedStudent.id,
       programId: activeProgramId,
       periodId: currentPeriod.id,
@@ -487,8 +487,8 @@ export const EnrollmentWizardModule: React.FC = () => {
                             {!selectedStudent.fraisAcquittes && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const res = validateStudentPayment(
+                                onClick={async () => {
+                                  const res = await validateStudentPayment(
                                     selectedStudent.id
                                   );
                                   if (!res.ok) {

@@ -148,6 +148,62 @@ import {
   upsertAdmissionProfileApi,
   validateOrRejectAdmissionApi,
 } from './admissionApi';
+import {
+  addArticleCommentApi,
+  addAssignmentCommentApi,
+  assignProfessorCourseApi,
+  borrowBookApi,
+  bulkImportCoursesApi,
+  bulkImportGradesApi,
+  bulkImportStudentsApi,
+  bulkImportTimetablesApi,
+  createAcademicArticleApi,
+  createAssignmentApi,
+  createCourseApi,
+  createEntityApi,
+  createExamScheduleApi,
+  createLibraryResourceApi,
+  createMovementApi,
+  createPeriodApi,
+  createProgramApi,
+  createStudentApi,
+  createThesisDefenseApi,
+  createTimetableEntryApi,
+  createUserAccountApi,
+  decideMovementApi,
+  deleteCurrentProfileApi,
+  fetchFullGp7BackendState,
+  gradeAssignmentSubmissionApi,
+  immatriculateAdmissionImportApi,
+  issueAcademicActApi,
+  markAllNotificationsReadApi,
+  processDigitalPaymentApi,
+  promoteBulkStudentsApi,
+  publishAnnouncementApi,
+  publishPeriodGradesApi,
+  resetPlatformConfigApi,
+  returnAssignmentGradesBulkApi,
+  returnBookLoanApi,
+  revokeAcademicActApi,
+  saveEnrollmentApi,
+  saveGradeRecordApi,
+  submitAssignmentApi,
+  toggleArticleStatusApi,
+  toggleAssignmentStatusApi,
+  toggleForcePasswordChangeApi,
+  toggleUserActiveApi,
+  unsubmitAssignmentApi,
+  updateAssignmentApi,
+  updateCurrentProfileApi,
+  updateEntityConfigApi,
+  updatePeriodApi,
+  updatePlatformConfigApi,
+  updateRolePermissionsApi,
+  updateStudentStatusApi,
+  updateUserEditorialRoleApi,
+  validateStudentPaymentApi,
+  verifyStudentDossierApi,
+} from './gp7Api';
 
 const STORAGE_KEY = 'gp7_ueh_state_v1';
 const AUTH_STORAGE_KEY = 'gp7_ueh_auth_v1';
@@ -410,8 +466,8 @@ interface GP7ContextValue {
   }>;
   signOut: () => void;
   signInAsUser: (userId: string) => void;
-  updateCurrentUserProfile: (patch: Partial<UserAccount>) => void;
-  deleteCurrentUserAccount: () => void;
+  updateCurrentUserProfile: (patch: Partial<UserAccount>) => Promise<void>;
+  deleteCurrentUserAccount: () => Promise<void>;
   darkMode: boolean;
   toggleDarkMode: () => void;
   language: AppLanguage;
@@ -435,8 +491,8 @@ interface GP7ContextValue {
   getGroupLabel: (groupKey: NavGroupKey) => string;
   terms: ContextualVocabulary;
   // Actions métier
-  verifyStudentDossier: (studentId: string) => void;
-  validateStudentPayment: (studentId: string, montantHTG?: number) => { ok: boolean; message: string };
+  verifyStudentDossier: (studentId: string) => Promise<void>;
+  validateStudentPayment: (studentId: string, montantHTG?: number) => Promise<{ ok: boolean; message: string }>;
   saveEnrollment: (params: {
     studentId: string;
     programId: string;
@@ -444,7 +500,7 @@ interface GP7ContextValue {
     coursObligatoiresIds: string[];
     coursOptionnelsIds: string[];
     creditsInscrits: number;
-  }) => { ok: boolean; enrollment?: Enrollment; message: string };
+  }) => Promise<{ ok: boolean; enrollment?: Enrollment; message: string }>;
   updateGradeWithAudit: (params: {
     studentId: string;
     courseId: string;
@@ -453,7 +509,7 @@ interface GP7ContextValue {
     noteFinal: number;
     noteReprise?: number | null;
     motif?: string;
-  }) => void;
+  }) => Promise<void>;
   bulkImportGrades: (
     rows: Array<{
       studentId: string;
@@ -462,21 +518,21 @@ interface GP7ContextValue {
       noteIntra: number;
       noteFinal: number;
     }>
-  ) => void;
-  publishPeriodGrades: (periodId: string, statut: 'BROUILLON' | 'VALIDE' | 'PUBLIE') => void;
+  ) => Promise<void>;
+  publishPeriodGrades: (periodId: string, statut: 'BROUILLON' | 'VALIDE' | 'PUBLIE') => Promise<void>;
   issueAcademicAct: (params: {
     studentId: string;
     type: ActType;
     periodId: string;
     moyenneGenerale?: number;
     mention?: string;
-  }) => AcademicAct | null;
-  revokeAcademicAct: (actId: string) => void;
-  updateStudentStatus: (studentId: string, newStatus: StudentStatus, motif: string) => void;
-  promoteStudentsBulk: (studentIds: string[], newLevel: string) => void;
-  addMovement: (movement: Omit<AcademicMovement, 'id'>) => void;
-  processMovement: (movementId: string, statut: 'APPROUVE' | 'REFUSE') => void;
-  updateEntityConfig: (entityId: EntityCode, patch: Partial<EntityConfig>) => void;
+  }) => Promise<AcademicAct | null>;
+  revokeAcademicAct: (actId: string) => Promise<void>;
+  updateStudentStatus: (studentId: string, newStatus: StudentStatus, motif: string) => Promise<void>;
+  promoteStudentsBulk: (studentIds: string[], newLevel: string) => Promise<void>;
+  addMovement: (movement: Omit<AcademicMovement, 'id'>) => Promise<void>;
+  processMovement: (movementId: string, statut: 'APPROUVE' | 'REFUSE') => Promise<void>;
+  updateEntityConfig: (entityId: EntityCode, patch: Partial<EntityConfig>) => Promise<void>;
   createEntity: (input: {
     code: string;
     sigle: string;
@@ -497,20 +553,20 @@ interface GP7ContextValue {
     programmeInitialNom?: string;
     couleurAccent?: string;
     deviseEntite?: string;
-  }) => { ok: boolean; entityId?: EntityCode; message: string };
-  updatePlatformConfig: (patch: Partial<PlatformConfig>) => boolean;
-  resetPlatformConfig: () => boolean;
+  }) => Promise<{ ok: boolean; entityId?: EntityCode; message: string }>;
+  updatePlatformConfig: (patch: Partial<PlatformConfig>) => Promise<boolean>;
+  resetPlatformConfig: () => Promise<boolean>;
   togglePeriodFlags: (
     periodId: string,
     patch: Partial<Pick<AcademicPeriod, 'inscriptionOuverte' | 'modificationChoixOuverte' | 'notesPubliees' | 'statut'>>
-  ) => void;
-  addCourse: (course: Omit<Course, 'id'>) => void;
-  addProgram: (program: Omit<Program, 'id'>) => void;
-  addExam: (exam: Omit<ExamSchedule, 'id'>) => void;
-  addTimetableEntry: (entry: Omit<RoomTimetableEntry, 'id'>) => void;
-  addThesis: (thesis: Omit<ThesisDefense, 'id'>) => void;
-  assignProfessorToCourse: (courseId: string, professorId: string) => void;
-  importAdmissionAsStudent: (admissionId: string) => Student | null;
+  ) => Promise<void>;
+  addCourse: (course: Omit<Course, 'id'>) => Promise<void>;
+  addProgram: (program: Omit<Program, 'id'>) => Promise<void>;
+  addExam: (exam: Omit<ExamSchedule, 'id'>) => Promise<void>;
+  addTimetableEntry: (entry: Omit<RoomTimetableEntry, 'id'>) => Promise<void>;
+  addThesis: (thesis: Omit<ThesisDefense, 'id'>) => Promise<void>;
+  assignProfessorToCourse: (courseId: string, professorId: string) => Promise<void>;
+  importAdmissionAsStudent: (admissionId: string) => Promise<Student | null>;
   // Module Concours & Admissions UEH (issu d'Admission_UEH)
   upsertAdmissionProfile: (
     profile: AdmissionCandidateProfile
@@ -621,14 +677,14 @@ interface GP7ContextValue {
     verificationDossierEffectuee: boolean;
     sourceAdmission?: string;
     campagneAdmission?: string;
-  }) => { ok: boolean; student?: Student; message: string };
-  addAnnouncement: (ann: Omit<Announcement, 'id' | 'datePublication'>) => void;
-  markAllNotificationsRead: () => void;
-  updateUserRolePermissions: (role: UserRole, modules: ModuleId[]) => void;
-  toggleUserActive: (userId: string) => void;
-  toggleUserForcePasswordChange: (userId: string) => void;
-  updateUserEditorialRole: (userId: string, roleEditorial: EditorialRole) => void;
-  createUser: (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => void;
+  }) => Promise<{ ok: boolean; student?: Student; message: string }>;
+  addAnnouncement: (ann: Omit<Announcement, 'id' | 'datePublication'>) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  updateUserRolePermissions: (role: UserRole, modules: ModuleId[]) => Promise<void>;
+  toggleUserActive: (userId: string) => Promise<void>;
+  toggleUserForcePasswordChange: (userId: string) => Promise<void>;
+  updateUserEditorialRole: (userId: string, roleEditorial: EditorialRole) => Promise<void>;
+  createUser: (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => Promise<void>;
   hydrateInvitationsFromApi: () => Promise<void>;
   inviteUser: (input: {
     email: string;
@@ -676,7 +732,7 @@ interface GP7ContextValue {
     modePaiement: 'MONCASH' | 'NATCASH';
     numeroTelephone: string;
     montantHTG?: number;
-  }) => { ok: boolean; referenceBordereau?: string; message: string };
+  }) => Promise<{ ok: boolean; referenceBordereau?: string; message: string }>;
   // Devoirs & remises (workflow Google Classroom)
   createAssignment: (input: {
     courseId: string;
@@ -692,7 +748,7 @@ interface GP7ContextValue {
     ressourceNom?: string;
     attachments?: AssignmentFileAttachment[];
     rubric?: AssignmentRubricCriterion[];
-  }) => { ok: boolean; assignmentId?: string; message: string };
+  }) => Promise<{ ok: boolean; assignmentId?: string; message: string }>;
   updateAssignment: (input: {
     assignmentId: string;
     titre: string;
@@ -706,37 +762,37 @@ interface GP7ContextValue {
     autoriserRemiseTardive?: boolean;
     attachments?: AssignmentFileAttachment[];
     rubric?: AssignmentRubricCriterion[];
-  }) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
   submitAssignment: (input: {
     assignmentId: string;
     studentId: string;
     contenuReponse: string;
     fichierNom?: string;
     files?: AssignmentFileAttachment[];
-  }) => { ok: boolean; message: string };
-  unsubmitAssignment: (assignmentId: string, studentId: string) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
+  unsubmitAssignment: (assignmentId: string, studentId: string) => Promise<{ ok: boolean; message: string }>;
   gradeAssignmentSubmission: (input: {
     submissionId: string;
     note: number;
     commentaireProf: string;
     rubricScores?: Record<string, number>;
     returnToStudent?: boolean;
-  }) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
   returnAssignmentGradesBulk: (
     assignmentId: string,
     submissionIds?: string[]
-  ) => { ok: boolean; count: number; message: string };
+  ) => Promise<{ ok: boolean; count: number; message: string }>;
   addAssignmentComment: (input: {
     assignmentId: string;
     scope: 'CLASSE' | 'PRIVE';
     studentId?: string;
     contenu: string;
-  }) => { ok: boolean; message: string };
-  toggleAssignmentStatus: (assignmentId: string) => void;
+  }) => Promise<{ ok: boolean; message: string }>;
+  toggleAssignmentStatus: (assignmentId: string) => Promise<void>;
   // Bibliothèque & emprunts
-  addLibraryResource: (input: Omit<LibraryResource, 'id' | 'exemplairesDisponibles'>) => { ok: boolean; message: string };
-  borrowLibraryResource: (resourceId: string, studentId: string) => { ok: boolean; message: string };
-  returnBookLoan: (loanId: string) => void;
+  addLibraryResource: (input: Omit<LibraryResource, 'id' | 'exemplairesDisponibles'>) => Promise<{ ok: boolean; message: string }>;
+  borrowLibraryResource: (resourceId: string, studentId: string) => Promise<{ ok: boolean; message: string }>;
+  returnBookLoan: (loanId: string) => Promise<void>;
   // Articles & commentaires (système éditorial)
   createAcademicArticle: (input: {
     entityId: EntityCode;
@@ -745,13 +801,13 @@ interface GP7ContextValue {
     resume: string;
     contenu: string;
     statut: 'BROUILLON' | 'PUBLIE';
-  }) => { ok: boolean; message: string };
-  toggleArticleStatus: (articleId: string) => void;
-  addArticleComment: (articleId: string, contenu: string) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
+  toggleArticleStatus: (articleId: string) => Promise<void>;
+  addArticleComment: (articleId: string, contenu: string) => Promise<{ ok: boolean; message: string }>;
   // Imports en masse Excel
-  bulkImportStudents: (rows: ParsedStudentImportRow[]) => { added: number; skipped: number; message: string };
-  bulkImportCourses: (rows: ParsedCourseImportRow[]) => { added: number; skipped: number; message: string };
-  bulkImportTimetables: (rows: ParsedTimetableImportRow[]) => { added: number; skipped: number; message: string };
+  bulkImportStudents: (rows: ParsedStudentImportRow[]) => Promise<{ added: number; skipped: number; message: string }>;
+  bulkImportCourses: (rows: ParsedCourseImportRow[]) => Promise<{ added: number; skipped: number; message: string }>;
+  bulkImportTimetables: (rows: ParsedTimetableImportRow[]) => Promise<{ added: number; skipped: number; message: string }>;
   logAudit: (entry: Omit<AuditLog, 'id' | 'horodatage'>) => void;
   resetDemoData: () => void;
 }
@@ -1220,6 +1276,102 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  const hydrateAllFromApi = async (focusUserId?: string) => {
+    if (!IS_BACKEND_API_MODE || !hasAuthToken()) return;
+    try {
+      const [backend, remoteAdm, rawInvites] = await Promise.all([
+        fetchFullGp7BackendState(),
+        fetchAllAdmissionData(),
+        fetchInvitationsViaApi().catch(() => []),
+      ]);
+      const targetUid = focusUserId || activeUserId;
+      setDb((prev) => {
+        const nextEntityConfigs: Record<string, EntityConfig> =
+          backend.entities.length > 0 ? {} : { ...prev.entityConfigs };
+        backend.entities.forEach((ent) => {
+          nextEntityConfigs[ent.id] = {
+            ...(prev.entityConfigs[ent.id] || {}),
+            ...ent,
+          };
+        });
+        Object.entries(remoteAdm.entityAdmissionSettings || {}).forEach(([code, s]) => {
+          if (nextEntityConfigs[code]) {
+            nextEntityConfigs[code] = {
+              ...nextEntityConfigs[code],
+              inscriptionAdmissionOuverte: s.inscriptionAdmissionOuverte,
+              horairesAdmission: s.horairesAdmission,
+              optionsAdmission: s.optionsAdmission,
+              quotaPlacesAdmission: s.quotaPlacesAdmission,
+              seuilMinimalAdmission: s.seuilMinimalAdmission,
+              notePlancherEpreuveAdmission: s.notePlancherEpreuveAdmission,
+              quotasOptionsAdmission: s.quotasOptionsAdmission,
+            };
+          }
+        });
+        const mergedUsers =
+          backend.users.length > 0
+            ? backend.users.some((u) => u.id === targetUid)
+              ? backend.users
+              : [
+                  ...prev.users.filter((u) => u.id === targetUid),
+                  ...backend.users,
+                ]
+            : prev.users;
+        return {
+          ...prev,
+          platformConfig: backend.platformConfig
+            ? { ...prev.platformConfig, ...backend.platformConfig }
+            : prev.platformConfig,
+          entityConfigs: nextEntityConfigs,
+          users: mergedUsers,
+          rolePermissions: {
+            ...DEFAULT_ROLE_PERMISSIONS,
+            ...prev.rolePermissions,
+            ...(backend.rolePermissions || {}),
+          },
+          programs: backend.programs,
+          professors: backend.professors,
+          periods: backend.periods,
+          courses: backend.courses,
+          exams: backend.exams,
+          timetables: backend.timetables,
+          students: backend.students,
+          enrollments: backend.enrollments,
+          movements: backend.movements,
+          admissions: backend.admissions,
+          grades: backend.grades,
+          theses: backend.theses,
+          acts: backend.acts,
+          payments: backend.payments,
+          assignments: backend.assignments,
+          assignmentSubmissions: backend.submissions,
+          libraryResources: backend.library,
+          bookLoans: backend.loans,
+          academicArticles: backend.articles,
+          articleComments: backend.articleComments,
+          auditLogs: backend.auditLogs,
+          announcements: backend.announcements,
+          notifications: backend.notifications,
+          admissionProfiles: remoteAdm.profiles,
+          admissionApplications: remoteAdm.applications,
+          admissionRooms: remoteAdm.rooms,
+          admissionDrafts: remoteAdm.drafts,
+          admissionAuditLogs: remoteAdm.auditLogs,
+          invitations: rawInvites.map((item) => mapApiInvitation(item)),
+        };
+      });
+      if (backend.platformConfig?.anneeAcademiqueActive) {
+        setActivePeriodCode(backend.platformConfig.anneeAcademiqueActive);
+      }
+    } catch (err) {
+      pushToast({
+        titre: 'Synchronisation API GP7',
+        message: err instanceof Error ? err.message : 'Erreur de chargement depuis Django.',
+        type: 'ALERTE',
+      });
+    }
+  };
+
   useEffect(() => {
     const root = document.documentElement;
     if (darkMode) {
@@ -1381,20 +1533,22 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           prev.admissionProfiles,
           updatedUsers
         ),
-        auditLogs: [
-          {
-            id: `AUD-${Date.now()}`,
-            horodatage: nowStamp(),
-            utilisateur: user.nomComplet,
-            role: user.role,
-            entityId: user.entityId,
-            module: 'profile',
-            action: 'Ouverture de session GP7 Web',
-            cible: user.email,
-            niveau: 'INFO',
-          },
-          ...prev.auditLogs,
-        ],
+        auditLogs: IS_BACKEND_API_MODE
+          ? prev.auditLogs
+          : [
+              {
+                id: `AUD-${Date.now()}`,
+                horodatage: nowStamp(),
+                utilisateur: user.nomComplet,
+                role: user.role,
+                entityId: user.entityId,
+                module: 'profile',
+                action: 'Ouverture de session GP7 Web',
+                cible: user.email,
+                niveau: 'INFO',
+              },
+              ...prev.auditLogs,
+            ],
       };
     });
     pushToast({
@@ -1468,8 +1622,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           return { ok: true, requires2FA: true, user: mappedUser };
         }
         finalizeSessionForUser(mappedUser, remember);
-        void hydrateAdmissionsFromApi();
-        void hydrateInvitationsFromApi();
+        void hydrateAllFromApi(mappedUser.id);
         return { ok: true, requires2FA: false, user: mappedUser };
       } catch (err) {
         if (err instanceof ApiRequestError && err.payload?.needs_email_verification) {
@@ -1606,8 +1759,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         }));
         if (res.requires2FA) return { ok: true, requires2FA: true, user: mapped };
         finalizeSessionForUser(mapped, remember);
-        void hydrateAdmissionsFromApi();
-        void hydrateInvitationsFromApi();
+        void hydrateAllFromApi(mapped.id);
         return { ok: true, requires2FA: false, user: mapped };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
@@ -1693,8 +1845,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
         }));
         finalizeSessionForUser(mapped, remember);
-        void hydrateAdmissionsFromApi();
-        void hydrateInvitationsFromApi();
+        void hydrateAllFromApi(mapped.id);
         return { ok: true };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Code invalide.' };
@@ -1739,8 +1890,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         }));
         if (res.requires2FA) return { ok: true, requires2FA: true, user: mapped };
         finalizeSessionForUser(mapped, remember);
-        void hydrateAdmissionsFromApi();
-        void hydrateInvitationsFromApi();
+        void hydrateAllFromApi(mapped.id);
         return { ok: true, requires2FA: false, user: mapped };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur Google OAuth API.' };
@@ -1912,23 +2062,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const signOut = () => {
     const userLabel = currentUser.nomComplet;
     const entity = currentUser.entityId;
-    setDb((prev) => ({
-      ...prev,
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: userLabel,
-          role: activeRole,
-          entityId: entity,
-          module: 'profile',
-          action: 'Fermeture de session utilisateur',
-          cible: currentUser.email,
-          niveau: 'INFO',
-        },
-        ...prev.auditLogs,
-      ],
-    }));
+    if (!IS_BACKEND_API_MODE) {
+      setDb((prev) => ({
+        ...prev,
+        auditLogs: [
+          {
+            id: `AUD-${Date.now()}`,
+            horodatage: nowStamp(),
+            utilisateur: userLabel,
+            role: activeRole,
+            entityId: entity,
+            module: 'profile',
+            action: 'Fermeture de session utilisateur',
+            cible: currentUser.email,
+            niveau: 'INFO',
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+    }
     clearAuthTokens();
     setIsLocked(false);
     setIsSignedOut(true);
@@ -1956,9 +2108,48 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     finalizeSessionForUser(user, true);
   };
 
-  const updateCurrentUserProfile = (patch: Partial<UserAccount>) => {
+  const updateCurrentUserProfile = async (patch: Partial<UserAccount>) => {
     const targetId = currentUser.id;
     const nextPhone = patch.telephone;
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updateCurrentProfileApi(patch);
+        setDb((prev) => ({
+          ...prev,
+          users: prev.users.map((u) => (u.id === targetId ? updated : u)),
+          students:
+            nextPhone !== undefined
+              ? prev.students.map((s) =>
+                  s.id === currentUser.linkedStudentId ||
+                  s.email.toLowerCase() === currentUser.email.toLowerCase()
+                    ? { ...s, telephone: nextPhone }
+                    : s
+                )
+              : prev.students,
+          admissionProfiles:
+            nextPhone !== undefined
+              ? prev.admissionProfiles.map((p) =>
+                  p.userId === targetId ||
+                  p.email.toLowerCase() === currentUser.email.toLowerCase()
+                    ? { ...p, telephone: nextPhone }
+                    : p
+                )
+              : prev.admissionProfiles,
+        }));
+        pushToast({
+          titre: 'Profil mis à jour',
+          message: 'Vos informations personnelles ont été enregistrées.',
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de la mise à jour',
+          message: err instanceof Error ? err.message : 'Enregistrement impossible.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       users: prev.users.map((u) =>
@@ -2007,27 +2198,44 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const deleteCurrentUserAccount = () => {
+  const deleteCurrentUserAccount = async () => {
     const deleted = currentUser;
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await deleteCurrentProfileApi();
+        clearAuthTokens();
+      } catch (err) {
+        pushToast({
+          titre: 'Suppression impossible',
+          message: err instanceof Error ? err.message : 'Erreur serveur.',
+          type: 'ERREUR',
+        });
+        return;
+      }
+    }
     setDb((prev) => ({
       ...prev,
       users: prev.users.filter((u) => u.id !== deleted.id),
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}`,
-          horodatage: nowStamp(),
-          utilisateur: deleted.nomComplet,
-          role: deleted.role,
-          entityId: deleted.entityId,
-          module: 'profile',
-          action: 'Suppression définitive du compte utilisateur',
-          cible: `${deleted.nomComplet} (${deleted.email})`,
-          avant: 'ACTIF',
-          apres: 'SUPPRIME',
-          niveau: 'CRITIQUE',
-        },
-        ...prev.auditLogs,
-      ],
+      ...(IS_BACKEND_API_MODE
+        ? {}
+        : {
+            auditLogs: [
+              {
+                id: `AUD-${Date.now()}`,
+                horodatage: nowStamp(),
+                utilisateur: deleted.nomComplet,
+                role: deleted.role,
+                entityId: deleted.entityId,
+                module: 'profile' as const,
+                action: 'Suppression définitive du compte utilisateur',
+                cible: `${deleted.nomComplet} (${deleted.email})`,
+                avant: 'ACTIF',
+                apres: 'SUPPRIME',
+                niveau: 'CRITIQUE' as const,
+              },
+              ...prev.auditLogs,
+            ],
+          }),
     }));
     setIsLocked(false);
     setIsSignedOut(true);
@@ -2067,7 +2275,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }));
   };
 
-  const verifyStudentDossier = (studentId: string) => {
+  const verifyStudentDossier = async (studentId: string) => {
     if (
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
@@ -2088,6 +2296,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: 'Vous ne pouvez pas vérifier un dossier hors de votre entité active.',
         type: 'ERREUR',
       });
+      return;
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await verifyStudentDossierApi(studentId);
+        setDb((prev) => ({
+          ...prev,
+          students: prev.students.map((s) => (s.id === studentId ? updated : s)),
+        }));
+        pushToast({
+          titre: 'Dossier vérifié',
+          message: 'La vérification réglementaire (Note 3) a été enregistrée.',
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de la vérification',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
       return;
     }
     setDb((prev) => {
@@ -2123,7 +2352,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const validateStudentPayment = (studentId: string, montantHTG?: number) => {
+  const validateStudentPayment = async (studentId: string, montantHTG?: number) => {
     if (
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
@@ -2170,6 +2399,29 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message:
           "Validation refusée (Note 5) : les conditions de passage de l'étudiant ne sont pas remplies.",
       };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const pay = await validateStudentPaymentApi(studentId, montantHTG);
+        setDb((prev) => ({
+          ...prev,
+          students: prev.students.map((s) =>
+            s.id === studentId ? { ...s, fraisAcquittes: true } : s
+          ),
+          payments: prev.payments.some((p) => p.id === pay.id)
+            ? prev.payments.map((p) => (p.id === pay.id ? pay : p))
+            : [pay, ...prev.payments],
+        }));
+        pushToast({
+          titre: 'Paiement validé',
+          message: `Frais de scolarité acquittés pour ${target.prenom} ${target.nom}.`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Acquittement des frais validé.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
     }
 
     const cfg = db.entityConfigs[target.entityId];
@@ -2242,7 +2494,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Acquittement des frais validé.' };
   };
 
-  const saveEnrollment: GP7ContextValue['saveEnrollment'] = ({
+  const saveEnrollment: GP7ContextValue['saveEnrollment'] = async ({
     studentId,
     programId,
     periodId,
@@ -2316,6 +2568,36 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const saved = await saveEnrollmentApi(
+          studentId,
+          periodId,
+          coursObligatoiresIds,
+          coursOptionnelsIds,
+          { ...student, programId },
+          creditsInscrits
+        );
+        setDb((prev) => ({
+          ...prev,
+          students: prev.students.map((s) =>
+            s.id === studentId ? { ...s, programId, statut: 'EN_COURS' } : s
+          ),
+          enrollments: prev.enrollments.some((e) => e.id === saved.id)
+            ? prev.enrollments.map((e) => (e.id === saved.id ? saved : e))
+            : [saved, ...prev.enrollments],
+        }));
+        pushToast({
+          titre: existing ? 'Choix de cours mis à jour' : 'Inscription pédagogique validée',
+          message: `Fiche ${saved.numeroFiche} enregistrée pour ${student.prenom} ${student.nom}.`,
+          type: 'SUCCES',
+        });
+        return { ok: true, enrollment: saved, message: 'Inscription enregistrée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     const newEnrollment: Enrollment = {
       id: existing ? existing.id : `ENR-${Date.now()}`,
       studentId,
@@ -2372,7 +2654,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const updateGradeWithAudit: GP7ContextValue['updateGradeWithAudit'] = ({
+  const updateGradeWithAudit: GP7ContextValue['updateGradeWithAudit'] = async ({
     studentId,
     courseId,
     periodId,
@@ -2460,6 +2742,46 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const saved = await saveGradeRecordApi({
+          studentId,
+          courseId,
+          entityId: student.entityId,
+          programId: student.programId,
+          periodId,
+          noteIntra,
+          noteFinal,
+          noteReprise: noteReprise ?? null,
+          motif: motif?.trim() || 'Mise à jour de note',
+          tentatives: existing
+            ? noteReprise !== undefined && noteReprise !== null
+              ? existing.tentatives + 1
+              : existing.tentatives
+            : 1,
+          statutPublication: existing?.statutPublication || 'BROUILLON',
+        });
+        setDb((prev) => ({
+          ...prev,
+          grades: prev.grades.some((g) => g.id === saved.id)
+            ? prev.grades.map((g) => (g.id === saved.id ? saved : g))
+            : [saved, ...prev.grades],
+        }));
+        pushToast({
+          titre: existing ? 'Note modifiée et tracée' : 'Note enregistrée',
+          message: `${course.code} — Moyenne : ${saved.moyenneCours.toFixed(2)}/100`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de l’enregistrement',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
+
     setDb((prev) => {
       let updatedGrades: GradeRecord[];
       if (existing) {
@@ -2542,7 +2864,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const bulkImportGrades: GP7ContextValue['bulkImportGrades'] = (rows) => {
+  const bulkImportGrades: GP7ContextValue['bulkImportGrades'] = async (rows) => {
     if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
       pushToast({
         titre: 'Importation refusée',
@@ -2586,6 +2908,42 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: 'Vérifiez vos droits sur les cours concernés, les bornes [0–100] et l’entité active.',
         type: 'ALERTE',
       });
+      return;
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const payload = validRows.map((r) => {
+          const stu = db.students.find((s) => s.id === r.studentId)!;
+          return {
+            studentId: r.studentId,
+            courseId: r.courseId,
+            entityId: stu.entityId,
+            programId: stu.programId,
+            periodId: r.periodId,
+            noteIntra: r.noteIntra,
+            noteFinal: r.noteFinal,
+            motif: 'Importation batch Excel',
+          };
+        });
+        const res = await bulkImportGradesApi(payload);
+        await hydrateAllFromApi();
+        const totalSkipped = rows.length - validRows.length + res.skipped;
+        pushToast({
+          titre: 'Importation Excel réussie',
+          message:
+            totalSkipped > 0
+              ? `${res.added} note(s) intégrée(s), ${totalSkipped} ligne(s) ignorée(s) (hors périmètre ou publiées).`
+              : `${res.added} note(s) intégrée(s) dans le registre.`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de l’importation',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
       return;
     }
 
@@ -2671,7 +3029,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const publishPeriodGrades: GP7ContextValue['publishPeriodGrades'] = (
+  const publishPeriodGrades: GP7ContextValue['publishPeriodGrades'] = async (
     periodId,
     statut
   ) => {
@@ -2713,6 +3071,31 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       });
       return;
     }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await publishPeriodGradesApi(periodId, statut);
+        setDb((prev) => ({
+          ...prev,
+          grades: prev.grades.map((g) =>
+            g.periodId === periodId ? { ...g, statutPublication: statut } : g
+          ),
+          periods: prev.periods.map((p) =>
+            p.id === periodId ? { ...p, notesPubliees: statut === 'PUBLIE' } : p
+          ),
+        }));
+        pushToast({
+          titre: `Résultats passés au statut « ${statut} »`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de la publication',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       grades: prev.grades.map((g) =>
@@ -2742,7 +3125,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const issueAcademicAct: GP7ContextValue['issueAcademicAct'] = ({
+  const issueAcademicAct: GP7ContextValue['issueAcademicAct'] = async ({
     studentId,
     type,
     periodId,
@@ -2777,6 +3160,31 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         type: 'ERREUR',
       });
       return null;
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await issueAcademicActApi(
+          stu,
+          type,
+          `Direction du Bureau du Registraire & Décanat ${stu.entityId}`,
+          periodId,
+          { moyenneGenerale, mention }
+        );
+        setDb((prev) => ({ ...prev, acts: [created, ...prev.acts] }));
+        pushToast({
+          titre: 'Acte officiel émis et enregistré',
+          message: `Numéro de série : ${created.numeroSerie}`,
+          type: 'SUCCES',
+        });
+        return created;
+      } catch (err) {
+        pushToast({
+          titre: 'Émission impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+        return null;
+      }
     }
     const seq = db.acts.length + 101;
     const numeroSerie = `UEH-DREG-${stu.entityId}-2025-${String(seq).padStart(5, '0')}`;
@@ -2825,13 +3233,34 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return newAct;
   };
 
-  const revokeAcademicAct = (actId: string) => {
+  const revokeAcademicAct = async (actId: string) => {
     if (activeRole !== 'ADMIN' && activeRole !== 'REGISTRAIRE_CENTRAL') {
       pushToast({
         titre: 'Révocation refusée',
         message: 'Seuls le Registraire central et le Superuser peuvent révoquer un acte officiel.',
         type: 'ERREUR',
       });
+      return;
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await revokeAcademicActApi(actId, 'Révocation administrative par le Registraire');
+        setDb((prev) => ({
+          ...prev,
+          acts: prev.acts.map((a) => (a.id === actId ? updated : a)),
+        }));
+        pushToast({
+          titre: 'Acte révoqué',
+          message: 'Le QR code de vérification signalera désormais cet acte comme révoqué.',
+          type: 'ALERTE',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Révocation impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
       return;
     }
     setDb((prev) => ({
@@ -2863,7 +3292,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const updateStudentStatus = (
+  const updateStudentStatus = async (
     studentId: string,
     newStatus: StudentStatus,
     motif: string
@@ -2916,6 +3345,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
     }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updateStudentStatusApi(studentId, newStatus, motif.trim());
+        setDb((prev) => ({
+          ...prev,
+          students: prev.students.map((s) => (s.id === studentId ? updated : s)),
+        }));
+        pushToast({
+          titre: 'Statut mis à jour',
+          message: 'Nouveau statut appliqué avec traçabilité.',
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Mise à jour impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => {
       const stu = prev.students.find((s) => s.id === studentId);
       if (!stu) return prev;
@@ -2958,7 +3408,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const promoteStudentsBulk = (studentIds: string[], newLevel: string) => {
+  const promoteStudentsBulk = async (studentIds: string[], newLevel: string) => {
     if (
       activeRole === 'ETUDIANT' ||
       activeRole === 'PROFESSEUR' ||
@@ -2978,6 +3428,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return true;
     });
     if (allowedIds.length === 0) return;
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await promoteBulkStudentsApi(allowedIds, newLevel);
+        await hydrateAllFromApi();
+        pushToast({
+          titre: 'Promotion en masse effectuée',
+          message: `${res.promoted_count} étudiant(s) promu(s) vers « ${newLevel} ».`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Promotion impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
 
     setDb((prev) => ({
       ...prev,
@@ -3013,7 +3482,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const addMovement = (movement: Omit<AcademicMovement, 'id'>) => {
+  const addMovement = async (movement: Omit<AcademicMovement, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createMovementApi(movement);
+        setDb((prev) => ({
+          ...prev,
+          movements: [created, ...prev.movements],
+        }));
+        pushToast({ titre: 'Mouvement académique enregistré', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de l’enregistrement',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       movements: [
@@ -3024,10 +3510,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Mouvement académique enregistré', type: 'SUCCES' });
   };
 
-  const processMovement = (
+  const processMovement = async (
     movementId: string,
     statut: 'APPROUVE' | 'REFUSE'
   ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await decideMovementApi(movementId, statut);
+        await hydrateAllFromApi();
+        pushToast({
+          titre: `Demande ${statut === 'APPROUVE' ? 'approuvée' : 'refusée'}`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Traitement impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => {
       const mov = prev.movements.find((m) => m.id === movementId);
       if (!mov) return prev;
@@ -3072,7 +3575,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: `Demande ${statut === 'APPROUVE' ? 'approuvée' : 'refusée'}`, type: 'SUCCES' });
   };
 
-  const updateEntityConfig = (
+  const updateEntityConfig = async (
     entityId: EntityCode,
     patch: Partial<EntityConfig>
   ) => {
@@ -3120,6 +3623,31 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updateEntityConfigApi(entityId, merged);
+        setDb((prev) => ({
+          ...prev,
+          entityConfigs: {
+            ...prev.entityConfigs,
+            [entityId]: updated,
+          },
+        }));
+        pushToast({
+          titre: `Règlement ${entityId} mis à jour`,
+          message: 'Le moteur de règles applique immédiatement les nouveaux seuils.',
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Enregistrement impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
+
     setDb((prev) => ({
       ...prev,
       entityConfigs: {
@@ -3149,7 +3677,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const createEntity: GP7ContextValue['createEntity'] = (input) => {
+  const createEntity: GP7ContextValue['createEntity'] = async (input) => {
     if (activeRole !== 'ADMIN' && activeRole !== 'REGISTRAIRE_CENTRAL') {
       return {
         ok: false,
@@ -3261,6 +3789,39 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const validationErr = validateEntityConfig(newConfig);
     if (validationErr) {
       return { ok: false, message: validationErr };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createEntityApi({
+          ...input,
+          code,
+          sigle,
+          seuilSucces,
+          seuilRepriseMin,
+          noteEliminatoire,
+          creditsRequisNiveau: newConfig.creditsRequisNiveau,
+          maxReprisesParCours: newConfig.maxReprisesParCours,
+          fraisScolariteAnnuelHTG: newConfig.fraisScolariteAnnuelHTG,
+          programmeInitialCode: input.programmeInitialCode?.trim().toUpperCase() || `${code}-PROP`,
+          programmeInitialNom:
+            input.programmeInitialNom?.trim() || `Tronc commun / Programme initial (${sigle})`,
+          couleurAccent: newConfig.couleurAccent,
+        });
+        await hydrateAllFromApi();
+        pushToast({
+          titre: `Entité ${created.sigle} créée`,
+          message: 'Calendrier, programme initial et direction enregistrés.',
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          entityId: created.id,
+          message: `Entité ${created.sigle} ajoutée au système.`,
+        };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
     }
 
     const activeYear = db.platformConfig.anneeAcademiqueActive || '2025-2026';
@@ -3385,7 +3946,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const updatePlatformConfig = (patch: Partial<PlatformConfig>): boolean => {
+  const updatePlatformConfig = async (patch: Partial<PlatformConfig>): Promise<boolean> => {
     if (activeRole !== 'ADMIN') {
       pushToast({
         titre: 'Accès refusé — Superuser requis',
@@ -3393,6 +3954,31 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         type: 'ERREUR',
       });
       return false;
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updatePlatformConfigApi(patch);
+        setDb((prev) => ({
+          ...prev,
+          platformConfig: updated,
+        }));
+        if (patch.anneeAcademiqueActive) {
+          setActivePeriodCode(patch.anneeAcademiqueActive);
+        }
+        pushToast({
+          titre: 'Configuration générale enregistrée',
+          message: 'Les paramètres globaux de la plateforme GP7 Web ont été appliqués.',
+          type: 'SUCCES',
+        });
+        return true;
+      } catch (err) {
+        pushToast({
+          titre: 'Erreur lors de l’enregistrement',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+        return false;
+      }
     }
     setDb((prev) => {
       const nextConfig: PlatformConfig = {
@@ -3429,7 +4015,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return true;
   };
 
-  const resetPlatformConfig = (): boolean => {
+  const resetPlatformConfig = async (): Promise<boolean> => {
     if (activeRole !== 'ADMIN') {
       pushToast({
         titre: 'Accès refusé — Superuser requis',
@@ -3437,6 +4023,29 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         type: 'ERREUR',
       });
       return false;
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const resetCfg = await resetPlatformConfigApi();
+        setDb((prev) => ({
+          ...prev,
+          platformConfig: resetCfg,
+        }));
+        setActivePeriodCode(resetCfg.anneeAcademiqueActive);
+        pushToast({
+          titre: 'Configuration générale restaurée',
+          message: 'Les paramètres globaux UEH par défaut ont été rétablis.',
+          type: 'INFO',
+        });
+        return true;
+      } catch (err) {
+        pushToast({
+          titre: 'Réinitialisation impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+        return false;
+      }
     }
     setDb((prev) => ({
       ...prev,
@@ -3465,10 +4074,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return true;
   };
 
-  const togglePeriodFlags: GP7ContextValue['togglePeriodFlags'] = (
+  const togglePeriodFlags: GP7ContextValue['togglePeriodFlags'] = async (
     periodId,
     patch
   ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updatePeriodApi(periodId, patch);
+        setDb((prev) => ({
+          ...prev,
+          periods: prev.periods.map((p) => (p.id === periodId ? updated : p)),
+        }));
+        pushToast({ titre: 'Période académique mise à jour', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Mise à jour impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       periods: prev.periods.map((p) =>
@@ -3478,7 +4104,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Période académique mise à jour', type: 'SUCCES' });
   };
 
-  const addCourse = (course: Omit<Course, 'id'>) => {
+  const addCourse = async (course: Omit<Course, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createCourseApi(course);
+        setDb((prev) => ({ ...prev, courses: [created, ...prev.courses] }));
+        pushToast({ titre: `Cours ${created.code} ajouté`, type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Ajout de cours impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       courses: [{ ...course, id: `CRS-${course.entityId}-${course.code}` }, ...prev.courses],
@@ -3486,7 +4126,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: `Cours ${course.code} ajouté`, type: 'SUCCES' });
   };
 
-  const addProgram = (program: Omit<Program, 'id'>) => {
+  const addProgram = async (program: Omit<Program, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createProgramApi(program);
+        setDb((prev) => ({ ...prev, programs: [created, ...prev.programs] }));
+        pushToast({ titre: `Programme « ${created.nom} » créé`, type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Création de programme impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       programs: [{ ...program, id: `PRG-${program.entityId}-${Date.now().toString().slice(-4)}` }, ...prev.programs],
@@ -3494,7 +4148,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: `Programme « ${program.nom} » créé`, type: 'SUCCES' });
   };
 
-  const addExam = (exam: Omit<ExamSchedule, 'id'>) => {
+  const addExam = async (exam: Omit<ExamSchedule, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createExamScheduleApi(exam);
+        setDb((prev) => ({ ...prev, exams: [created, ...prev.exams] }));
+        pushToast({ titre: 'Épreuve programmée', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Programmation impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       exams: [{ ...exam, id: `EXM-${Date.now()}` }, ...prev.exams],
@@ -3502,7 +4170,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Épreuve programmée', type: 'SUCCES' });
   };
 
-  const addTimetableEntry = (entry: Omit<RoomTimetableEntry, 'id'>) => {
+  const addTimetableEntry = async (entry: Omit<RoomTimetableEntry, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createTimetableEntryApi(entry);
+        setDb((prev) => ({ ...prev, timetables: [created, ...prev.timetables] }));
+        pushToast({ titre: 'Séance ajoutée à l’emploi du temps', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Ajout de séance impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       timetables: [{ ...entry, id: `TT-${Date.now()}` }, ...prev.timetables],
@@ -3510,7 +4192,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Séance ajoutée à l’emploi du temps', type: 'SUCCES' });
   };
 
-  const addThesis = (thesis: Omit<ThesisDefense, 'id'>) => {
+  const addThesis = async (thesis: Omit<ThesisDefense, 'id'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createThesisDefenseApi(thesis);
+        setDb((prev) => ({ ...prev, theses: [created, ...prev.theses] }));
+        pushToast({ titre: `Procès-verbal ${created.numeroPV} enregistré`, type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Enregistrement impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       theses: [{ ...thesis, id: `THS-${Date.now()}` }, ...prev.theses],
@@ -3518,7 +4214,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: `Procès-verbal ${thesis.numeroPV} enregistré`, type: 'SUCCES' });
   };
 
-  const assignProfessorToCourse = (courseId: string, professorId: string) => {
+  const assignProfessorToCourse = async (courseId: string, professorId: string) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await assignProfessorCourseApi(courseId, professorId);
+        setDb((prev) => ({
+          ...prev,
+          courses: prev.courses.map((c) => (c.id === courseId ? updated : c)),
+        }));
+        pushToast({ titre: 'Affectation professorale enregistrée', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Affectation impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       courses: prev.courses.map((c) =>
@@ -3528,7 +4241,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Affectation professorale enregistrée', type: 'SUCCES' });
   };
 
-  const importAdmissionAsStudent = (admissionId: string): Student | null => {
+  const importAdmissionAsStudent = async (admissionId: string): Promise<Student | null> => {
     const adm = db.admissions.find((a) => a.id === admissionId);
     if (!adm || adm.statutImport === 'IMMATRICULE') return null;
 
@@ -3568,29 +4281,51 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     if (blockingTracks.length > 0) {
       const activeSummary = formatStudentTracksSummary(blockingTracks);
-      setDb((prev) => ({
-        ...prev,
-        auditLogs: [
-          {
-            id: `AUD-${Date.now()}`,
-            horodatage: nowStamp(),
-            utilisateur: currentUser.nomComplet,
-            role: activeRole,
-            entityId: adm.entityId,
-            module: 'imports_exports',
-            action: 'Immatriculation bloquée — Parcours universitaire actif détecté',
-            cible: `${adm.referenceAdmission} (${activeSummary})`,
-            niveau: 'CRITIQUE',
-          },
-          ...prev.auditLogs,
-        ],
-      }));
+      if (!IS_BACKEND_API_MODE) {
+        setDb((prev) => ({
+          ...prev,
+          auditLogs: [
+            {
+              id: `AUD-${Date.now()}`,
+              horodatage: nowStamp(),
+              utilisateur: currentUser.nomComplet,
+              role: activeRole,
+              entityId: adm.entityId,
+              module: 'imports_exports',
+              action: 'Immatriculation bloquée — Parcours universitaire actif détecté',
+              cible: `${adm.referenceAdmission} (${activeSummary})`,
+              niveau: 'CRITIQUE',
+            },
+            ...prev.auditLogs,
+          ],
+        }));
+      }
       pushToast({
         titre: 'Immatriculation bloquée — Parcours actif',
         message: `Ce candidat possède déjà un parcours universitaire actif incompatible (${activeSummary}). Clôturez d’abord ce parcours (Dossier fermé, Abandon ou Diplômé).`,
         type: 'ERREUR',
       });
       return null;
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await immatriculateAdmissionImportApi(admissionId);
+        await hydrateAllFromApi();
+        pushToast({
+          titre: 'Étudiant immatriculé',
+          message: `Code attribué : ${res.student.codeEtudiant}`,
+          type: 'SUCCES',
+        });
+        return res.student;
+      } catch (err) {
+        pushToast({
+          titre: 'Immatriculation impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+        return null;
+      }
     }
 
     const entStudents = db.students.filter((s) => s.entityId === adm.entityId);
@@ -4792,7 +5527,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (IS_BACKEND_API_MODE) {
       try {
         const apiRes = await publishAdmissionRankingListApi(entityId, anneeAcademique, optionNom);
-        await hydrateAdmissionsFromApi();
+        await hydrateAllFromApi();
         pushToast({
           titre: `Liste officielle publiée (${cfg.sigle})`,
           message: `${apiRes.admitted_count} candidat(s) admis sur ${apiRes.published_count} dossier(s) publié(s).`,
@@ -5051,7 +5786,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (IS_BACKEND_API_MODE) {
       try {
         await saveAdmissionResultApi(applicationId, epreuves, publie);
-        await hydrateAdmissionsFromApi();
+        await hydrateAllFromApi();
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
@@ -5305,14 +6040,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (IS_BACKEND_API_MODE) {
       try {
         const res = await immatriculateFromAdmissionApi(applicationId);
-        setDb((prev) => ({
-          ...prev,
-          admissionApplications: prev.admissionApplications.map((a) =>
-            a.id === applicationId
-              ? { ...a, importeDansGP7: true, studentIdGP7: res.student_id }
-              : a
-          ),
-        }));
+        await hydrateAllFromApi();
         pushToast({
           titre: 'Candidat immatriculé dans GP7 (API)',
           message:
@@ -5533,7 +6261,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, student: newStudent, message: `Immatriculé : ${codeEtudiant}` };
   };
 
-  const addManualStudent: GP7ContextValue['addManualStudent'] = (input) => {
+  const addManualStudent: GP7ContextValue['addManualStudent'] = async (input) => {
     if (
       activeRole !== 'ADMIN' &&
       activeRole !== 'REGISTRAIRE_CENTRAL' &&
@@ -5677,6 +6405,48 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const studentId = `STU-${input.entityId}-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const today = nowStamp().slice(0, 10);
 
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createStudentApi({
+          nif,
+          cin,
+          nom: nom.toUpperCase(),
+          prenom,
+          sexe: input.sexe,
+          dateNaissance: input.dateNaissance,
+          lieuNaissance,
+          email,
+          telephone: rawPhone && rawPhone !== '+509' ? rawPhone : '+509 4000-0000',
+          adresse: input.adresse?.trim() || 'Port-au-Prince, Haïti',
+          entityId: input.entityId,
+          programId: input.programId,
+          niveauActuel: input.niveauActuel.trim() || selectedProgram.niveau || 'Niveau 1',
+          promotion: input.promotion.trim() || `Promo ${yearPrefix}`,
+          campagneAdmission: targetCampaign,
+          statut: input.statut,
+          fraisAcquittes: input.fraisAcquittes,
+          conditionsPassageRemplies: true,
+          verificationDossierEffectuee: input.verificationDossierEffectuee,
+          sourceAdmission: input.sourceAdmission?.trim() || 'Saisie manuelle DReg',
+          avatarCouleur,
+          dateEntree: today,
+        });
+        await hydrateAllFromApi();
+        pushToast({
+          titre: 'Dossier étudiant créé',
+          message: `${created.prenom} ${created.nom} immatriculé sous ${created.codeEtudiant}`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          student: created,
+          message: `Étudiant créé avec le code ${created.codeEtudiant}.`,
+        };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     const newStudent: Student = {
       id: studentId,
       codeEtudiant,
@@ -5758,9 +6528,26 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const addAnnouncement = (
+  const addAnnouncement = async (
     ann: Omit<Announcement, 'id' | 'datePublication'>
   ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await publishAnnouncementApi(ann);
+        setDb((prev) => ({
+          ...prev,
+          announcements: [created, ...prev.announcements],
+        }));
+        pushToast({ titre: 'Annonce publiée', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Publication impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       announcements: [
@@ -5775,14 +6562,41 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Annonce publiée', type: 'SUCCES' });
   };
 
-  const markAllNotificationsRead = () => {
+  const markAllNotificationsRead = async () => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        await markAllNotificationsReadApi();
+      } catch {
+        // Optimistic fallback below
+      }
+    }
     setDb((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, lue: true })),
     }));
   };
 
-  const updateUserRolePermissions = (role: UserRole, modules: ModuleId[]) => {
+  const updateUserRolePermissions = async (role: UserRole, modules: ModuleId[]) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updatedModules = await updateRolePermissionsApi(role, modules);
+        setDb((prev) => ({
+          ...prev,
+          rolePermissions: {
+            ...prev.rolePermissions,
+            [role]: updatedModules,
+          },
+        }));
+        pushToast({ titre: `Permissions mises à jour pour ${role}`, type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Mise à jour impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       rolePermissions: {
@@ -5807,7 +6621,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: `Permissions mises à jour pour ${role}`, type: 'SUCCES' });
   };
 
-  const toggleUserActive = (userId: string) => {
+  const toggleUserActive = async (userId: string) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await toggleUserActiveApi(userId);
+        setDb((prev) => ({
+          ...prev,
+          users: prev.users.map((u) => (u.id === userId ? updated : u)),
+        }));
+        pushToast({ titre: 'Statut du compte modifié', type: 'INFO' });
+      } catch (err) {
+        pushToast({
+          titre: 'Modification impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       users: prev.users.map((u) =>
@@ -5817,7 +6648,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Statut du compte modifié', type: 'INFO' });
   };
 
-  const toggleUserForcePasswordChange = (userId: string) => {
+  const toggleUserForcePasswordChange = async (userId: string) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await toggleForcePasswordChangeApi(userId);
+        setDb((prev) => ({
+          ...prev,
+          users: prev.users.map((u) => (u.id === userId ? updated : u)),
+        }));
+        pushToast({
+          titre: 'Politique de première connexion mise à jour',
+          type: 'INFO',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Modification impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       users: prev.users.map((u) =>
@@ -5832,10 +6683,30 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const updateUserEditorialRole = (
+  const updateUserEditorialRole = async (
     userId: string,
     roleEditorial: EditorialRole
   ) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updateUserEditorialRoleApi(userId, roleEditorial);
+        setDb((prev) => ({
+          ...prev,
+          users: prev.users.map((u) => (u.id === userId ? updated : u)),
+        }));
+        pushToast({
+          titre: `Rôle éditorial défini sur ${roleEditorial}`,
+          type: 'SUCCES',
+        });
+      } catch (err) {
+        pushToast({
+          titre: 'Modification impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       users: prev.users.map((u) =>
@@ -5848,7 +6719,24 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
-  const createUser = (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => {
+  const createUser = async (user: Omit<UserAccount, 'id' | 'dernierAcces'>) => {
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createUserAccountApi(user);
+        setDb((prev) => ({
+          ...prev,
+          users: [created, ...prev.users],
+        }));
+        pushToast({ titre: `Compte créé pour ${created.nomComplet}`, type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Création de compte impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       users: [
@@ -6189,7 +7077,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           true,
           mapped.role === 'CANDIDAT' ? 'candidat_intro' : 'admissions'
         );
-        void hydrateAdmissionsFromApi();
+        void hydrateAllFromApi(mapped.id);
         return {
           ok: true,
           user: mapped,
@@ -6908,8 +7796,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           return { ok: true, requires2FA: true, user: mapped };
         }
         finalizeSessionForUser(mapped, remember);
-        void hydrateAdmissionsFromApi();
-        void hydrateInvitationsFromApi();
+        void hydrateAllFromApi(mapped.id);
         return { ok: true, requires2FA: false, user: mapped };
       } catch (err) {
         return {
@@ -6999,7 +7886,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, requires2FA: false, user: activatedUser };
   };
 
-  const processDigitalPayment: GP7ContextValue['processDigitalPayment'] = ({
+  const processDigitalPayment: GP7ContextValue['processDigitalPayment'] = async ({
     studentId,
     modePaiement,
     numeroTelephone,
@@ -7057,6 +7944,39 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     const cfg = db.entityConfigs[target.entityId];
     const amount = montantHTG ?? cfg.fraisScolariteAnnuelHTG;
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const pay = await processDigitalPaymentApi(
+          studentId,
+          modePaiement,
+          numeroTelephone.trim(),
+          amount
+        );
+        setDb((prev) => ({
+          ...prev,
+          students: prev.students.map((s) =>
+            s.id === studentId ? { ...s, fraisAcquittes: true } : s
+          ),
+          payments: prev.payments.some((p) => p.id === pay.id)
+            ? prev.payments.map((p) => (p.id === pay.id ? pay : p))
+            : [pay, ...prev.payments],
+        }));
+        pushToast({
+          titre: `Paiement ${modePaiement === 'MONCASH' ? 'MonCash' : 'NatCash'} confirmé`,
+          message: `Reçu ${pay.referenceBordereau} enregistré (${pay.montantHTG.toLocaleString('fr-FR')} HTG).`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          referenceBordereau: pay.referenceBordereau,
+          message: `Transaction confirmée sous la référence ${pay.referenceBordereau}.`,
+        };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     const prefix = modePaiement === 'MONCASH' ? 'MNC' : 'NAT';
     const ref = `${prefix}-${target.entityId}-${Date.now().toString().slice(-6)}`;
     const today = nowStamp().slice(0, 10);
@@ -7134,7 +8054,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const createAssignment: GP7ContextValue['createAssignment'] = ({
+  const createAssignment: GP7ContextValue['createAssignment'] = async ({
     courseId,
     titre,
     theme,
@@ -7176,6 +8096,39 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     const cleanAttachments = (attachments || []).filter((f) => f.nom.trim().length > 0);
     const cleanRubric = (rubric || []).filter((r) => r.titre.trim().length > 0 && r.pointsMax > 0);
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createAssignmentApi({
+          entityId: course.entityId,
+          programId: course.programId,
+          courseId: course.id,
+          periodId: per.id,
+          professeurId: course.professeurId || currentUser.linkedProfessorId || '',
+          titre: titre.trim(),
+          theme: theme?.trim() || 'Travaux généraux',
+          typeTravail: typeTravail || 'DEVOIR',
+          description: description.trim() || titre.trim(),
+          consignes: consignes.trim(),
+          dateLimite,
+          heureLimite: heureLimite || '23:59',
+          baremeMax: Math.max(10, Math.min(100, baremeMax || 100)),
+          autoriserRemiseTardive: autoriserRemiseTardive ?? true,
+          ressourceNom: cleanAttachments[0]?.nom || ressourceNom?.trim() || '',
+          attachments: cleanAttachments,
+          rubric: cleanRubric,
+        });
+        setDb((prev) => ({ ...prev, assignments: [created, ...prev.assignments] }));
+        pushToast({ titre: 'Devoir publié aux étudiants', type: 'SUCCES' });
+        return {
+          ok: true,
+          assignmentId: created.id,
+          message: 'Devoir créé avec succès.',
+        };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
 
     const newAssignment: Assignment = {
       id: `DEV-${course.entityId}-${Date.now().toString().slice(-4)}`,
@@ -7229,7 +8182,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const updateAssignment: GP7ContextValue['updateAssignment'] = ({
+  const updateAssignment: GP7ContextValue['updateAssignment'] = async ({
     assignmentId,
     titre,
     theme,
@@ -7271,6 +8224,36 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       ? rubric.filter((r) => r.titre.trim().length > 0 && r.pointsMax > 0)
       : existing.rubric;
 
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await updateAssignmentApi(assignmentId, {
+          titre: titre.trim(),
+          theme: theme?.trim() || existing.theme,
+          typeTravail: typeTravail || existing.typeTravail,
+          description: description.trim() || titre.trim(),
+          consignes: consignes.trim(),
+          dateLimite,
+          heureLimite: heureLimite || existing.heureLimite || '23:59',
+          baremeMax: Math.max(10, Math.min(100, baremeMax || existing.baremeMax)),
+          autoriserRemiseTardive:
+            autoriserRemiseTardive !== undefined
+              ? autoriserRemiseTardive
+              : existing.autoriserRemiseTardive,
+          attachments: cleanAttachments,
+          ressourceNom: cleanAttachments?.[0]?.nom || existing.ressourceNom,
+          rubric: cleanRubric,
+        });
+        setDb((prev) => ({
+          ...prev,
+          assignments: prev.assignments.map((a) => (a.id === assignmentId ? updated : a)),
+        }));
+        pushToast({ titre: 'Devoir mis à jour', type: 'SUCCES' });
+        return { ok: true, message: 'Modifications enregistrées.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     setDb((prev) => ({
       ...prev,
       assignments: prev.assignments.map((a) =>
@@ -7300,7 +8283,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Modifications enregistrées.' };
   };
 
-  const submitAssignment: GP7ContextValue['submitAssignment'] = ({
+  const submitAssignment: GP7ContextValue['submitAssignment'] = async ({
     assignmentId,
     studentId,
     contenuReponse,
@@ -7347,6 +8330,35 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const primaryFileName = cleanFiles[0]?.nom || fichierNom?.trim() || undefined;
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const saved = await submitAssignmentApi(
+          assignmentId,
+          studentId,
+          contenuReponse.trim(),
+          primaryFileName,
+          cleanFiles
+        );
+        setDb((prev) => ({
+          ...prev,
+          assignmentSubmissions: prev.assignmentSubmissions.some((s) => s.id === saved.id)
+            ? prev.assignmentSubmissions.map((s) => (s.id === saved.id ? saved : s))
+            : [saved, ...prev.assignmentSubmissions],
+        }));
+        pushToast({
+          titre: saved.enRetard ? 'Devoir remis (en retard)' : 'Devoir remis avec succès',
+          message:
+            cleanFiles.length > 0
+              ? `${cleanFiles.length} pièce(s) jointe(s) transmise(s) à l’enseignant.`
+              : 'Votre réponse écrite a été transmise.',
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Votre remise a bien été enregistrée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
 
     const sub: AssignmentSubmission = {
       id: existing?.id || `REM-${Date.now()}`,
@@ -7402,7 +8414,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Votre remise a bien été enregistrée.' };
   };
 
-  const unsubmitAssignment: GP7ContextValue['unsubmitAssignment'] = (
+  const unsubmitAssignment: GP7ContextValue['unsubmitAssignment'] = async (
     assignmentId,
     studentId
   ) => {
@@ -7429,6 +8441,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: 'La copie est déjà en cours de correction ou notée par l’enseignant.',
       };
     }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await unsubmitAssignmentApi(existing.id);
+        setDb((prev) => ({
+          ...prev,
+          assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+            s.id === existing.id ? updated : s
+          ),
+        }));
+        pushToast({
+          titre: 'Remise annulée',
+          message: 'Vous pouvez modifier ou remplacer vos fichiers avant de remettre à nouveau.',
+          type: 'INFO',
+        });
+        return { ok: true, message: 'Remise annulée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
     setDb((prev) => ({
       ...prev,
       assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
@@ -7443,7 +8474,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Remise annulée.' };
   };
 
-  const gradeAssignmentSubmission: GP7ContextValue['gradeAssignmentSubmission'] = ({
+  const gradeAssignmentSubmission: GP7ContextValue['gradeAssignmentSubmission'] = async ({
     submissionId,
     note,
     commentaireProf,
@@ -7463,6 +8494,34 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         message: `La note doit être comprise entre 0 et ${maxBareme}.`,
       };
     }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await gradeAssignmentSubmissionApi(
+          submissionId,
+          note,
+          commentaireProf.trim(),
+          rubricScores,
+          returnToStudent
+        );
+        setDb((prev) => ({
+          ...prev,
+          assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+            s.id === submissionId ? updated : s
+          ),
+        }));
+        pushToast({
+          titre: returnToStudent
+            ? `Copie rendue : ${note}/${maxBareme}`
+            : `Note enregistrée (brouillon) : ${note}/${maxBareme}`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Correction enregistrée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     const stamp = nowStamp();
     const nextStatus: AssignmentSubmission['statut'] = returnToStudent
       ? 'RENDU_ETUDIANT'
@@ -7526,7 +8585,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Correction enregistrée.' };
   };
 
-  const returnAssignmentGradesBulk: GP7ContextValue['returnAssignmentGradesBulk'] = (
+  const returnAssignmentGradesBulk: GP7ContextValue['returnAssignmentGradesBulk'] = async (
     assignmentId,
     submissionIds
   ) => {
@@ -7548,6 +8607,28 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         count: 0,
         message: 'Aucune copie notée en attente de restitution aux étudiants.',
       };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await returnAssignmentGradesBulkApi(assignmentId, submissionIds);
+        await hydrateAllFromApi();
+        pushToast({
+          titre: `${res.returned_count} copie(s) rendue(s) aux étudiants`,
+          type: 'SUCCES',
+        });
+        return {
+          ok: true,
+          count: res.returned_count,
+          message: `${res.returned_count} copie(s) rendue(s).`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          count: 0,
+          message: err instanceof Error ? err.message : 'Erreur API.',
+        };
+      }
     }
 
     const targetIds = new Set(targets.map((t) => t.id));
@@ -7592,7 +8673,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     };
   };
 
-  const addAssignmentComment: GP7ContextValue['addAssignmentComment'] = ({
+  const addAssignmentComment: GP7ContextValue['addAssignmentComment'] = async ({
     assignmentId,
     scope,
     studentId,
@@ -7607,6 +8688,44 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     const assignment = db.assignments.find((a) => a.id === assignmentId);
     if (!assignment) return { ok: false, message: 'Devoir introuvable.' };
+    if (scope === 'PRIVE' && !studentId) {
+      return { ok: false, message: 'Étudiant cible requis pour un commentaire privé.' };
+    }
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await addAssignmentCommentApi(assignmentId, cleanText, scope, studentId);
+        if (scope === 'CLASSE') {
+          setDb((prev) => ({
+            ...prev,
+            assignments: prev.assignments.map((a) =>
+              a.id === assignmentId
+                ? { ...a, classComments: [...(a.classComments || []), created] }
+                : a
+            ),
+          }));
+          return { ok: true, message: 'Commentaire publié dans le flux du devoir.' };
+        }
+        const existingSub = db.assignmentSubmissions.find(
+          (s) => s.assignmentId === assignmentId && s.studentId === studentId
+        );
+        if (existingSub) {
+          setDb((prev) => ({
+            ...prev,
+            assignmentSubmissions: prev.assignmentSubmissions.map((s) =>
+              s.id === existingSub.id
+                ? { ...s, privateComments: [...(s.privateComments || []), created] }
+                : s
+            ),
+          }));
+        } else {
+          await hydrateAllFromApi();
+        }
+        return { ok: true, message: 'Commentaire privé envoyé.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
 
     const newComment: AssignmentComment = {
       id: `CMT-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -7674,8 +8793,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Commentaire privé envoyé.' };
   };
 
-  const toggleAssignmentStatus = (assignmentId: string) => {
+  const toggleAssignmentStatus = async (assignmentId: string) => {
     if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') return;
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await toggleAssignmentStatusApi(assignmentId);
+        setDb((prev) => ({
+          ...prev,
+          assignments: prev.assignments.map((a) => (a.id === assignmentId ? updated : a)),
+        }));
+        pushToast({ titre: 'Statut du devoir mis à jour', type: 'INFO' });
+      } catch (err) {
+        pushToast({
+          titre: 'Modification impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       assignments: prev.assignments.map((a) =>
@@ -7687,12 +8823,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Statut du devoir mis à jour', type: 'INFO' });
   };
 
-  const addLibraryResource: GP7ContextValue['addLibraryResource'] = (input) => {
+  const addLibraryResource: GP7ContextValue['addLibraryResource'] = async (input) => {
     if (activeRole === 'ETUDIANT' || activeRole === 'AUDITEUR') {
       return { ok: false, message: 'Ajout réservé au personnel et aux enseignants.' };
     }
     if (!input.titre.trim() || !input.auteur.trim()) {
       return { ok: false, message: 'Le titre et l’auteur sont obligatoires.' };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createLibraryResourceApi(input);
+        setDb((prev) => ({
+          ...prev,
+          libraryResources: [created, ...prev.libraryResources],
+        }));
+        pushToast({ titre: 'Ressource ajoutée au catalogue', type: 'SUCCES' });
+        return { ok: true, message: 'Ressource cataloguée.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
     }
     const newRes: LibraryResource = {
       ...input,
@@ -7707,7 +8856,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Ressource cataloguée.' };
   };
 
-  const borrowLibraryResource: GP7ContextValue['borrowLibraryResource'] = (
+  const borrowLibraryResource: GP7ContextValue['borrowLibraryResource'] = async (
     resourceId,
     studentId
   ) => {
@@ -7731,13 +8880,38 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     const today = new Date();
     const due = new Date(today.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const dueIso = due.toISOString().slice(0, 10);
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const createdLoan = await borrowBookApi(resourceId, studentId, dueIso);
+        setDb((prev) => ({
+          ...prev,
+          bookLoans: [createdLoan, ...prev.bookLoans],
+          libraryResources: prev.libraryResources.map((r) =>
+            r.id === resourceId
+              ? { ...r, exemplairesDisponibles: Math.max(0, r.exemplairesDisponibles - 1) }
+              : r
+          ),
+        }));
+        pushToast({
+          titre: 'Emprunt enregistré',
+          message: `Retour prévu le ${createdLoan.dateRetourPrevue}.`,
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Emprunt validé.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
+
     const loan: BookLoan = {
       id: `EMP-${Date.now()}`,
       resourceId,
       studentId,
       entityId: res.entityId,
       dateEmprunt: today.toISOString().slice(0, 10),
-      dateRetourPrevue: due.toISOString().slice(0, 10),
+      dateRetourPrevue: dueIso,
       statut: 'EMPRUNTE',
     };
 
@@ -7758,9 +8932,37 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Emprunt validé.' };
   };
 
-  const returnBookLoan = (loanId: string) => {
+  const returnBookLoan = async (loanId: string) => {
     const loan = db.bookLoans.find((l) => l.id === loanId);
     if (!loan || loan.statut === 'RENDU') return;
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updatedLoan = await returnBookLoanApi(loanId);
+        setDb((prev) => ({
+          ...prev,
+          bookLoans: prev.bookLoans.map((l) => (l.id === loanId ? updatedLoan : l)),
+          libraryResources: prev.libraryResources.map((r) =>
+            r.id === loan.resourceId
+              ? {
+                  ...r,
+                  exemplairesDisponibles: Math.min(
+                    r.exemplairesTotal,
+                    r.exemplairesDisponibles + 1
+                  ),
+                }
+              : r
+          ),
+        }));
+        pushToast({ titre: 'Retour enregistré', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Retour impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       bookLoans: prev.bookLoans.map((l) =>
@@ -7783,7 +8985,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Retour enregistré', type: 'SUCCES' });
   };
 
-  const createAcademicArticle: GP7ContextValue['createAcademicArticle'] = ({
+  const createAcademicArticle: GP7ContextValue['createAcademicArticle'] = async ({
     entityId,
     titre,
     categorie,
@@ -7813,6 +9015,33 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       statut === 'PUBLIE' && edRole === 'AUTEUR' && activeRole === 'PROFESSEUR'
         ? 'BROUILLON'
         : statut;
+
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await createAcademicArticleApi({
+          entityId,
+          titre: titre.trim(),
+          categorie,
+          resume: resume.trim() || contenu.trim().slice(0, 140),
+          contenu: contenu.trim(),
+          statut: finalStatus,
+        });
+        setDb((prev) => ({
+          ...prev,
+          academicArticles: [created, ...prev.academicArticles],
+        }));
+        pushToast({
+          titre:
+            created.statut === 'PUBLIE'
+              ? 'Article publié dans la revue'
+              : 'Brouillon soumis pour relecture éditoriale',
+          type: 'SUCCES',
+        });
+        return { ok: true, message: 'Article enregistré.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
+    }
 
     const art: AcademicArticle = {
       id: `ART-${Date.now()}`,
@@ -7860,7 +9089,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Article enregistré.' };
   };
 
-  const toggleArticleStatus = (articleId: string) => {
+  const toggleArticleStatus = async (articleId: string) => {
     const edRole = currentUser.roleEditorial || 'LECTEUR';
     if (
       activeRole !== 'ADMIN' &&
@@ -7875,6 +9104,25 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       });
       return;
     }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const updated = await toggleArticleStatusApi(articleId);
+        setDb((prev) => ({
+          ...prev,
+          academicArticles: prev.academicArticles.map((a) =>
+            a.id === articleId ? updated : a
+          ),
+        }));
+        pushToast({ titre: 'Statut éditorial modifié', type: 'SUCCES' });
+      } catch (err) {
+        pushToast({
+          titre: 'Modification impossible',
+          message: err instanceof Error ? err.message : 'Erreur API.',
+          type: 'ERREUR',
+        });
+      }
+      return;
+    }
     setDb((prev) => ({
       ...prev,
       academicArticles: prev.academicArticles.map((a) =>
@@ -7886,7 +9134,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     pushToast({ titre: 'Statut éditorial modifié', type: 'SUCCES' });
   };
 
-  const addArticleComment: GP7ContextValue['addArticleComment'] = (
+  const addArticleComment: GP7ContextValue['addArticleComment'] = async (
     articleId,
     contenu
   ) => {
@@ -7895,6 +9143,19 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (contenu.trim().length < 3) {
       return { ok: false, message: 'Le commentaire est trop court.' };
+    }
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const created = await addArticleCommentApi(articleId, contenu.trim());
+        setDb((prev) => ({
+          ...prev,
+          articleComments: [created, ...prev.articleComments],
+        }));
+        pushToast({ titre: 'Commentaire publié', type: 'SUCCES' });
+        return { ok: true, message: 'Commentaire ajouté.' };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
+      }
     }
     const comment: ArticleComment = {
       id: `COM-${Date.now()}`,
@@ -7913,7 +9174,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, message: 'Commentaire ajouté.' };
   };
 
-  const bulkImportStudents: GP7ContextValue['bulkImportStudents'] = (rows) => {
+  const bulkImportStudents: GP7ContextValue['bulkImportStudents'] = async (rows) => {
     if (
       activeRole !== 'ADMIN' &&
       activeRole !== 'REGISTRAIRE_CENTRAL' &&
@@ -7930,6 +9191,66 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const newStudents: Student[] = [];
     let skipped = rows.length - validRows.length;
     const today = nowStamp().slice(0, 10);
+
+    if (IS_BACKEND_API_MODE) {
+      const apiRows: Array<Record<string, unknown>> = [];
+      validRows.forEach((r) => {
+        if (activeScope !== 'DREG' && r.entityId !== activeScope) {
+          skipped += 1;
+          return;
+        }
+        const prg =
+          db.programs.find(
+            (p) => p.entityId === r.entityId && p.code.toUpperCase() === r.programCode
+          ) || db.programs.find((p) => p.entityId === r.entityId);
+        if (!prg) {
+          skipped += 1;
+          return;
+        }
+        apiRows.push({
+          nif: r.nif,
+          cin: r.cin,
+          nom: r.nom,
+          prenom: r.prenom,
+          sexe: r.sexe,
+          date_naissance: r.dateNaissance,
+          lieu_naissance: r.lieuNaissance,
+          entity: r.entityId,
+          program: prg.id,
+          niveau_actuel: r.niveauActuel,
+          promotion: `Promo ${yearPrefix}`,
+          campagne_admission: activeCampaign,
+          statut: 'DOSSIER_OUVERT',
+          frais_acquittes: false,
+          conditions_passage_remplies: true,
+          verification_dossier_effectuee: true,
+          source_admission: 'Import Excel GP7',
+        });
+      });
+      if (apiRows.length === 0) {
+        const msg = `0 étudiant(s) importé(s), ${skipped} ligne(s) ignorée(s).`;
+        pushToast({ titre: 'Import Excel étudiants terminé', message: msg, type: 'ALERTE' });
+        return { added: 0, skipped, message: msg };
+      }
+      try {
+        const res = await bulkImportStudentsApi(apiRows);
+        await hydrateAllFromApi();
+        const totalSkipped = skipped + res.skipped;
+        const msg = `${res.added} étudiant(s) importé(s), ${totalSkipped} ligne(s) ignorée(s) (erreurs ou doublons NIF/CIN).`;
+        pushToast({
+          titre: 'Import Excel étudiants terminé',
+          message: msg,
+          type: res.added > 0 ? 'SUCCES' : 'ALERTE',
+        });
+        return { added: res.added, skipped: totalSkipped, message: msg };
+      } catch (err) {
+        return {
+          added: 0,
+          skipped: rows.length,
+          message: err instanceof Error ? err.message : 'Erreur API.',
+        };
+      }
+    }
 
     validRows.forEach((r, idx) => {
       if (activeScope !== 'DREG' && r.entityId !== activeScope) {
@@ -8023,7 +9344,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { added: newStudents.length, skipped, message };
   };
 
-  const bulkImportCourses: GP7ContextValue['bulkImportCourses'] = (rows) => {
+  const bulkImportCourses: GP7ContextValue['bulkImportCourses'] = async (rows) => {
     if (
       activeRole !== 'ADMIN' &&
       activeRole !== 'REGISTRAIRE_CENTRAL' &&
@@ -8035,6 +9356,67 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const existingCodes = new Set(db.courses.map((c) => `${c.entityId}:${c.code.toUpperCase()}`));
     const newCourses: Course[] = [];
     let skipped = 0;
+
+    if (IS_BACKEND_API_MODE) {
+      const apiRows: Array<Record<string, unknown>> = [];
+      rows.forEach((r) => {
+        if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
+          skipped += 1;
+          return;
+        }
+        const prg =
+          db.programs.find(
+            (p) => p.entityId === r.entityId && p.code.toUpperCase() === r.programCode
+          ) || db.programs.find((p) => p.entityId === r.entityId);
+        const prof = db.professors.find((p) => p.entityId === r.entityId) || db.professors[0];
+        if (!prg) {
+          skipped += 1;
+          return;
+        }
+        apiRows.push({
+          entity: r.entityId,
+          program: prg.id,
+          code: r.code,
+          titre: r.titre,
+          type: r.type,
+          credits: r.credits,
+          coefficient: r.coefficient,
+          niveau: r.niveau,
+          periode_type: db.entityConfigs[r.entityId]?.periodesDescription
+            ?.toLowerCase()
+            .includes('quadrimestre')
+            ? 'QUADRIMESTRE'
+            : 'SESSION',
+          prerequis_codes: [],
+          professeur: prof?.id || null,
+          heures_total: r.heuresTotal,
+          actif: true,
+        });
+      });
+      if (apiRows.length === 0) {
+        const msg = `0 cours importé(s), ${skipped} ligne(s) ignorée(s).`;
+        pushToast({ titre: 'Import Excel cours terminé', message: msg, type: 'ALERTE' });
+        return { added: 0, skipped, message: msg };
+      }
+      try {
+        const res = await bulkImportCoursesApi(apiRows);
+        await hydrateAllFromApi();
+        const totalSkipped = skipped + res.skipped;
+        const msg = `${res.added} cours importé(s), ${totalSkipped} ligne(s) ignorée(s).`;
+        pushToast({
+          titre: 'Import Excel cours terminé',
+          message: msg,
+          type: res.added > 0 ? 'SUCCES' : 'ALERTE',
+        });
+        return { added: res.added, skipped: totalSkipped, message: msg };
+      } catch (err) {
+        return {
+          added: 0,
+          skipped: rows.length,
+          message: err instanceof Error ? err.message : 'Erreur API.',
+        };
+      }
+    }
 
     rows.forEach((r, idx) => {
       if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
@@ -8109,7 +9491,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { added: newCourses.length, skipped, message };
   };
 
-  const bulkImportTimetables: GP7ContextValue['bulkImportTimetables'] = (rows) => {
+  const bulkImportTimetables: GP7ContextValue['bulkImportTimetables'] = async (rows) => {
     if (
       activeRole !== 'ADMIN' &&
       activeRole !== 'REGISTRAIRE_CENTRAL' &&
@@ -8120,6 +9502,56 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     const entries: RoomTimetableEntry[] = [];
     let skipped = 0;
+
+    if (IS_BACKEND_API_MODE) {
+      const apiRows: Array<Record<string, unknown>> = [];
+      rows.forEach((r) => {
+        if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
+          skipped += 1;
+          return;
+        }
+        const course = db.courses.find(
+          (c) => c.entityId === r.entityId && c.code.toUpperCase() === r.courseCode
+        );
+        if (!course) {
+          skipped += 1;
+          return;
+        }
+        apiRows.push({
+          entity: r.entityId,
+          program: course.programId,
+          course: course.id,
+          jour: r.jour,
+          heure_debut: r.heureDebut,
+          heure_fin: r.heureFin,
+          salle: r.salle,
+          capacite: r.capacite,
+        });
+      });
+      if (apiRows.length === 0) {
+        const msg = `0 créneau(x) importé(s), ${skipped} ligne(s) ignorée(s).`;
+        pushToast({ titre: 'Import Excel emplois du temps terminé', message: msg, type: 'ALERTE' });
+        return { added: 0, skipped, message: msg };
+      }
+      try {
+        const res = await bulkImportTimetablesApi(apiRows);
+        await hydrateAllFromApi();
+        const totalSkipped = skipped + res.skipped;
+        const msg = `${res.added} créneau(x) importé(s), ${totalSkipped} ligne(s) ignorée(s).`;
+        pushToast({
+          titre: 'Import Excel emplois du temps terminé',
+          message: msg,
+          type: res.added > 0 ? 'SUCCES' : 'ALERTE',
+        });
+        return { added: res.added, skipped: totalSkipped, message: msg };
+      } catch (err) {
+        return {
+          added: 0,
+          skipped: rows.length,
+          message: err instanceof Error ? err.message : 'Erreur API.',
+        };
+      }
+    }
 
     rows.forEach((r, idx) => {
       if (!r.valide || (activeScope !== 'DREG' && r.entityId !== activeScope)) {
@@ -8178,7 +9610,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
   const resetDemoData = () => {
     if (IS_BACKEND_API_MODE) {
-      void hydrateAdmissionsFromApi();
+      void hydrateAllFromApi();
       return;
     }
     void fetch('/api/local-admissions/reset-registry', { method: 'POST' }).catch(

@@ -1,0 +1,102 @@
+"""Migration initiale Django pour entites (EntityConfig, PlatformConfig)."""
+from django.db import migrations, models
+import apps.entites.models
+
+
+class Migration(migrations.Migration):
+
+    initial = True
+
+    dependencies = []
+
+    operations = [
+        migrations.CreateModel(
+            name='EntityConfig',
+            fields=[
+                ('id', models.CharField(max_length=16, primary_key=True, serialize=False)),
+                ('sigle', models.CharField(max_length=24)),
+                ('nom_complet', models.CharField(max_length=255)),
+                ('systeme', models.CharField(choices=[('COHORTE', 'Cohorte (Moyenne annuelle)'), ('CREDIT', 'Crédit (Crédits capitalisés)')], default='CREDIT', max_length=16)),
+                ('adresse', models.CharField(default='Port-au-Prince, Haïti', max_length=255)),
+                ('telephone', models.CharField(default='+509 2222-0000', max_length=40)),
+                ('email', models.EmailField(max_length=254)),
+                ('doyen', models.CharField(max_length=160)),
+                ('registraire_entite', models.CharField(max_length=160)),
+                ('propedeutique_duree', models.CharField(default='1 an', max_length=60)),
+                ('specialite_options_count', models.PositiveIntegerField(default=1)),
+                ('specialite_duree', models.CharField(default='3 ans', max_length=60)),
+                ('periodes_description', models.CharField(default='2 sessions par an', max_length=160)),
+                ('periode_reprise_description', models.CharField(default='Session de reprise annuelle', max_length=160)),
+                ('seuil_succes', models.FloatField(default=60.0)),
+                ('seuil_reprise_min', models.FloatField(default=40.0)),
+                ('seuil_reprise_max', models.FloatField(default=59.99)),
+                ('seuil_echec', models.FloatField(default=40.0)),
+                ('note_eliminatoire', models.FloatField(default=35.0)),
+                ('credits_requis_niveau', models.PositiveIntegerField(default=30)),
+                ('cours_min_specialite', models.PositiveIntegerField(default=4)),
+                ('cours_max_specialite', models.PositiveIntegerField(default=7)),
+                ('cours_reussis_niveau_1', models.PositiveIntegerField(default=3)),
+                ('max_reprises_par_cours', models.PositiveIntegerField(default=3)),
+                ('taux_reussite_apres_reprise_min', models.FloatField(default=50.0)),
+                ('credits_optionnels_max_par_periode', models.PositiveIntegerField(default=6)),
+                ('format_code_etudiant', models.CharField(default='UEH-AAAA-ENT-NNNNN', max_length=60)),
+                ('frais_scolarite_annuel_htg', models.PositiveIntegerField(default=1250)),
+                ('mentions', models.JSONField(default=apps.entites.models.default_mentions)),
+                ('couleur_accent', models.CharField(default='#14307A', max_length=16)),
+                ('reglement_resume', models.CharField(blank=True, default='', max_length=255)),
+                ('logo_data_url', models.TextField(blank=True, null=True)),
+                ('site_web', models.URLField(blank=True, null=True)),
+                ('devise_entite', models.CharField(blank=True, max_length=255, null=True)),
+                ('boite_postale', models.CharField(blank=True, max_length=80, null=True)),
+                ('pied_page_actes', models.TextField(blank=True, null=True)),
+                ('inscription_admission_ouverte', models.BooleanField(default=True)),
+                ('horaires_admission', models.JSONField(default=list)),
+                ('options_admission', models.JSONField(blank=True, default=list)),
+                ('quota_places_admission', models.PositiveIntegerField(default=60)),
+                ('seuil_minimal_admission', models.FloatField(default=0.0)),
+                ('note_plancher_epreuve_admission', models.FloatField(default=0.0)),
+                ('quotas_options_admission', models.JSONField(blank=True, default=dict)),
+            ],
+            options={
+                'verbose_name': 'Entité universitaire UEH',
+                'verbose_name_plural': 'Entités universitaires UEH',
+                'ordering': ['id'],
+            },
+        ),
+        migrations.CreateModel(
+            name='PlatformConfig',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('nom_application', models.CharField(default='GP7 Web', max_length=80)),
+                ('sous_titre_plateforme', models.CharField(default='Portail Académique UEH', max_length=200)),
+                ('nom_institution', models.CharField(default="Université d'État d'Haïti", max_length=200)),
+                ('direction_centrale', models.CharField(default='Direction du Bureau du Registraire (DReg)', max_length=200)),
+                ('republique_intitule', models.CharField(default="République d'Haïti", max_length=120)),
+                ('devise_nationale', models.CharField(default="L'Union Fait la Force", max_length=120)),
+                ('logo_plateforme_data_url', models.TextField(blank=True, null=True)),
+                ('couleur_primaire', models.CharField(default='#14307A', max_length=16)),
+                ('portail_admission_url', models.URLField(default='https://admission.ueh.edu.ht')),
+                ('email_support_dreg', models.EmailField(default='support.dreg@ueh.edu.ht', max_length=254)),
+                ('telephone_support_dreg', models.CharField(default='+509 2245-8801', max_length=40)),
+                ('adresse_recteur', models.CharField(default='Rue Rivière, Port-au-Prince', max_length=255)),
+                ('annee_academique_active', models.CharField(default='2025-2026', max_length=20)),
+                ('format_matricule_global', models.CharField(default='UEH-AAAA-ENT-NNNNN', max_length=60)),
+                ('prefixe_actes_officiels', models.CharField(default='UEH-DREG', max_length=40)),
+                ('validation_dossier_note3_obligatoire', models.BooleanField(default=True)),
+                ('controle_paiement_note5_obligatoire', models.BooleanField(default=True)),
+                ('verrouillage_publication_notes_par_doyen', models.BooleanField(default=True)),
+                ('exiger_motif_modification_note', models.BooleanField(default=True)),
+                ('exiger_2fa_pour_personnel', models.BooleanField(default=True)),
+                ('exiger_changement_mdp_premiere_connexion', models.BooleanField(default=True)),
+                ('duree_expiration_session_min', models.PositiveIntegerField(default=45)),
+                ('taille_max_import_mo', models.PositiveIntegerField(default=10)),
+                ('mode_maintenance', models.BooleanField(default=False)),
+                ('message_maintenance', models.TextField(blank=True, default='')),
+                ('banniere_globale_active', models.BooleanField(default=False)),
+                ('banniere_globale_texte', models.CharField(blank=True, default='', max_length=255)),
+            ],
+            options={
+                'verbose_name': 'Configuration générale GP7 Web',
+            },
+        ),
+    ]

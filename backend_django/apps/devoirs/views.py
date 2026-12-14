@@ -72,6 +72,19 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                 type_mime=f.content_type or 'application/octet-stream',
                 fichier=f,
             )
+        json_attachments = self.request.data.get('attachments', [])
+        if isinstance(json_attachments, list):
+            for att in json_attachments:
+                if isinstance(att, dict) and (att.get('nom') or att.get('lien_externe') or att.get('data_url')):
+                    AssignmentFileAttachment.objects.create(
+                        id=att.get('id') or f'ATT-{uuid.uuid4().hex[:8].upper()}',
+                        assignment=instance,
+                        nom=att.get('nom', 'Ressource jointe'),
+                        taille_octets=int(att.get('taille_octets', 0) or 0),
+                        type_mime=att.get('type_mime', 'application/octet-stream'),
+                        lien_externe=att.get('lien_externe', ''),
+                        data_url=att.get('data_url', ''),
+                    )
         AuditLog.objects.create(
             utilisateur=self.request.user.nom_complet,
             role=self.request.user.role,
@@ -81,6 +94,32 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             cible=f'{instance.course.code} · {instance.titre}',
             niveau='INFO',
         )
+
+    def perform_update(self, serializer):
+        instance = serializer.save()
+        json_attachments = self.request.data.get('attachments', None)
+        if isinstance(json_attachments, list):
+            instance.attachments.all().delete()
+            for att in json_attachments:
+                if isinstance(att, dict) and (att.get('nom') or att.get('lien_externe') or att.get('data_url')):
+                    AssignmentFileAttachment.objects.create(
+                        id=att.get('id') or f'ATT-{uuid.uuid4().hex[:8].upper()}',
+                        assignment=instance,
+                        nom=att.get('nom', 'Ressource jointe'),
+                        taille_octets=int(att.get('taille_octets', 0) or 0),
+                        type_mime=att.get('type_mime', 'application/octet-stream'),
+                        lien_externe=att.get('lien_externe', ''),
+                        data_url=att.get('data_url', ''),
+                    )
+        for f in self.request.FILES.getlist('files'):
+            AssignmentFileAttachment.objects.create(
+                id=f'ATT-{uuid.uuid4().hex[:8].upper()}',
+                assignment=instance,
+                nom=f.name,
+                taille_octets=f.size,
+                type_mime=f.content_type or 'application/octet-stream',
+                fichier=f,
+            )
 
     @action(detail=True, methods=['post'])
     def toggle_status(self, request, pk=None):
@@ -129,6 +168,34 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             id=f'COM-{uuid.uuid4().hex[:8].upper()}',
             assignment=assignment,
             scope='CLASSE',
+            auteur_id=request.user.id,
+            auteur_nom=request.user.nom_complet,
+            auteur_role=request.user.role,
+            contenu=contenu,
+        )
+        return Response(AssignmentCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def add_private_comment(self, request, pk=None):
+        assignment = self.get_object()
+        contenu = (request.data.get('contenu') or '').strip()
+        if not contenu:
+            return Response({'detail': 'Commentaire vide.'}, status=status.HTTP_400_BAD_REQUEST)
+        student_id = request.user.linked_student_id if request.user.role == 'ETUDIANT' else request.data.get('student_id')
+        student = Student.objects.filter(pk=student_id).first()
+        if not student:
+            return Response({'detail': 'Étudiant introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        submission, _ = AssignmentSubmission.objects.get_or_create(
+            assignment=assignment,
+            student=student,
+            defaults={'id': f'SUB-{uuid.uuid4().hex[:8].upper()}', 'entity': assignment.entity, 'statut': 'ATTRIBUE'},
+        )
+        comment = AssignmentComment.objects.create(
+            id=f'COM-{uuid.uuid4().hex[:8].upper()}',
+            assignment=assignment,
+            submission=submission,
+            student=student,
+            scope='PRIVE',
             auteur_id=request.user.id,
             auteur_nom=request.user.nom_complet,
             auteur_role=request.user.role,
@@ -196,6 +263,23 @@ class AssignmentSubmissionViewSet(viewsets.ModelViewSet):
                     type_mime=f.content_type or 'application/octet-stream',
                     fichier=f,
                 )
+        else:
+            json_files = request.data.get('files', [])
+            if isinstance(json_files, list) and json_files:
+                first_name = json_files[0].get('nom') if isinstance(json_files[0], dict) else ''
+                if first_name:
+                    submission.fichier_nom = first_name
+                for item in json_files:
+                    if isinstance(item, dict) and (item.get('nom') or item.get('lien_externe') or item.get('data_url')):
+                        AssignmentFileAttachment.objects.create(
+                            id=item.get('id') or f'ATT-{uuid.uuid4().hex[:8].upper()}',
+                            submission=submission,
+                            nom=item.get('nom', 'Fichier remis'),
+                            taille_octets=int(item.get('taille_octets', 0) or 0),
+                            type_mime=item.get('type_mime', 'application/octet-stream'),
+                            lien_externe=item.get('lien_externe', ''),
+                            data_url=item.get('data_url', ''),
+                        )
         submission.save()
         return Response(
             AssignmentSubmissionSerializer(submission, context={'request': request}).data,
@@ -250,8 +334,11 @@ class AssignmentSubmissionViewSet(viewsets.ModelViewSet):
         if request.user.role == 'ETUDIANT':
             return Response({'detail': 'Action réservée aux enseignants.'}, status=status.HTTP_403_FORBIDDEN)
         assignment_id = request.data.get('assignment_id')
+        submission_ids = request.data.get('submission_ids')
         now_dt = timezone.now()
         qs = self.get_queryset().filter(assignment_id=assignment_id, statut='CORRIGE')
+        if isinstance(submission_ids, list) and submission_ids:
+            qs = qs.filter(id__in=submission_ids)
         updated = qs.update(statut='RENDU_ETUDIANT', rendu_le=now_dt)
         return Response({'returned_count': updated})
 

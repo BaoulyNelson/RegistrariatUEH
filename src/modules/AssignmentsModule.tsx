@@ -768,7 +768,7 @@ export const AssignmentsModule: React.FC = () => {
     setEditorOpen(true);
   };
 
-  const handleSaveEditor = (e: React.FormEvent) => {
+  const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
     const baremeNum = Number(formBareme);
     if (!Number.isFinite(baremeNum) || baremeNum < 10 || baremeNum > 100) {
@@ -781,7 +781,7 @@ export const AssignmentsModule: React.FC = () => {
     }
 
     if (editingAssignmentId) {
-      const res = updateAssignment({
+      const res = await updateAssignment({
         assignmentId: editingAssignmentId,
         titre: formTitle,
         theme: formTheme,
@@ -797,7 +797,7 @@ export const AssignmentsModule: React.FC = () => {
       });
       if (res.ok) setEditorOpen(false);
     } else {
-      const res = createAssignment({
+      const res = await createAssignment({
         courseId: formCourseId,
         titre: formTitle,
         theme: formTheme,
@@ -818,9 +818,9 @@ export const AssignmentsModule: React.FC = () => {
     }
   };
 
-  const handleStudentTurnIn = () => {
+  const handleStudentTurnIn = async () => {
     if (!selectedAssignment || !me) return;
-    const res = submitAssignment({
+    const res = await submitAssignment({
       assignmentId: selectedAssignment.id,
       studentId: me.id,
       contenuReponse: draftResponseText,
@@ -835,9 +835,9 @@ export const AssignmentsModule: React.FC = () => {
     }
   };
 
-  const handleStudentUnsubmit = () => {
+  const handleStudentUnsubmit = async () => {
     if (!selectedAssignment || !me) return;
-    const res = unsubmitAssignment(selectedAssignment.id, me.id);
+    const res = await unsubmitAssignment(selectedAssignment.id, me.id);
     if (!res.ok) {
       pushToast({
         titre: 'Action impossible',
@@ -862,7 +862,7 @@ export const AssignmentsModule: React.FC = () => {
     setGradingNoteInput(String(Math.min(maxAllowed, Math.round(sum * 10) / 10)));
   };
 
-  const handleProfessorGrade = (returnToStudent: boolean) => {
+  const handleProfessorGrade = async (returnToStudent: boolean) => {
     if (!selectedAssignment || !activeRosterItem?.sub) {
       pushToast({
         titre: 'Aucune copie déposée',
@@ -888,7 +888,7 @@ export const AssignmentsModule: React.FC = () => {
       });
       return;
     }
-    gradeAssignmentSubmission({
+    await gradeAssignmentSubmission({
       submissionId: activeRosterItem.sub.id,
       note: parsed.value,
       commentaireProf: gradingCommentInput,
@@ -898,10 +898,10 @@ export const AssignmentsModule: React.FC = () => {
     });
   };
 
-  const handlePostClassComment = (e: React.FormEvent) => {
+  const handlePostClassComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAssignment || !classCommentText.trim()) return;
-    const res = addAssignmentComment({
+    const res = await addAssignmentComment({
       assignmentId: selectedAssignment.id,
       scope: 'CLASSE',
       contenu: classCommentText,
@@ -909,10 +909,10 @@ export const AssignmentsModule: React.FC = () => {
     if (res.ok) setClassCommentText('');
   };
 
-  const handlePostPrivateComment = (e: React.FormEvent, targetStudentId: string) => {
+  const handlePostPrivateComment = async (e: React.FormEvent, targetStudentId: string) => {
     e.preventDefault();
     if (!selectedAssignment || !privateCommentText.trim()) return;
-    const res = addAssignmentComment({
+    const res = await addAssignmentComment({
       assignmentId: selectedAssignment.id,
       scope: 'PRIVE',
       studentId: targetStudentId,

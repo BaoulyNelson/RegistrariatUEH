@@ -1944,8 +1944,8 @@ export const ImportsExportsModule: React.FC = () => {
                             canImport ? (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const created = importAdmissionAsStudent(adm.id);
+                                onClick={async () => {
+                                  const created = await importAdmissionAsStudent(adm.id);
                                   if (created) setSelectedStudentIdForDrawer(created.id);
                                 }}
                                 className="inline-flex items-center gap-1 rounded-md bg-[#0E9F6E] px-3 py-1.5 font-semibold text-white hover:opacity-90"
@@ -2019,8 +2019,8 @@ export const ImportsExportsModule: React.FC = () => {
                   <button
                     type="button"
                     disabled={parsedStudents.every((r) => !r.valide)}
-                    onClick={() => {
-                      bulkImportStudents(parsedStudents);
+                    onClick={async () => {
+                      await bulkImportStudents(parsedStudents);
                       setParsedStudents([]);
                     }}
                     className="rounded-lg bg-[#0E9F6E] px-4 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-40"
@@ -2109,8 +2109,8 @@ export const ImportsExportsModule: React.FC = () => {
                   <button
                     type="button"
                     disabled={parsedCourses.every((r) => !r.valide)}
-                    onClick={() => {
-                      bulkImportCourses(parsedCourses);
+                    onClick={async () => {
+                      await bulkImportCourses(parsedCourses);
                       setParsedCourses([]);
                     }}
                     className="rounded-lg bg-[#0E9F6E] px-4 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-40"
@@ -2199,8 +2199,8 @@ export const ImportsExportsModule: React.FC = () => {
                   <button
                     type="button"
                     disabled={parsedTimetables.every((r) => !r.valide)}
-                    onClick={() => {
-                      bulkImportTimetables(parsedTimetables);
+                    onClick={async () => {
+                      await bulkImportTimetables(parsedTimetables);
                       setParsedTimetables([]);
                     }}
                     className="rounded-lg bg-[#0E9F6E] px-4 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-40"

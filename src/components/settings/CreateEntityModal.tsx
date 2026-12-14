@@ -64,7 +64,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
     }
   }, [open]);
 
-  const handleCreateEntitySubmit = (e: React.FormEvent) => {
+  const handleCreateEntitySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError('');
     const normalizedCode = newCode
@@ -83,7 +83,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
       );
       return;
     }
-    const res = createEntity({
+    const res = await createEntity({
       code: normalizedCode,
       sigle: newSigle.trim() || normalizedCode,
       nomComplet: newNomComplet.trim(),

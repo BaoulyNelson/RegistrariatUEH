@@ -17,6 +17,32 @@ class CanManageUsers(BasePermission):
         )
 
 
+class RolePermissionAccess(BasePermission):
+    """Lecture autorisée à tout utilisateur connecté (matrice RBAC UI), modification réservée à ADMIN."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (user and user.is_authenticated and getattr(user, 'actif', True)):
+            return False
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return True
+        return getattr(user, 'role', None) == 'ADMIN'
+
+
+class UserDirectoryAccessPermission(BasePermission):
+    """ADMIN a le contrôle complet; les rôles de gouvernance peuvent consulter leurs périmètres."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (user and user.is_authenticated and getattr(user, 'actif', True)):
+            return False
+        if getattr(user, 'role', None) == 'ADMIN':
+            return True
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return getattr(user, 'role', None) in {'REGISTRAIRE_CENTRAL', 'DOYEN', 'SECRETARIAT', 'AUDITEUR'}
+        return False
+
+
 class CanInviteUsers(BasePermission):
     def has_permission(self, request, view):
         user = request.user

@@ -88,7 +88,7 @@ class BookLoanViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def return_loan(self, request, pk=None):
-        if request.user.role not in REGISTRARIAT_ROLES:
+        if request.user.role not in (*REGISTRARIAT_ROLES, 'PROFESSEUR'):
             return Response({'detail': 'Retour géré par le registrariat / bibliothèque.'}, status=status.HTTP_403_FORBIDDEN)
         with transaction.atomic():
             loan = BookLoan.objects.select_for_update().select_related('resource').get(pk=pk)
@@ -100,6 +100,7 @@ class BookLoanViewSet(viewsets.ModelViewSet):
 
             loan.resource.exemplaires_disponibles = F('exemplaires_disponibles') + 1
             loan.resource.save(update_fields=['exemplaires_disponibles'])
+            loan.resource.refresh_from_db()
         return Response(BookLoanSerializer(loan).data)
 
 
@@ -142,6 +143,28 @@ class AcademicArticleViewSet(viewsets.ModelViewSet):
             entity_id=article.entity_id,
             module='articles',
             action='Publication article académique',
+            cible=article.titre,
+            niveau='INFO',
+        )
+        return Response(AcademicArticleSerializer(article).data)
+
+    @action(detail=True, methods=['post'])
+    def toggle_status(self, request, pk=None):
+        article = self.get_object()
+        can_publish = (
+            request.user.role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'DOYEN')
+            or getattr(request.user, 'role_editorial', 'LECTEUR') == 'EDITEUR'
+        )
+        if not can_publish:
+            return Response({'detail': 'Publication réservée aux éditeurs, doyens ou registraire central.'}, status=status.HTTP_403_FORBIDDEN)
+        article.statut = 'BROUILLON' if article.statut == 'PUBLIE' else 'PUBLIE'
+        article.save(update_fields=['statut'])
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=article.entity_id,
+            module='articles',
+            action=f'Changement statut article ({article.statut})',
             cible=article.titre,
             niveau='INFO',
         )

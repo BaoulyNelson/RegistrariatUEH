@@ -33,6 +33,8 @@ from .permissions import (
     CENTRAL_ROLES,
     CanInviteUsers,
     CanManageUsers,
+    RolePermissionAccess,
+    UserDirectoryAccessPermission,
     validate_invite_authority,
 )
 from .serializers import (
@@ -45,6 +47,7 @@ from .serializers import (
     LoginSerializer,
     ResendVerificationSerializer,
     RolePermissionMatrixSerializer,
+    SelfProfileUpdateSerializer,
     TwoFactorSerializer,
     UserAccountSerializer,
     UserInvitationSerializer,
@@ -377,10 +380,34 @@ class MeProfileView(APIView):
         return Response(UserAccountSerializer(request.user).data)
 
     def patch(self, request):
-        serializer = UserAccountSerializer(request.user, data=request.data, partial=True)
+        serializer = SelfProfileUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(serializer.data)
+        return Response(UserAccountSerializer(request.user).data)
+
+    def delete(self, request):
+        user = request.user
+        if user.is_superuser:
+            return Response(
+                {'detail': 'Le compte superutilisateur principal ne peut pas être supprimé via ce profil.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        user_email = user.email
+        user_name = user.nom_complet
+        user_role = user.role
+        user_entity = user.entity_id
+        user.actif = False
+        user.save(update_fields=['actif'])
+        AuditLog.objects.create(
+            utilisateur=user_name,
+            role=user_role,
+            entity_id=user_entity,
+            module='profile',
+            action='Clôture volontaire du compte utilisateur',
+            cible=user_email,
+            niveau='CRITIQUE',
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class VerifyInvitationView(APIView):
@@ -645,14 +672,131 @@ class UserInvitationViewSet(viewsets.ViewSet):
 class UserAccountViewSet(viewsets.ModelViewSet):
     queryset = UserAccount.objects.all()
     serializer_class = UserAccountSerializer
-    permission_classes = [CanManageUsers]
+    permission_classes = [UserDirectoryAccessPermission]
+    filterset_fields = ['role', 'entity_id', 'actif', 'role_editorial']
+    search_fields = ['nom_complet', 'email', 'username']
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = super().get_queryset()
+        if user.role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR') or user.entity_id == 'DREG':
+            return qs
+        return qs.filter(entity_id=user.entity_id)
+
+    def create(self, request, *args, **kwargs):
+        data = request.data.copy()
+        email = (data.get('email') or '').strip().lower()
+        if email and not data.get('username'):
+            data['username'] = email
+        serializer = self.get_serializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        raw_password = serializer.validated_data.pop('password', None)
+        user = UserAccount(**serializer.validated_data)
+        user.email = (user.email or '').strip().lower()
+        user.username = user.username or user.email
+        if raw_password:
+            _validate_strong_password(raw_password, user=user)
+            user.set_password(raw_password)
+        else:
+            user.set_password(secrets.token_urlsafe(16))
+            user.doit_changer_mot_de_passe = True
+        user.save()
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action=f'Création compte utilisateur ({user.role})',
+            cible=user.email,
+            niveau='SENSIBLE',
+        )
+        return Response(UserAccountSerializer(user).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def toggle_active(self, request, pk=None):
+        user = self.get_object()
+        if user.is_superuser and user.id == request.user.id:
+            return Response({'detail': 'Impossible de désactiver son propre compte superadministrateur.'}, status=status.HTTP_400_BAD_REQUEST)
+        user.actif = not user.actif
+        user.save(update_fields=['actif'])
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action='Activation compte' if user.actif else 'Désactivation compte',
+            cible=user.email,
+            niveau='SENSIBLE',
+        )
+        return Response(UserAccountSerializer(user).data)
+
+    @action(detail=True, methods=['post'])
+    def toggle_force_password_change(self, request, pk=None):
+        user = self.get_object()
+        user.doit_changer_mot_de_passe = not user.doit_changer_mot_de_passe
+        user.save(update_fields=['doit_changer_mot_de_passe'])
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action='Toggle changement MDP 1re connexion',
+            cible=user.email,
+            apres=str(user.doit_changer_mot_de_passe),
+            niveau='SENSIBLE',
+        )
+        return Response(UserAccountSerializer(user).data)
+
+    @action(detail=True, methods=['post'])
+    def update_editorial_role(self, request, pk=None):
+        user = self.get_object()
+        editorial = request.data.get('role_editorial')
+        if editorial not in ('LECTEUR', 'AUTEUR', 'EDITEUR'):
+            return Response({'detail': 'Rôle éditorial invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        old_val = user.role_editorial
+        user.role_editorial = editorial
+        user.save(update_fields=['role_editorial'])
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id=user.entity_id,
+            module='users',
+            action='Mise à jour droit éditorial Articles',
+            cible=user.email,
+            avant=old_val,
+            apres=editorial,
+            niveau='SENSIBLE',
+        )
+        return Response(UserAccountSerializer(user).data)
 
 
 class RolePermissionMatrixViewSet(viewsets.ModelViewSet):
     queryset = RolePermissionMatrix.objects.all()
     serializer_class = RolePermissionMatrixSerializer
-    permission_classes = [CanManageUsers]
+    permission_classes = [RolePermissionAccess]
     lookup_field = 'role'
+
+    def update(self, request, *args, **kwargs):
+        role_code = kwargs.get('role')
+        obj, created = RolePermissionMatrix.objects.get_or_create(
+            role=role_code,
+            defaults={'modules': request.data.get('modules', [])},
+        )
+        if not created:
+            serializer = self.get_serializer(obj, data={'role': role_code, 'modules': request.data.get('modules', [])}, partial=bool(kwargs.get('partial')))
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        AuditLog.objects.create(
+            utilisateur=request.user.nom_complet,
+            role=request.user.role,
+            entity_id='DREG',
+            module='permissions',
+            action='Mise à jour matrice RBAC',
+            cible=role_code,
+            apres=', '.join(obj.modules or []),
+            niveau='CRITIQUE',
+        )
+        return Response(RolePermissionMatrixSerializer(obj).data)
 
 
 def _issue_email_verification_token(user: UserAccount) -> tuple[EmailVerificationToken, str, bool]:

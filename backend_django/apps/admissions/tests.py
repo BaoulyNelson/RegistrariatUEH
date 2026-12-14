@@ -67,10 +67,11 @@ class AdmissionsWorkflowAPITests(APITestCase):
         self.program_famv = Program.objects.create(
             id='PRG-FAMV-AGRO',
             entity=self.famv,
+            departement='Agronomie',
             code='AGRO-L1',
             nom='Agronomie',
+            type='PROPEDEUTIQUE',
             niveau='Propédeutique',
-            systeme='COHORTE',
         )
         self.admin_user = User.objects.create_superuser(
             username='admin',
@@ -558,7 +559,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
 
         # Clôture du parcours FASCH -> débloque examen et immatriculation INAGHEI
         r_close = self.client.post(
-            f'/api/students/{fasch_student_id}/update_status/',
+            f'/api/etudiants/students/{fasch_student_id}/update_status/',
             {'statut': 'DOSSIER_FERME', 'motif': 'Clôture réglementaire UEH'},
             format='json',
         )
@@ -594,26 +595,29 @@ class AdmissionsWorkflowAPITests(APITestCase):
         program_fla = Program.objects.create(
             id='PRG-FLA-LING',
             entity=self.fla,
+            departement='Linguistique',
             code='LING-L1',
             nom='Linguistique',
+            type='PROPEDEUTIQUE',
             niveau='Propédeutique',
-            systeme='CREDIT',
         )
         program_fasch = Program.objects.create(
             id='PRG-FASCH-SOC2',
             entity=self.fasch,
+            departement='Sociologie',
             code='SOC-L1',
             nom='Sociologie',
+            type='PROPEDEUTIQUE',
             niveau='Propédeutique',
-            systeme='CREDIT',
         )
         program_inaghei = Program.objects.create(
             id='PRG-INAGHEI-GES2',
             entity=inaghei,
+            departement='Gestion',
             code='GES-L1',
             nom='Sciences de la Gestion',
+            type='PROPEDEUTIQUE',
             niveau='Propédeutique',
-            systeme='CREDIT',
         )
         profile = self._create_complete_profile(
             email='multi.entite@gmail.com',
@@ -708,7 +712,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
         # Clôture de 2 parcours sur 3 -> toujours bloqué tant que le 3e reste actif
         for sid in created_students[:2]:
             r_c = self.client.post(
-                f'/api/students/{sid}/update_status/',
+                f'/api/etudiants/students/{sid}/update_status/',
                 {'statut': 'DOSSIER_FERME', 'motif': 'Clôture entité'},
                 format='json',
             )
@@ -723,7 +727,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
 
         # Clôture du 3e parcours -> déblocage effectif pour 2026-2027 INAGHEI
         r_c3 = self.client.post(
-            f'/api/students/{created_students[2]}/update_status/',
+            f'/api/etudiants/students/{created_students[2]}/update_status/',
             {'statut': 'DOSSIER_FERME', 'motif': 'Clôture finale'},
             format='json',
         )
@@ -747,7 +751,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
 
         # 3. Même après clôture de FAMV (2025-2026), une seconde immatriculation à FAMV sur la même campagne 2025-2026 est bloquée
         r_dup_same_ent_same_camp = self.client.post(
-            '/api/students/',
+            '/api/etudiants/students/',
             {
                 'id': 'STU-DUP-FAMV-2025',
                 'code_etudiant': 'UEH-2025-FAMV-99999',
@@ -912,7 +916,7 @@ class AdmissionsWorkflowAPITests(APITestCase):
 
         # Clôture de l'année propédeutique non validée
         r_close = self.client.post(
-            f'/api/students/{stu1_id}/update_status/',
+            f'/api/etudiants/students/{stu1_id}/update_status/',
             {'statut': 'DOSSIER_FERME', 'motif': 'Année propédeutique non validée'},
             format='json',
         )

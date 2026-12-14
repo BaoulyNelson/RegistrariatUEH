@@ -30,6 +30,8 @@ class PaymentAccessPermission(BasePermission):
             return False
         if request.method in SAFE_METHODS:
             return user.role != 'PROFESSEUR'
+        if getattr(view, 'action', None) == 'digital_pay' and user.role == 'ETUDIANT':
+            return bool(user.linked_student_id)
         return user.role in REGISTRARIAT_ROLES
 
     def has_object_permission(self, request, view, obj):

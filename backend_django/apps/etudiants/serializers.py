@@ -6,6 +6,10 @@ class StudentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Student
         fields = '__all__'
+        extra_kwargs = {
+            'id': {'required': False},
+            'code_etudiant': {'required': False},
+        }
 
 
 class EnrollmentSerializer(serializers.ModelSerializer):
@@ -19,9 +23,11 @@ class AcademicMovementSerializer(serializers.ModelSerializer):
     class Meta:
         model = AcademicMovement
         fields = '__all__'
+        extra_kwargs = {'id': {'required': False}}
 
 
 class AdmissionImportRecordSerializer(serializers.ModelSerializer):
     class Meta:
         model = AdmissionImportRecord
         fields = '__all__'
+        extra_kwargs = {'id': {'required': False}}

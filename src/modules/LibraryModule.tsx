@@ -182,9 +182,9 @@ export const LibraryModule: React.FC = () => {
     setAddOpen(true);
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addLibraryResource({
+    const res = await addLibraryResource({
       entityId: resEntity,
       type: resType,
       titre: resTitle,
@@ -217,10 +217,10 @@ export const LibraryModule: React.FC = () => {
     setBorrowStudentId(candidates[0]?.id || '');
   };
 
-  const handleStaffBorrowSubmit = (e: React.FormEvent) => {
+  const handleStaffBorrowSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!borrowTarget || !borrowStudentId) return;
-    const res = borrowLibraryResource(borrowTarget.id, borrowStudentId);
+    const res = await borrowLibraryResource(borrowTarget.id, borrowStudentId);
     if (res.ok) {
       setBorrowTarget(null);
     }

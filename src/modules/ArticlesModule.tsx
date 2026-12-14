@@ -137,9 +137,9 @@ export const ArticlesModule: React.FC = () => {
     setWriteOpen(true);
   };
 
-  const handleCreateArticle = (e: React.FormEvent) => {
+  const handleCreateArticle = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = createAcademicArticle({
+    const res = await createAcademicArticle({
       entityId: artEntity,
       titre: artTitle,
       categorie: artCategory,
@@ -152,10 +152,10 @@ export const ArticlesModule: React.FC = () => {
     }
   };
 
-  const handleCommentSubmit = (e: React.FormEvent) => {
+  const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedArticle || !commentText.trim()) return;
-    const res = addArticleComment(selectedArticle.id, commentText);
+    const res = await addArticleComment(selectedArticle.id, commentText);
     if (res.ok) {
       setCommentText('');
     }

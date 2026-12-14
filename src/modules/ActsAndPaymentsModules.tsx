@@ -126,8 +126,8 @@ export const ActsGeneratorModule: React.FC = () => {
             {canIssueAct && (
               <button
                 type="button"
-                onClick={() => {
-                  const act = issueAcademicAct({
+                onClick={async () => {
+                  const act = await issueAcademicAct({
                     studentId: student.id,
                     type: actType,
                     periodId: contextData.per.id,
@@ -832,8 +832,8 @@ export const PaymentsModule: React.FC = () => {
                           {canMutateFinance && (
                             <button
                               type="button"
-                              onClick={() => {
-                                const res = validateStudentPayment(student.id);
+                              onClick={async () => {
+                                const res = await validateStudentPayment(student.id);
                                 if (!res.ok) {
                                   pushToast({
                                     titre: 'Ordre obligatoire (Note 5)',
@@ -916,10 +916,10 @@ export const PaymentsModule: React.FC = () => {
                 </div>
               ) : (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     setDigitalError('');
-                    const res = processDigitalPayment({
+                    const res = await processDigitalPayment({
                       studentId: target.id,
                       modePaiement: digitalChannel,
                       numeroTelephone: digitalPhone,
