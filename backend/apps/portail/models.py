@@ -184,3 +184,30 @@ class AppNotification(models.Model):
     class Meta:
         db_table = 'gp7_notifications'
         ordering = ['-date']
+
+
+class ContactMessage(models.Model):
+    STATUS_CHOICES = [
+        ('NOUVEAU', 'Nouveau'),
+        ('EN_COURS', 'En cours'),
+        ('TRAITE', 'Traité'),
+    ]
+
+    id = models.CharField(max_length=40, primary_key=True)
+    nom = models.CharField(max_length=160)
+    email = models.EmailField()
+    destinataire = models.CharField(max_length=40, default='DREG')
+    sujet = models.CharField(max_length=255)
+    message = models.TextField()
+    statut = models.CharField(max_length=20, choices=STATUS_CHOICES, default='NOUVEAU')
+    traite_par = models.CharField(max_length=160, blank=True, default='')
+    email_envoye = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'gp7_contact_messages'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'[{self.destinataire}] {self.sujet} ({self.email})'
+

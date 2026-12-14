@@ -32,12 +32,17 @@ import {
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
 import {
+  IS_BACKEND_API_MODE,
+  PublicActVerificationResult,
+  verifyPublicActViaApi,
+} from '../../services/apiClient';
+import {
   getAdmissionOptionsForEntity,
   getAdmissionSubjectsForEntity,
 } from '../../data/admissionRefData';
 import { computeMention } from '../../services/rulesEngine';
 import { getLandingCopy } from '../../i18n/landingTranslations';
-import { AcademicDecision, EntityCode, UserRole } from '../../types/academic';
+import { AcademicDecision, EntityCode } from '../../types/academic';
 import { OfficialSealSvg, QrCodeSvg } from '../ui/OfficialGraphics';
 
 const FEATURE_ICONS = [
@@ -98,14 +103,29 @@ export const LandingInteractiveSections: React.FC = () => {
     isAuthenticated,
     openLoginScreen,
     enterWorkspace,
-    quickDemoLogin,
+    publicSampleActs,
+    publicOverviewStats,
     language,
   } = useGP7();
 
   const copy = getLandingCopy(language);
 
+  const entityConfigsList = useMemo(
+    () => Object.values(db.entityConfigs),
+    [db.entityConfigs]
+  );
+
   // Stats calculées en direct depuis la base GP7
   const liveStats = useMemo(() => {
+    if (IS_BACKEND_API_MODE && !isAuthenticated) {
+      return {
+        students: publicOverviewStats?.students ?? 0,
+        courses: publicOverviewStats?.courses ?? 0,
+        acts: publicOverviewStats?.acts ?? 0,
+        entities: publicOverviewStats?.entities || entityConfigsList.length,
+        passRate: publicOverviewStats?.passRate ?? 0,
+      };
+    }
     const totalStudents = db.students.length;
     const activeOrGrad = db.students.filter(
       (s) =>
@@ -114,15 +134,22 @@ export const LandingInteractiveSections: React.FC = () => {
         s.statut === 'DIPLOME'
     ).length;
     const passRate =
-      totalStudents > 0 ? Math.round((activeOrGrad / totalStudents) * 100) : 78;
+      totalStudents > 0 ? Math.round((activeOrGrad / totalStudents) * 100) : 0;
     return {
       students: totalStudents,
       courses: db.courses.length,
       acts: db.acts.length,
-      entities: Object.keys(db.entityConfigs).length,
+      entities: entityConfigsList.length,
       passRate,
     };
-  }, [db.students, db.courses, db.acts, db.entityConfigs]);
+  }, [
+    isAuthenticated,
+    publicOverviewStats,
+    db.students,
+    db.courses,
+    db.acts,
+    entityConfigsList.length,
+  ]);
 
   // Animation des chiffres clés au défilement
   const statsRef = useRef<HTMLElement | null>(null);
@@ -261,18 +288,75 @@ export const LandingInteractiveSections: React.FC = () => {
     copy.simulator.reasons,
   ]);
 
-  // Vérificateur public d'acte académique
-  const sampleActs = useMemo(() => db.acts.slice(0, 3), [db.acts]);
-  const [actInput, setActInput] = useState(
-    () => db.acts[0]?.numeroSerie || 'UEH-DREG-FAMV-2025-00101'
-  );
-  const [searchedActQuery, setSearchedActQuery] = useState(
-    () => db.acts[0]?.numeroSerie || 'UEH-DREG-FAMV-2025-00101'
-  );
+  // Vérificateur public d'acte académique (connecté au registre réel)
+  const sampleActs = useMemo(() => {
+    if (IS_BACKEND_API_MODE && !isAuthenticated) {
+      return publicSampleActs.slice(0, 3);
+    }
+    return db.acts.slice(0, 3).map((a) => ({
+      id: a.id,
+      numeroSerie: a.numeroSerie,
+      codeVerificationQR: a.codeVerificationQR,
+      type: a.type,
+      statut: a.statut,
+      entite: db.entityConfigs[a.entityId]?.sigle || a.entityId,
+      dateEmission: a.dateEmission,
+    }));
+  }, [isAuthenticated, publicSampleActs, db.acts, db.entityConfigs]);
 
-  const verifiedActMatch = useMemo(() => {
+  const [actInput, setActInput] = useState('');
+  const [searchedActQuery, setSearchedActQuery] = useState('');
+  const [verifyingAct, setVerifyingAct] = useState(false);
+  const [verifyActError, setVerifyActError] = useState('');
+  const [apiActResult, setApiActResult] = useState<PublicActVerificationResult | null>(null);
+
+  const runVerifyAct = async (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    setSearchedActQuery(trimmed);
+    setVerifyActError('');
+    if (!trimmed) {
+      setApiActResult(null);
+      return;
+    }
+    if (IS_BACKEND_API_MODE) {
+      setVerifyingAct(true);
+      try {
+        const result = await verifyPublicActViaApi(trimmed);
+        setApiActResult(result);
+      } catch {
+        setVerifyActError(copy.verifyAct.errorText);
+        setApiActResult(null);
+      } finally {
+        setVerifyingAct(false);
+      }
+    }
+  };
+
+  const verifiedActDisplay = useMemo(() => {
     const q = searchedActQuery.trim().toLowerCase();
     if (!q) return null;
+
+    if (IS_BACKEND_API_MODE) {
+      if (!apiActResult) return null;
+      if (!apiActResult.valid && !apiActResult.numeroSerie) {
+        return { found: false as const };
+      }
+      return {
+        found: true as const,
+        statut: apiActResult.statut || 'VALIDE',
+        holderName: apiActResult.etudiant || copy.verifyAct.archivedFallback,
+        studentCode: apiActResult.codeEtudiant || '—',
+        entitySigle: apiActResult.entite || 'UEH',
+        programName: apiActResult.programme || '—',
+        type: apiActResult.type || 'DIPLOME',
+        mention: apiActResult.mention || '',
+        moyenneGenerale: apiActResult.moyenneGenerale,
+        dateEmission: apiActResult.dateEmission || '—',
+        signataire: apiActResult.signataire || 'Direction du Bureau du Registraire (DReg)',
+        qrCode: apiActResult.codeVerificationQR || apiActResult.numeroSerie || searchedActQuery,
+      };
+    }
+
     const act = db.acts.find(
       (a) =>
         a.numeroSerie.toLowerCase() === q ||
@@ -282,10 +366,36 @@ export const LandingInteractiveSections: React.FC = () => {
     const student = db.students.find((s) => s.id === act.studentId);
     const program = db.programs.find((p) => p.id === act.programId);
     const entity = db.entityConfigs[act.entityId];
-    return { found: true as const, act, student, program, entity };
-  }, [db.acts, db.students, db.programs, db.entityConfigs, searchedActQuery]);
+    return {
+      found: true as const,
+      statut: act.statut,
+      holderName: student ? `${student.prenom} ${student.nom}` : copy.verifyAct.archivedFallback,
+      studentCode: student?.codeEtudiant || '—',
+      entitySigle: entity?.sigle || act.entityId,
+      programName: program?.nom || '—',
+      type: act.type,
+      mention: act.mention || '',
+      moyenneGenerale: act.moyenneGenerale ?? null,
+      dateEmission: act.dateEmission,
+      signataire: act.signataire,
+      qrCode: act.codeVerificationQR,
+    };
+  }, [
+    searchedActQuery,
+    apiActResult,
+    db.acts,
+    db.students,
+    db.programs,
+    db.entityConfigs,
+    copy.verifyAct.archivedFallback,
+  ]);
 
   const [selectedAdmissionEntity, setSelectedAdmissionEntity] = useState<EntityCode>('FAMV');
+  const openAdmissionsCount = useMemo(
+    () => entityConfigsList.filter((e) => e.inscriptionAdmissionOuverte !== false).length,
+    [entityConfigsList]
+  );
+  const latestPublishedAct = sampleActs[0] || null;
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -438,40 +548,49 @@ export const LandingInteractiveSections: React.FC = () => {
                 </div>
               </div>
 
-              {/* Carte Fiche Étudiant 360° + Carte Diplôme QR */}
+              {/* Aperçu réel de la base UEH + Registre des actes */}
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12">
                 <div className="rounded-xl border border-[#E3E8EF] bg-white p-3.5 sm:col-span-7 dark:border-slate-800 dark:bg-slate-900/40">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-[#14307A] dark:text-blue-300">
-                      {copy.hero.sampleRecordTitle}
+                      {copy.hero.liveOverviewTitle}
                     </span>
                     <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0E9F6E] dark:bg-emerald-950/60">
-                      {copy.hero.sampleRecordBadge}
+                      {copy.hero.liveOverviewBadge}
                     </span>
                   </div>
                   <div className="mt-2 font-display text-sm font-bold text-[#0F172A] dark:text-white">
-                    Jean-Luc Exemple
+                    {db.platformConfig.nomInstitution}
                   </div>
-                  <div className="font-mono-tabular mt-0.5 text-[11px] text-[#475569] dark:text-slate-400">
-                    UEH-2025-FAMV-00000
+                  <div className="font-mono-tabular mt-0.5 truncate text-[11px] text-[#475569] dark:text-slate-400">
+                    {entityConfigsList.map((e) => e.sigle).join(' · ') || 'DReg UEH'}
                   </div>
                   <div className="mt-3 space-y-1.5 border-t border-[#E3E8EF] pt-2.5 text-[11px] dark:border-slate-800">
-                    <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleEntityLabel}</span>
-                      <span className="font-semibold text-[#0F172A] dark:text-slate-200">
-                        FAMV ({copy.entitiesSection.cohortLabel})
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">
+                        {copy.hero.liveEntitiesLabel}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
+                        {liveStats.entities}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleLevelLabel}</span>
-                      <span className="font-semibold text-[#0F172A] dark:text-slate-200">
-                        {copy.hero.sampleLevelValue}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">
+                        {copy.hero.liveAdmissionsLabel}
                       </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#64748B] dark:text-slate-400">{copy.hero.sampleDecisionLabel}</span>
                       <span className="font-semibold text-[#0E9F6E]">
-                        {copy.hero.sampleDecisionValue}
+                        {copy.hero.liveAdmissionsOpenCount(
+                          openAdmissionsCount,
+                          entityConfigsList.length
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">
+                        {copy.hero.livePeriodsLabel}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
+                        {db.periods.length}
                       </span>
                     </div>
                   </div>
@@ -480,20 +599,36 @@ export const LandingInteractiveSections: React.FC = () => {
                 <div className="flex flex-col justify-between rounded-xl border border-[#C9971C]/40 bg-gradient-to-br from-[#FFFDF7] to-white p-3.5 sm:col-span-5 dark:border-[#C9971C]/30 dark:from-slate-900 dark:to-[#11192C]">
                   <div>
                     <div className="text-[10px] font-bold tracking-wider text-[#9A7010] uppercase dark:text-[#F3D37A]">
-                      {copy.hero.sampleActKicker}
+                      {copy.hero.liveRegistryKicker}
                     </div>
                     <div className="font-serif-official mt-1 text-xs font-bold text-[#0F172A] dark:text-white">
-                      {copy.hero.sampleActTitle}
+                      {copy.hero.liveRegistryTitle}
                     </div>
                     <div className="font-mono-tabular mt-1 truncate text-[10px] text-[#475569] dark:text-slate-400">
-                      UEH-DREG-FAMV-2025-00000
+                      {latestPublishedAct
+                        ? latestPublishedAct.numeroSerie
+                        : copy.hero.liveRegistryEmpty}
                     </div>
                   </div>
                   <div className="mt-3 flex items-end justify-between gap-2">
-                    <QrCodeSvg value="SPECIMEN-DREG-UEH-GP7" size={58} />
-                    <span className="text-[10px] font-semibold text-[#0E9F6E]">
-                      {copy.hero.sampleQrTag}
-                    </span>
+                    {latestPublishedAct ? (
+                      <QrCodeSvg value={latestPublishedAct.codeVerificationQR} size={58} />
+                    ) : (
+                      <OfficialSealSvg className="h-14 w-14" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (latestPublishedAct) {
+                          setActInput(latestPublishedAct.numeroSerie);
+                          void runVerifyAct(latestPublishedAct.numeroSerie);
+                        }
+                        scrollToSection('verifier-acte');
+                      }}
+                      className="text-[10px] font-semibold text-[#0E9F6E] hover:underline"
+                    >
+                      {copy.hero.liveRegistryTag}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -509,20 +644,17 @@ export const LandingInteractiveSections: React.FC = () => {
             {copy.trust.headline}
           </p>
           <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-4 lg:w-auto lg:gap-6">
-            {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
-              const cfg = db.entityConfigs[code];
-              return (
-                <div
-                  key={code}
-                  className="flex items-center justify-center gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 dark:border-slate-800 dark:bg-slate-900/60"
-                >
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-[#14307A] dark:text-blue-400" />
-                  <span className="font-display text-xs font-bold text-[#0F172A] dark:text-white">
-                    {cfg.sigle}
-                  </span>
-                </div>
-              );
-            })}
+            {entityConfigsList.map((cfg) => (
+              <div
+                key={cfg.id}
+                className="flex items-center justify-center gap-2 rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 dark:border-slate-800 dark:bg-slate-900/60"
+              >
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-[#14307A] dark:text-blue-400" />
+                <span className="font-display text-xs font-bold text-[#0F172A] dark:text-white">
+                  {cfg.sigle}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -722,10 +854,14 @@ export const LandingInteractiveSections: React.FC = () => {
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => quickDemoLogin(currentProfile.id as UserRole, true)}
+                  onClick={() => (isAuthenticated ? enterWorkspace() : openLoginScreen('login'))}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
-                  <span>{copy.profiles.testSpacePrefix} {currentProfile.onglet}</span>
+                  <span>
+                    {isAuthenticated
+                      ? copy.nav.enterWorkspace
+                      : `${copy.profiles.accessSpacePrefix} ${currentProfile.onglet}`}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -1001,8 +1137,8 @@ export const LandingInteractiveSections: React.FC = () => {
           </div>
 
           <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
-              const cfg = db.entityConfigs[code];
+            {entityConfigsList.map((cfg) => {
+              const code = cfg.id as EntityCode;
               return (
                 <article
                   key={code}
@@ -1114,8 +1250,8 @@ export const LandingInteractiveSections: React.FC = () => {
                 {copy.entitiesSection.explorerLabel}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {(['FAMV', 'FLA', 'IERAH', 'FASCH'] as EntityCode[]).map((code) => {
-                  const cfg = db.entityConfigs[code];
+                {entityConfigsList.map((cfg) => {
+                  const code = cfg.id as EntityCode;
                   const isOpen = cfg.inscriptionAdmissionOuverte !== false;
                   const shifts = cfg.horairesAdmission || ['AM', 'PM'];
                   const optList = getAdmissionOptionsForEntity(
@@ -1356,43 +1492,39 @@ export const LandingInteractiveSections: React.FC = () => {
                 {copy.verifyAct.subtitle}
               </p>
 
-              <div className="mt-5 space-y-2">
-                <div className="text-xs font-semibold text-[#64748B] dark:text-slate-400">
-                  {copy.verifyAct.examplesLabel}
+              {sampleActs.length > 0 ? (
+                <div className="mt-5 space-y-2">
+                  <div className="text-xs font-semibold text-[#64748B] dark:text-slate-400">
+                    {copy.verifyAct.examplesLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {sampleActs.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => {
+                          setActInput(a.numeroSerie);
+                          void runVerifyAct(a.numeroSerie);
+                        }}
+                        className="font-mono-tabular rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#14307A] hover:border-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-blue-300"
+                      >
+                        {a.numeroSerie}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {sampleActs.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => {
-                        setActInput(a.numeroSerie);
-                        setSearchedActQuery(a.numeroSerie);
-                      }}
-                      className="font-mono-tabular rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#14307A] hover:border-[#14307A] dark:border-slate-700 dark:bg-[#11192C] dark:text-blue-300"
-                    >
-                      {a.numeroSerie}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActInput('UEH-DREG-INCONNU-99999');
-                      setSearchedActQuery('UEH-DREG-INCONNU-99999');
-                    }}
-                    className="font-mono-tabular rounded-lg border border-dashed border-[#CBD5E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#64748B] hover:border-[#C8102E] hover:text-[#C8102E] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-400"
-                  >
-                    {copy.verifyAct.testUnknownBtn}
-                  </button>
-                </div>
-              </div>
+              ) : (
+                <p className="mt-4 text-xs text-[#64748B] dark:text-slate-400">
+                  {copy.verifyAct.noExamplesText}
+                </p>
+              )}
             </div>
 
             <div className="rounded-2xl border border-[#E3E8EF] bg-white p-6 shadow-sm lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  setSearchedActQuery(actInput);
+                  void runVerifyAct(actInput);
                 }}
                 className="flex flex-col gap-2.5 sm:flex-row"
               >
@@ -1412,7 +1544,8 @@ export const LandingInteractiveSections: React.FC = () => {
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                  disabled={verifyingAct}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <ShieldAlert className="h-4 w-4" />
                   <span>{copy.verifyAct.submitBtn}</span>
@@ -1420,11 +1553,19 @@ export const LandingInteractiveSections: React.FC = () => {
               </form>
 
               <div aria-live="polite" className="mt-5">
-                {!verifiedActMatch ? (
+                {verifyingAct ? (
+                  <p className="text-xs font-medium text-[#14307A] dark:text-blue-300">
+                    {copy.verifyAct.loadingText}
+                  </p>
+                ) : verifyActError ? (
+                  <div className="rounded-xl border border-[#C8102E]/30 bg-red-50 p-4 text-xs text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                    {verifyActError}
+                  </div>
+                ) : !verifiedActDisplay ? (
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
                     {copy.verifyAct.emptyPrompt}
                   </p>
-                ) : !verifiedActMatch.found ? (
+                ) : !verifiedActDisplay.found ? (
                   <div className="rounded-xl border border-[#C8102E]/30 bg-red-50 p-4 text-xs text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
                     <div className="flex items-center gap-2 font-bold">
                       <XCircle className="h-4 w-4 shrink-0" />
@@ -1435,7 +1576,7 @@ export const LandingInteractiveSections: React.FC = () => {
                 ) : (
                   <div
                     className={`rounded-xl border p-4 ${
-                      verifiedActMatch.act.statut === 'VALIDE'
+                      verifiedActDisplay.statut === 'VALIDE'
                         ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/60 dark:bg-emerald-950/25'
                         : 'border-[#C8102E]/40 bg-red-50 dark:border-rose-800 dark:bg-rose-950/40'
                     }`}
@@ -1443,13 +1584,13 @@ export const LandingInteractiveSections: React.FC = () => {
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          {verifiedActMatch.act.statut === 'VALIDE' ? (
+                          {verifiedActDisplay.statut === 'VALIDE' ? (
                             <CheckCircle2 className="h-5 w-5 text-[#0E9F6E]" />
                           ) : (
                             <XCircle className="h-5 w-5 text-[#C8102E]" />
                           )}
                           <span className="font-display text-sm font-extrabold text-[#0F172A] dark:text-white">
-                            {verifiedActMatch.act.statut === 'VALIDE'
+                            {verifiedActDisplay.statut === 'VALIDE'
                               ? copy.verifyAct.validTitle
                               : copy.verifyAct.revokedTitle}
                           </span>
@@ -1461,9 +1602,7 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.holderLabel}
                             </dt>
                             <dd className="font-bold text-[#0F172A] dark:text-white">
-                              {verifiedActMatch.student
-                                ? `${verifiedActMatch.student.prenom} ${verifiedActMatch.student.nom}`
-                                : copy.verifyAct.archivedFallback}
+                              {verifiedActDisplay.holderName}
                             </dd>
                           </div>
                           <div>
@@ -1471,7 +1610,7 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.studentCodeLabel}
                             </dt>
                             <dd className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
-                              {verifiedActMatch.student?.codeEtudiant || '—'}
+                              {verifiedActDisplay.studentCode}
                             </dd>
                           </div>
                           <div>
@@ -1479,7 +1618,7 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.entityProgramLabel}
                             </dt>
                             <dd className="font-semibold text-[#0F172A] dark:text-slate-200">
-                              {verifiedActMatch.entity?.sigle} · {verifiedActMatch.program?.nom || '—'}
+                              {verifiedActDisplay.entitySigle} · {verifiedActDisplay.programName}
                             </dd>
                           </div>
                           <div>
@@ -1487,14 +1626,12 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.natureMentionLabel}
                             </dt>
                             <dd className="font-semibold text-[#0F172A] dark:text-slate-200">
-                              {verifiedActMatch.act.type === 'DIPLOME'
+                              {verifiedActDisplay.type === 'DIPLOME'
                                 ? copy.verifyAct.diplomaLabel
-                                : verifiedActMatch.act.type === 'ATTESTATION_REUSSITE'
+                                : verifiedActDisplay.type === 'ATTESTATION_REUSSITE'
                                   ? copy.verifyAct.attestationLabel
                                   : copy.verifyAct.transcriptLabel}{' '}
-                              {verifiedActMatch.act.mention
-                                ? `(${verifiedActMatch.act.mention})`
-                                : ''}
+                              {verifiedActDisplay.mention ? `(${verifiedActDisplay.mention})` : ''}
                             </dd>
                           </div>
                           <div>
@@ -1502,7 +1639,7 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.issueDateLabel}
                             </dt>
                             <dd className="font-mono-tabular text-[#0F172A] dark:text-slate-200">
-                              {verifiedActMatch.act.dateEmission}
+                              {verifiedActDisplay.dateEmission}
                             </dd>
                           </div>
                           <div>
@@ -1510,16 +1647,27 @@ export const LandingInteractiveSections: React.FC = () => {
                               {copy.verifyAct.signatoryLabel}
                             </dt>
                             <dd className="text-[#0F172A] dark:text-slate-200">
-                              {verifiedActMatch.act.signataire}
+                              {verifiedActDisplay.signataire}
                             </dd>
                           </div>
+                          {verifiedActDisplay.moyenneGenerale !== null &&
+                            verifiedActDisplay.moyenneGenerale !== undefined && (
+                              <div>
+                                <dt className="text-[#64748B] dark:text-slate-400">
+                                  {copy.verifyAct.avgLabel}
+                                </dt>
+                                <dd className="font-mono-tabular font-semibold text-[#0F172A] dark:text-slate-200">
+                                  {Number(verifiedActDisplay.moyenneGenerale).toFixed(2)} / 100
+                                </dd>
+                              </div>
+                            )}
                         </dl>
                       </div>
 
                       <div className="shrink-0 text-center">
-                        <QrCodeSvg value={verifiedActMatch.act.codeVerificationQR} size={76} />
+                        <QrCodeSvg value={verifiedActDisplay.qrCode} size={76} />
                         <div className="font-mono-tabular mt-1 text-[10px] text-[#64748B] dark:text-slate-400">
-                          {verifiedActMatch.act.codeVerificationQR}
+                          {verifiedActDisplay.qrCode}
                         </div>
                       </div>
                     </div>

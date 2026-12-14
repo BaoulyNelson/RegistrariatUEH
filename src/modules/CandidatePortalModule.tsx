@@ -138,7 +138,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
     const prefilledNom =
       currentUser.nom?.trim() || (parts.length > 1 ? parts.slice(1).join(' ') : '');
     return {
-      id: `CAND-${Date.now()}`,
+      id: `CAND-TMP-${Date.now()}`,
       userId: currentUser.id,
       nom: prefilledNom,
       prenom: prefilledPrenom,
@@ -170,6 +170,7 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const [profileStep, setProfileStep] = useState(0);
   // Si au moins 1 inscription est soumise, Mon Profil s'ouvre d'abord sur le Récapitulatif
   const [editingProfile, setEditingProfile] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [activeIdField, setActiveIdField] = useState<'nif' | 'ninu' | null>(null);
 
   useEffect(() => {
@@ -406,19 +407,26 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
   const showProfileRecap = myApps.length >= 1 && !editingProfile;
 
   const handleSaveProfile = async (): Promise<AdmissionCandidateProfile | null> => {
-    const res = await upsertAdmissionProfile(profileForm);
-    if (res.ok && res.profile) {
-      if (myApps.length >= 1) {
-        setEditingProfile(false);
+    if (isSavingProfile) return null;
+    setIsSavingProfile(true);
+    try {
+      const res = await upsertAdmissionProfile(profileForm);
+      if (res.ok && res.profile) {
+        setProfileForm(JSON.parse(JSON.stringify(res.profile)));
+        if (myApps.length >= 1) {
+          setEditingProfile(false);
+        }
+        return res.profile;
       }
-      return res.profile;
+      pushToast({
+        titre: copy.toasts.incompleteTitle,
+        message: res.message,
+        type: 'ERREUR',
+      });
+      return null;
+    } finally {
+      setIsSavingProfile(false);
     }
-    pushToast({
-      titre: copy.toasts.incompleteTitle,
-      message: res.message,
-      type: 'ERREUR',
-    });
-    return null;
   };
 
   const handleUploadDoc = (
@@ -1684,10 +1692,11 @@ export const CandidatePortalModule: React.FC<{ activeSection: ModuleId }> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={isSavingProfile}
                     onClick={() => {
                       void handleSaveProfile();
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-50 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <Save className="h-3.5 w-3.5" />
                     {copy.profile.saveProfileBtn}

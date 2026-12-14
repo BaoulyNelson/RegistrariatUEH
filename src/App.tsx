@@ -56,6 +56,7 @@ import { EmptyState } from './components/ui/CommonUI';
 import { LandingPage } from './components/public/LandingPage';
 import { LoginScreen } from './components/public/LoginScreen';
 import { CandidatePortalModule } from './modules/CandidatePortalModule';
+import { OfficialSealSvg } from './components/ui/OfficialGraphics';
 
 const RESTRICTED_COPY: Record<
   AppLanguage,
@@ -192,6 +193,7 @@ const ModuleRouter: React.FC = () => {
 const RootRouter: React.FC = () => {
   const {
     isAuthenticated,
+    isAuthBootstrapping,
     publicView,
     activeInviteToken,
     activeEmailVerifyToken,
@@ -211,6 +213,17 @@ const RootRouter: React.FC = () => {
 
   if (activeInviteToken || activeEmailVerifyToken) {
     return <LoginScreen />;
+  }
+
+  if (isAuthBootstrapping) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F8FB] px-4 dark:bg-[#0B1120]">
+        <OfficialSealSvg className="h-14 w-14 animate-pulse" />
+        <p className="mt-4 text-xs font-semibold tracking-wide text-[#475569] dark:text-slate-300">
+          Restauration sécurisée de votre session…
+        </p>
+      </div>
+    );
   }
 
   if (publicView === 'login' && !isAuthenticated) {

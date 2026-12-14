@@ -18,6 +18,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useGP7 } from '../../services/gp7Store';
+import { IS_BACKEND_API_MODE } from '../../services/apiClient';
 import { getLoginCopy } from '../../i18n/loginTranslations';
 import { EntityCode, ScopeEntity, UserAccount, UserRole } from '../../types/academic';
 import { LanguageSelector } from '../ui/LanguageSelector';
@@ -881,9 +882,11 @@ export const LoginScreen: React.FC = () => {
                     />
                   </svg>
                   <span>{copy.continueWithGoogle}</span>
-                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                    {copy.simulationTag}
-                  </span>
+                  {!IS_BACKEND_API_MODE && (
+                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
+                      {copy.simulationTag}
+                    </span>
+                  )}
                 </button>
 
                 <div className="mt-4 space-y-1.5 border-t border-[#E3E8EF] pt-4 text-center text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
@@ -891,12 +894,14 @@ export const LoginScreen: React.FC = () => {
                     <ShieldCheck className="h-3.5 w-3.5 text-[#0E9F6E]" />
                     <span>{copy.secureConnectionNote}</span>
                   </div>
-                  <div>
-                    {copy.firstLoginTestHint}{' '}
-                    <span className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
-                      kevens.celestin@ueh.edu.ht
-                    </span>
-                  </div>
+                  {!IS_BACKEND_API_MODE && (
+                    <div>
+                      {copy.firstLoginTestHint}{' '}
+                      <span className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
+                        kevens.celestin@ueh.edu.ht
+                      </span>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -1785,7 +1790,8 @@ export const LoginScreen: React.FC = () => {
             )}
           </div>
 
-          {/* Cartes « Accès de démonstration » cliquables en 1 clic */}
+          {/* Cartes « Accès de démonstration » uniquement hors mode API backend */}
+          {!IS_BACKEND_API_MODE && (
           <section aria-labelledby="demo-access-title" className="mt-6">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1878,6 +1884,7 @@ export const LoginScreen: React.FC = () => {
               })}
             </div>
           </section>
+          )}
         </div>
 
         <div className="mx-auto mt-8 w-full max-w-xl text-center text-[11px] text-[#64748B] dark:text-slate-400">

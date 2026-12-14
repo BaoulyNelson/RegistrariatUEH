@@ -48,12 +48,15 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
 }
 
 async function refreshAccessToken(): Promise<boolean> {
-  if (!memoryRefreshToken) return false;
   try {
     const res = await fetch(buildUrl('/api/auth/token/refresh/'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh: memoryRefreshToken }),
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'GP7-Web',
+      },
+      body: JSON.stringify(memoryRefreshToken ? { refresh: memoryRefreshToken } : {}),
     });
     if (!res.ok) {
       clearAuthTokens();
@@ -86,21 +89,30 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
 ): Promise<T> {
-  const { skipAuth, headers, ...rest } = options;
+  const { skipAuth, headers, credentials, ...rest } = options;
   const reqHeaders = new Headers(headers || {});
   if (!reqHeaders.has('Content-Type') && !(rest.body instanceof FormData)) {
     reqHeaders.set('Content-Type', 'application/json');
   }
+  reqHeaders.set('X-Requested-With', 'GP7-Web');
   if (!skipAuth && memoryAccessToken) {
     reqHeaders.set('Authorization', `Bearer ${memoryAccessToken}`);
   }
 
-  let res = await fetch(buildUrl(path), { ...rest, headers: reqHeaders });
-  if (res.status === 401 && !skipAuth && memoryRefreshToken) {
+  let res = await fetch(buildUrl(path), {
+    ...rest,
+    credentials: credentials ?? 'include',
+    headers: reqHeaders,
+  });
+  if (res.status === 401 && !skipAuth) {
     const refreshed = await refreshAccessToken();
     if (refreshed && memoryAccessToken) {
-      reqHeaders.set('Authorization', `Bearer ${memoryRefreshToken ? memoryAccessToken : ''}`);
-      res = await fetch(buildUrl(path), { ...rest, headers: reqHeaders });
+      reqHeaders.set('Authorization', `Bearer ${memoryAccessToken}`);
+      res = await fetch(buildUrl(path), {
+        ...rest,
+        credentials: credentials ?? 'include',
+        headers: reqHeaders,
+      });
     }
   }
 
@@ -193,11 +205,15 @@ export interface ApiAuthResponse {
   requiresPasswordChange?: boolean;
 }
 
-export async function loginViaApi(identifier: string, password: string): Promise<ApiAuthResponse> {
+export async function loginViaApi(
+  identifier: string,
+  password: string,
+  remember = true
+): Promise<ApiAuthResponse> {
   const res = await apiRequest<ApiAuthResponse>('/api/auth/login/', {
     method: 'POST',
     skipAuth: true,
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify({ identifier, password, remember }),
   });
   if (res.access) {
     setAuthTokens(res.access, res.refresh || null);
@@ -205,11 +221,15 @@ export async function loginViaApi(identifier: string, password: string): Promise
   return res;
 }
 
-export async function verifyTwoFactorViaApi(userId: string, code: string): Promise<ApiAuthResponse> {
+export async function verifyTwoFactorViaApi(
+  userId: string,
+  code: string,
+  remember = true
+): Promise<ApiAuthResponse> {
   const res = await apiRequest<ApiAuthResponse>('/api/auth/verify-2fa/', {
     method: 'POST',
     skipAuth: true,
-    body: JSON.stringify({ user_id: userId, code }),
+    body: JSON.stringify({ user_id: userId, code, remember }),
   });
   if (res.access) {
     setAuthTokens(res.access, res.refresh || null);
@@ -217,11 +237,15 @@ export async function verifyTwoFactorViaApi(userId: string, code: string): Promi
   return res;
 }
 
-export async function firstLoginPasswordViaApi(userId: string, newPassword: string): Promise<ApiAuthResponse> {
+export async function firstLoginPasswordViaApi(
+  userId: string,
+  newPassword: string,
+  remember = true
+): Promise<ApiAuthResponse> {
   const res = await apiRequest<ApiAuthResponse>('/api/auth/first-login-password/', {
     method: 'POST',
     skipAuth: true,
-    body: JSON.stringify({ user_id: userId, new_password: newPassword }),
+    body: JSON.stringify({ user_id: userId, new_password: newPassword, remember }),
   });
   if (res.access) {
     setAuthTokens(res.access, res.refresh || null);
@@ -234,6 +258,7 @@ export async function googleAuthViaApi(params: {
   googleName?: string;
   fallbackRole?: string;
   fallbackEntity?: string;
+  remember?: boolean;
 }): Promise<ApiAuthResponse> {
   const res = await apiRequest<ApiAuthResponse>('/api/auth/google/', {
     method: 'POST',
@@ -243,12 +268,57 @@ export async function googleAuthViaApi(params: {
       google_name: params.googleName || '',
       fallback_role: params.fallbackRole || 'ETUDIANT',
       fallback_entity: params.fallbackEntity || 'FAMV',
+      remember: params.remember ?? true,
     }),
   });
   if (res.access) {
     setAuthTokens(res.access, res.refresh || null);
   }
   return res;
+}
+
+export async function restoreSessionViaApi(): Promise<ApiAuthResponse | null> {
+  try {
+    const res = await fetch(buildUrl('/api/auth/refresh/'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'GP7-Web',
+      },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) {
+      clearAuthTokens();
+      return null;
+    }
+    const data = (await res.json()) as ApiAuthResponse;
+    if (data.access && data.user) {
+      setAuthTokens(data.access, null);
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutViaApi(): Promise<void> {
+  try {
+    await fetch(buildUrl('/api/auth/logout/'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'GP7-Web',
+      },
+      body: JSON.stringify({}),
+    });
+  } catch {
+    // Ignore network error on logout
+  } finally {
+    clearAuthTokens();
+  }
 }
 
 export interface ApiUserInvitation {
@@ -420,5 +490,166 @@ export async function resendVerificationViaApi(email: string): Promise<{
     method: 'POST',
     skipAuth: true,
     body: JSON.stringify({ email }),
+  });
+}
+
+export interface PublicSampleAct {
+  id: string;
+  numeroSerie: string;
+  codeVerificationQR: string;
+  type: string;
+  entitySigle: string;
+  dateEmission: string;
+}
+
+export interface PublicOverviewResponse {
+  platformConfig: {
+    nomApplication: string;
+    sousTitrePlateforme: string;
+    nomInstitution: string;
+    directionCentrale: string;
+    republiqueIntitule: string;
+    deviseNationale: string;
+    logoPlateformeDataUrl?: string;
+    couleurPrimaire: string;
+    portailAdmissionUrl: string;
+    emailSupportDreg: string;
+    telephoneSupportDreg: string;
+    adresseRecteur: string;
+    anneeAcademiqueActive: string;
+    modeMaintenance: boolean;
+    messageMaintenance: string;
+    banniereGlobaleActive: boolean;
+    banniereGlobaleTexte: string;
+  };
+  entities: Array<Record<string, unknown>>;
+  programs: Array<{
+    id: string;
+    entityId: string;
+    departement: string;
+    code: string;
+    nom: string;
+    type: 'PROPEDEUTIQUE' | 'SPECIALITE';
+    niveau: string;
+    dureeAnnees: number;
+    creditsTotalRequis: number;
+    actif: boolean;
+  }>;
+  periods: Array<{
+    id: string;
+    entityId: string;
+    entitySigle?: string;
+    anneeAcademique: string;
+    code: string;
+    nom: string;
+    type: 'QUADRIMESTRE' | 'SESSION' | 'REPRISE';
+    dateDebut: string;
+    dateFin: string;
+    inscriptionOuverte: boolean;
+    modificationChoixOuverte: boolean;
+    notesPubliees: boolean;
+    statut: 'CLOTUREE' | 'EN_COURS' | 'A_VENIR';
+  }>;
+  announcements: Array<{
+    id: string;
+    titre: string;
+    contenu: string;
+    entityId: string;
+    destinataires: string;
+    datePublication: string;
+    auteur: string;
+    priorite: string;
+  }>;
+  articles: Array<{
+    id: string;
+    entityId: string;
+    entitySigle?: string;
+    titre: string;
+    categorie: string;
+    resume: string;
+    contenu: string;
+    auteurNom: string;
+    datePublication: string;
+    vues: number;
+  }>;
+  stats: {
+    students: number;
+    courses: number;
+    acts: number;
+    entities: number;
+    passRate: number;
+  };
+  sampleActs: PublicSampleAct[];
+}
+
+export interface PublicActVerificationResult {
+  valid: boolean;
+  statut: 'VALIDE' | 'REVOQUE';
+  numeroSerie: string;
+  codeVerificationQR: string;
+  type: 'RELEVE_NOTES' | 'ATTESTATION_REUSSITE' | 'DIPLOME';
+  etudiant: string;
+  codeEtudiant: string;
+  entite: string;
+  entityId?: string;
+  programme: string;
+  periodNom?: string;
+  dateEmission: string;
+  signataire: string;
+  mention?: string;
+  moyenneGenerale?: number | null;
+}
+
+export interface PublicContactPayload {
+  nom: string;
+  email: string;
+  destinataire: string;
+  sujet: string;
+  message: string;
+}
+
+export interface PublicContactResponse {
+  id: string;
+  reference: string;
+  destinataire: string;
+  destinataireLabel: string;
+  sujet: string;
+  emailEnvoye: boolean;
+  detail: string;
+}
+
+export async function fetchPublicOverviewViaApi(): Promise<PublicOverviewResponse> {
+  return apiRequest<PublicOverviewResponse>('/api/entites/public/overview/', {
+    method: 'GET',
+    skipAuth: true,
+  });
+}
+
+export async function verifyPublicActViaApi(
+  code: string
+): Promise<PublicActVerificationResult | null> {
+  try {
+    return await apiRequest<PublicActVerificationResult>(
+      `/api/actes/verify/?code=${encodeURIComponent(code.trim())}`,
+      {
+        method: 'GET',
+        skipAuth: true,
+      }
+    );
+  } catch (err) {
+    if (err instanceof ApiRequestError && err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function submitPublicContactViaApi(
+  payload: PublicContactPayload
+): Promise<PublicContactResponse> {
+  return apiRequest<PublicContactResponse>('/api/portail/public/contact/', {
+    method: 'POST',
+    skipAuth: true,
+    body: JSON.stringify(payload),
   });
 }

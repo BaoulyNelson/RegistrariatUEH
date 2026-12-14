@@ -1,5 +1,5 @@
 // Sections 10 à 16 et Pied de page complet de GP7 Web (Sécurité, Actualités, Calendrier, Aide, FAQ, Contact, CTA final, Footer + Modales)
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUp,
@@ -28,10 +28,22 @@ import {
 } from 'lucide-react';
 import { getLandingCopy } from '../../i18n/landingTranslations';
 import { useGP7 } from '../../services/gp7Store';
-import { LandingNewsItem, LegalDocItem } from '../../data/landingData';
+import { LegalDocItem } from '../../data/landingData';
 import { LanguageSelector } from '../ui/LanguageSelector';
 import { Modal } from '../ui/CommonUI';
 import { OfficialSealSvg } from '../ui/OfficialGraphics';
+
+interface LiveNewsItem {
+  id: string;
+  categorie: string;
+  date: string;
+  sortDate: string;
+  entite: string;
+  titre: string;
+  resume: string;
+  contenuComplet: string;
+  auteur: string;
+}
 
 const SECURITY_ICONS = [
   UserCheck,
@@ -48,6 +60,7 @@ export const LandingInfoAndFooter: React.FC = () => {
     isAuthenticated,
     openLoginScreen,
     enterWorkspace,
+    submitPublicContact,
     darkMode,
     toggleDarkMode,
     language,
@@ -71,22 +84,113 @@ export const LandingInfoAndFooter: React.FC = () => {
   // Accordéon footer mobile
   const [openFooterCol, setOpenFooterCol] = useState<string | null>('plateforme');
 
-  // Formulaire de contact validé
+  // Formulaire de contact réel connecté à la base GP7 Web
+  const contactNameInputRef = useRef<HTMLInputElement | null>(null);
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactEntity, setContactEntity] = useState('DREG');
   const [contactSubject, setContactSubject] = useState('');
   const [contactMessage, setContactMessage] = useState('');
   const [contactError, setContactError] = useState('');
+  const [contactSending, setContactSending] = useState(false);
   const [contactSubmitted, setContactSubmitted] = useState(false);
+  const [contactReference, setContactReference] = useState('');
 
-  const featuredNews = useMemo(() => copy.news.items.slice(0, 3), [copy.news.items]);
-  const selectedNews: LandingNewsItem | null = useMemo(
-    () => copy.news.items.find((n) => n.id === selectedNewsId) || null,
-    [copy.news.items, selectedNewsId]
+  // Actualités et annonces réelles depuis la base de données
+  const liveNewsItems = useMemo<LiveNewsItem[]>(() => {
+    const items: LiveNewsItem[] = [];
+    db.announcements
+      .filter((a) => a.destinataires === 'TOUS' || a.destinataires === 'ETUDIANTS')
+      .forEach((a) => {
+        const entityLabel =
+          a.entityId === 'DREG'
+            ? 'DReg'
+            : db.entityConfigs[a.entityId]?.sigle || a.entityId;
+        items.push({
+          id: `ANN-${a.id}`,
+          categorie: copy.news.badgeAnnouncement,
+          date: a.datePublication,
+          sortDate: a.datePublication || '',
+          entite: entityLabel,
+          titre: a.titre,
+          resume:
+            a.contenu.length > 170 ? `${a.contenu.slice(0, 167)}…` : a.contenu,
+          contenuComplet: a.contenu,
+          auteur: a.auteur || 'Direction du Bureau du Registraire (DReg)',
+        });
+      });
+
+    db.academicArticles
+      .filter((art) => art.statut === 'PUBLIE')
+      .forEach((art) => {
+        const entityLabel =
+          art.entityId === 'DREG'
+            ? 'DReg'
+            : db.entityConfigs[art.entityId]?.sigle || art.entityId;
+        const pubDate = art.datePublication || '';
+        items.push({
+          id: `ART-${art.id}`,
+          categorie: art.categorie || copy.news.badgeArticle,
+          date: pubDate,
+          sortDate: pubDate || '',
+          entite: entityLabel,
+          titre: art.titre,
+          resume:
+            art.resume ||
+            (art.contenu.length > 170
+              ? `${art.contenu.slice(0, 167)}…`
+              : art.contenu),
+          contenuComplet: art.contenu,
+          auteur: art.auteurNom || 'UEH',
+        });
+      });
+
+    return items.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+  }, [
+    db.announcements,
+    db.academicArticles,
+    db.entityConfigs,
+    copy.news.badgeAnnouncement,
+    copy.news.badgeArticle,
+  ]);
+
+  const featuredNews = useMemo(() => liveNewsItems.slice(0, 3), [liveNewsItems]);
+  const selectedNews: LiveNewsItem | null = useMemo(
+    () => liveNewsItems.find((n) => n.id === selectedNewsId) || null,
+    [liveNewsItems, selectedNewsId]
   );
 
-  const calendarMilestones = useMemo(() => copy.calendar.milestones, [copy.calendar.milestones]);
+  // Repères dynamiques du calendrier académique alimentés par db.periods
+  const calendarMilestones = useMemo(() => {
+    return [...db.periods]
+      .sort((a, b) => (a.dateDebut || '').localeCompare(b.dateDebut || ''))
+      .map((p) => {
+        const entitySigle =
+          p.entityId === 'DREG'
+            ? 'UEH / DReg'
+            : db.entityConfigs[p.entityId]?.sigle || p.entityId;
+        const etat = p.notesPubliees
+          ? copy.calendar.statusPublished
+          : p.statut === 'CLOTUREE'
+            ? copy.calendar.statusClosed
+            : p.inscriptionOuverte
+              ? copy.calendar.statusEnrollmentOpen
+              : copy.calendar.statusActive;
+        const dateRange =
+          p.dateDebut && p.dateFin
+            ? `${p.dateDebut} → ${p.dateFin}`
+            : p.anneeAcademique;
+        return {
+          id: p.id,
+          periode: `${entitySigle} · ${p.anneeAcademique}`,
+          titre: p.nom,
+          detail: `${copy.calendar.detailRangePrefix} : ${dateRange} · ${
+            p.notesPubliees ? copy.calendar.notesYes : copy.calendar.notesNo
+          }`,
+          etat,
+        };
+      });
+  }, [db.periods, db.entityConfigs, copy.calendar]);
 
   const activeHelpGuide = useMemo(
     () => copy.help.guides.find((g) => g.id === activeHelpId) || null,
@@ -94,12 +198,36 @@ export const LandingInfoAndFooter: React.FC = () => {
   );
   const activeLegalDoc = activeLegalId ? copy.footer.legalDocs[activeLegalId] : null;
 
+  const displayAddress =
+    db.platformConfig.adresseRecteur?.trim() || copy.contact.info.adresse;
+  const displayPhone =
+    db.platformConfig.telephoneSupportDReg?.trim() || copy.contact.info.telephone;
+  const displayEmailDreg =
+    db.platformConfig.emailSupportDReg?.trim() || copy.contact.info.emailRegistraire;
+
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const goToContact = (
+    recipient: 'DREG' | 'SUPPORT_GP7' = 'DREG',
+    defaultSubject = ''
+  ) => {
+    setContactEntity(recipient);
+    setContactSubmitted(false);
+    setContactError('');
+    if (defaultSubject && !contactSubject.trim()) {
+      setContactSubject(defaultSubject);
+    }
+    scrollTo('contact');
+    window.setTimeout(() => {
+      contactNameInputRef.current?.focus({ preventScroll: true });
+    }, 350);
+  };
+
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (contactSending) return;
     setContactError('');
 
     if (contactName.trim().length < 2) {
@@ -120,7 +248,24 @@ export const LandingInfoAndFooter: React.FC = () => {
       return;
     }
 
-    setContactSubmitted(true);
+    setContactSending(true);
+    try {
+      const res = await submitPublicContact({
+        nom: contactName.trim(),
+        email: contactEmail.trim(),
+        destinataire: contactEntity,
+        sujet: contactSubject.trim(),
+        message: contactMessage.trim(),
+      });
+      if (!res.ok) {
+        setContactError(res.message || copy.contact.errServer);
+        return;
+      }
+      setContactReference(res.reference || '');
+      setContactSubmitted(true);
+    } finally {
+      setContactSending(false);
+    }
   };
 
   const currentYear = new Date().getFullYear();
@@ -185,52 +330,65 @@ export const LandingInfoAndFooter: React.FC = () => {
                 {copy.news.title}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => setAllNewsOpen(true)}
-              className="inline-flex items-center gap-1.5 self-start rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#14307A] hover:border-[#14307A] sm:self-auto dark:border-slate-700 dark:bg-[#11192C] dark:text-blue-300"
-            >
-              <span>{copy.news.viewAllBtn}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-            {featuredNews.map((item) => (
-              <article
-                key={item.id}
-                className="flex flex-col justify-between rounded-2xl border border-[#E3E8EF] bg-white p-6 transition-colors hover:border-[#14307A]/40 dark:border-slate-800 dark:bg-[#11192C]"
+            {liveNewsItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAllNewsOpen(true)}
+                className="inline-flex items-center gap-1.5 self-start rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#14307A] hover:border-[#14307A] sm:self-auto dark:border-slate-700 dark:bg-[#11192C] dark:text-blue-300"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-[#14307A] dark:text-blue-400">
-                      {item.categorie} · {item.entite}
-                    </span>
-                    <span className="text-[#64748B] dark:text-slate-400">
-                      {item.date}
-                    </span>
-                  </div>
-                  <h3 className="font-display mt-3 text-base font-bold leading-snug text-[#0F172A] dark:text-white">
-                    {item.titre}
-                  </h3>
-                  <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
-                    {item.resume}
-                  </p>
-                </div>
-
-                <div className="mt-5 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedNewsId(item.id)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
-                  >
-                    <span>{copy.news.readMoreBtn}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </article>
-            ))}
+                <span>{copy.news.viewAllBtn}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
+
+          {featuredNews.length === 0 ? (
+            <div className="mt-8 rounded-2xl border border-[#E3E8EF] bg-white p-8 text-center dark:border-slate-800 dark:bg-[#11192C]">
+              <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                {copy.news.emptyTitle}
+              </h3>
+              <p className="mx-auto mt-1.5 max-w-lg text-xs text-[#64748B] dark:text-slate-400">
+                {copy.news.emptyDesc}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-3">
+              {featuredNews.map((item) => (
+                <article
+                  key={item.id}
+                  className="flex flex-col justify-between rounded-2xl border border-[#E3E8EF] bg-white p-6 transition-colors hover:border-[#14307A]/40 dark:border-slate-800 dark:bg-[#11192C]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-[#14307A] dark:text-blue-400">
+                        {item.categorie} · {item.entite}
+                      </span>
+                      <span className="text-[#64748B] dark:text-slate-400">
+                        {item.date}
+                      </span>
+                    </div>
+                    <h3 className="font-display mt-3 text-base font-bold leading-snug text-[#0F172A] dark:text-white">
+                      {item.titre}
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                      {item.resume}
+                    </p>
+                  </div>
+
+                  <div className="mt-5 border-t border-[#E3E8EF] pt-3 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedNewsId(item.id)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#14307A] hover:underline dark:text-blue-400"
+                    >
+                      <span>{copy.news.readMoreBtn}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -252,29 +410,40 @@ export const LandingInfoAndFooter: React.FC = () => {
             </h2>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {calendarMilestones.map((m) => (
-              <div
-                key={m.titre}
-                className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-5 dark:border-slate-800 dark:bg-slate-900/60"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tabular text-[11px] font-semibold text-[#14307A] dark:text-blue-400">
-                    {m.periode}
-                  </span>
-                  <span className="rounded bg-white px-2 py-0.5 text-[10px] font-semibold text-[#475569] border border-[#E3E8EF] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-300">
-                    {m.etat}
-                  </span>
+          {calendarMilestones.length === 0 ? (
+            <div className="mt-8 rounded-2xl border border-[#E3E8EF] bg-[#F8FAFC] p-8 text-center dark:border-slate-800 dark:bg-slate-900/60">
+              <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                {copy.calendar.emptyTitle}
+              </h3>
+              <p className="mx-auto mt-1.5 max-w-lg text-xs text-[#64748B] dark:text-slate-400">
+                {copy.calendar.emptyDesc}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {calendarMilestones.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-5 dark:border-slate-800 dark:bg-slate-900/60"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[#14307A] dark:text-blue-400">
+                      {m.periode}
+                    </span>
+                    <span className="rounded border border-[#E3E8EF] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#475569] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-300">
+                      {m.etat}
+                    </span>
+                  </div>
+                  <h3 className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
+                    {m.titre}
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                    {m.detail}
+                  </p>
                 </div>
-                <h3 className="font-display mt-3 text-sm font-bold text-[#0F172A] dark:text-white">
-                  {m.titre}
-                </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
-                  {m.detail}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -352,7 +521,7 @@ export const LandingInfoAndFooter: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => scrollTo('contact')}
+              onClick={() => goToContact('SUPPORT_GP7', copy.help.cards.supportTitle)}
               className="flex flex-col items-start rounded-xl border border-[#E3E8EF] bg-white p-5 text-left transition-colors hover:border-[#14307A] dark:border-slate-800 dark:bg-[#11192C] dark:hover:border-blue-500"
             >
               <Headphones className="h-5 w-5 text-[#C8102E] dark:text-rose-400" />
@@ -420,7 +589,7 @@ export const LandingInfoAndFooter: React.FC = () => {
       >
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-            {/* Coordonnées DReg clairement marquées de démonstration */}
+            {/* Coordonnées officielles de la DReg */}
             <div className="lg:col-span-5">
               <div className="text-xs font-bold tracking-wider text-[#14307A] uppercase dark:text-blue-400">
                 {copy.contact.kicker}
@@ -440,7 +609,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                       {copy.contact.addressLabel}
                     </div>
                     <div className="mt-0.5 text-[#475569] dark:text-slate-300">
-                      {copy.contact.info.adresse} · {copy.contact.info.boitePostale}
+                      {displayAddress} · {copy.contact.info.boitePostale}
                     </div>
                   </div>
                 </div>
@@ -452,7 +621,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                       {copy.contact.phoneHoursLabel}
                     </div>
                     <div className="font-mono-tabular mt-0.5 text-[#475569] dark:text-slate-300">
-                      {copy.contact.info.telephone}
+                      {displayPhone}
                     </div>
                     <div className="mt-0.5 text-[#64748B] dark:text-slate-400">
                       {copy.contact.info.horaires}
@@ -466,20 +635,33 @@ export const LandingInfoAndFooter: React.FC = () => {
                     <div className="font-bold text-[#0F172A] dark:text-white">
                       {copy.contact.emailsLabel}
                     </div>
-                    <div className="mt-0.5 text-[#475569] dark:text-slate-300">
-                      {copy.contact.info.emailRegistraire} ·{' '}
-                      {copy.contact.info.emailSupport}
+                    <div className="mt-0.5 flex flex-wrap gap-x-2 text-[#475569] dark:text-slate-300">
+                      <button
+                        type="button"
+                        onClick={() => goToContact('DREG')}
+                        className="font-medium text-[#14307A] hover:underline dark:text-blue-400"
+                      >
+                        {displayEmailDreg}
+                      </button>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        onClick={() => goToContact('SUPPORT_GP7')}
+                        className="font-medium text-[#14307A] hover:underline dark:text-blue-400"
+                      >
+                        {copy.contact.info.emailSupport}
+                      </button>
                     </div>
                   </div>
                 </div>
 
                 <p className="border-t border-[#E3E8EF] pt-3 text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
-                  {copy.contact.info.noteDemonstration}
+                  {copy.contact.info.noteInstitutionnelle}
                 </p>
               </div>
             </div>
 
-            {/* Formulaire de contact validé */}
+            {/* Formulaire de contact réel */}
             <div className="rounded-2xl border border-[#E3E8EF] bg-white p-6 shadow-sm lg:col-span-7 dark:border-slate-800 dark:bg-[#11192C]">
               {contactSubmitted ? (
                 <div className="flex flex-col items-start justify-center py-8">
@@ -490,12 +672,18 @@ export const LandingInfoAndFooter: React.FC = () => {
                     {copy.contact.sentTitle}
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
-                    {copy.contact.sentText(contactName, contactSubject, contactEmail)}
+                    {copy.contact.sentText(
+                      contactName,
+                      contactSubject,
+                      contactEmail,
+                      contactReference
+                    )}
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setContactSubmitted(false);
+                      setContactReference('');
                       setContactSubject('');
                       setContactMessage('');
                     }}
@@ -505,7 +693,13 @@ export const LandingInfoAndFooter: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleContactSubmit} className="space-y-4" noValidate>
+                <form
+                  onSubmit={(e) => {
+                    void handleContactSubmit(e);
+                  }}
+                  className="space-y-4"
+                  noValidate
+                >
                   {contactError && (
                     <div
                       role="alert"
@@ -524,6 +718,7 @@ export const LandingInfoAndFooter: React.FC = () => {
                         {copy.contact.nameLabel}
                       </label>
                       <input
+                        ref={contactNameInputRef}
                         id="contact-name"
                         type="text"
                         value={contactName}
@@ -565,10 +760,12 @@ export const LandingInfoAndFooter: React.FC = () => {
                         className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
                         <option value="DREG">{copy.nav.dregFull} (DReg)</option>
-                        <option value="FAMV">FAMV — Damien</option>
-                        <option value="FLA">FLA — Bois-Verna</option>
-                        <option value="IERAH">IERAH/ISSERS</option>
-                        <option value="FASCH">FASCH — Avenue Christophe</option>
+                        <option value="SUPPORT_GP7">{copy.contact.supportOption}</option>
+                        {Object.values(db.entityConfigs).map((cfg) => (
+                          <option key={cfg.id} value={cfg.id}>
+                            {cfg.sigle} — {cfg.nomComplet}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -608,10 +805,13 @@ export const LandingInfoAndFooter: React.FC = () => {
 
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+                    disabled={contactSending}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>{copy.contact.submitBtn}</span>
+                    <span>
+                      {contactSending ? copy.contact.sendingBtn : copy.contact.submitBtn}
+                    </span>
                   </button>
                 </form>
               )}
@@ -653,7 +853,7 @@ export const LandingInfoAndFooter: React.FC = () => {
             )}
             <button
               type="button"
-              onClick={() => scrollTo('contact')}
+              onClick={() => goToContact('DREG')}
               className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-xs font-semibold text-white hover:bg-white/20"
             >
               <span>{copy.finalCta.contactBtn}</span>
@@ -775,9 +975,17 @@ export const LandingInfoAndFooter: React.FC = () => {
                 {copy.footer.colContact}
               </div>
               <ul className="mt-3 space-y-2 text-xs text-slate-300">
-                <li>{copy.contact.info.adresse}</li>
-                <li className="font-mono-tabular">{copy.contact.info.telephone}</li>
-                <li>{copy.contact.info.emailRegistraire}</li>
+                <li>{displayAddress}</li>
+                <li className="font-mono-tabular">{displayPhone}</li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => goToContact('DREG')}
+                    className="text-left text-blue-200 hover:text-white hover:underline"
+                  >
+                    {displayEmailDreg}
+                  </button>
+                </li>
                 <li>{copy.contact.info.horaires}</li>
               </ul>
             </div>
@@ -839,7 +1047,7 @@ export const LandingInfoAndFooter: React.FC = () => {
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
-          {copy.news.items.map((item) => (
+          {liveNewsItems.map((item) => (
             <div
               key={item.id}
               className="rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-900/60"

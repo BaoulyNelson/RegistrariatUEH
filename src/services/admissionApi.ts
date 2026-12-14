@@ -13,7 +13,7 @@ import {
   AdmissionShift,
   EntityCode,
 } from '../types/academic';
-import { apiRequest, fetchAllPages } from './apiClient';
+import { ApiRequestError, apiRequest, fetchAllPages } from './apiClient';
 
 interface DrfProfile {
   id: string;
@@ -381,16 +381,50 @@ export async function upsertAdmissionProfileApi(
     parent_nom_complet: profile.nomParentResponsable || '',
   };
 
-  const isExisting = Boolean(profile.id && !profile.id.startsWith('CAND-TMP') && profile.id !== '__NEW__');
-  const saved = isExisting
-    ? await apiRequest<DrfProfile>(`/api/admissions/profiles/${profile.id}/`, {
+  const isTempId =
+    !profile.id ||
+    profile.id.startsWith('CAND-TMP') ||
+    /^CAND-\d{10,}$/.test(profile.id) ||
+    profile.id === '__NEW__';
+  const isExisting = !isTempId;
+
+  let saved: DrfProfile;
+  if (isExisting) {
+    try {
+      saved = await apiRequest<DrfProfile>(`/api/admissions/profiles/${profile.id}/`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
-      })
-    : await apiRequest<DrfProfile>('/api/admissions/profiles/', {
-        method: 'POST',
-        body: JSON.stringify(payload),
       });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        saved = await apiRequest<DrfProfile>('/api/admissions/profiles/', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    saved = await apiRequest<DrfProfile>('/api/admissions/profiles/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  const desiredSchoolIds = new Set(profile.ecoles.map((s) => s.id));
+  const desiredSchoolKeys = new Set(
+    profile.ecoles.map((s) => `${s.nom}|${Number(s.anneeObtention) || 2024}`)
+  );
+  for (const existingSch of saved.prior_schools || []) {
+    const key = `${existingSch.nom_ecole}|${existingSch.annee_fin}`;
+    if (!desiredSchoolIds.has(existingSch.id) && !desiredSchoolKeys.has(key)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/remove_prior_school/`, {
+        method: 'POST',
+        body: JSON.stringify({ id: existingSch.id }),
+      });
+    }
+  }
 
   const existingSchoolKeys = new Set(
     (saved.prior_schools || []).map((s) => `${s.nom_ecole}|${s.annee_fin}`)
@@ -414,6 +448,20 @@ export async function upsertAdmissionProfileApi(
     }
   }
 
+  const desiredTrackIds = new Set(profile.parcours.map((t) => t.id));
+  const desiredTrackKeys = new Set(
+    profile.parcours.map((t) => `${t.etablissement}|${t.niveau}`)
+  );
+  for (const existingTrk of saved.higher_tracks || []) {
+    const key = `${existingTrk.institution}|${existingTrk.niveau}`;
+    if (!desiredTrackIds.has(existingTrk.id) && !desiredTrackKeys.has(key)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/remove_higher_track/`, {
+        method: 'POST',
+        body: JSON.stringify({ id: existingTrk.id }),
+      });
+    }
+  }
+
   const existingTrackKeys = new Set(
     (saved.higher_tracks || []).map((t) => `${t.institution}|${t.niveau}`)
   );
@@ -430,6 +478,20 @@ export async function upsertAdmissionProfileApi(
           termine: true,
           diplome_obtenu: trk.typeDocument || '',
         }),
+      });
+    }
+  }
+
+  const desiredDocIds = new Set(profile.documents.map((d) => d.id));
+  const desiredDocKeys = new Set(
+    profile.documents.map((d) => `${d.typeDocument}|${d.nomFichier}`)
+  );
+  for (const existingDoc of saved.documents || []) {
+    const key = `${existingDoc.type}|${existingDoc.fichier_nom}`;
+    if (!desiredDocIds.has(existingDoc.id) && !desiredDocKeys.has(key)) {
+      await apiRequest(`/api/admissions/profiles/${saved.id}/remove_document/`, {
+        method: 'POST',
+        body: JSON.stringify({ id: existingDoc.id }),
       });
     }
   }

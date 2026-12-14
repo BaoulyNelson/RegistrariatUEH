@@ -11,12 +11,14 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from urllib.parse import urlparse
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.entites.models import EntityConfig, PlatformConfig
@@ -175,6 +177,65 @@ def _create_single_invitation(actor: UserAccount, item: dict) -> tuple[UserInvit
     return invitation, build_activation_link(raw_token)
 
 
+REFRESH_COOKIE_NAME = 'gp7_refresh'
+REFRESH_COOKIE_PATH = '/api/auth/'
+
+
+def _is_https_request(request) -> bool:
+    proto = (request.META.get('HTTP_X_FORWARDED_PROTO') or '').split(',')[0].strip().lower()
+    return bool(request.is_secure() or proto == 'https')
+
+
+def _is_trusted_cookie_origin(request) -> bool:
+    origin = (request.META.get('HTTP_ORIGIN') or '').strip()
+    if not origin:
+        referer = (request.META.get('HTTP_REFERER') or '').strip()
+        if referer:
+            parsed_ref = urlparse(referer)
+            if parsed_ref.scheme and parsed_ref.netloc:
+                origin = f'{parsed_ref.scheme}://{parsed_ref.netloc}'
+    if origin:
+        parsed = urlparse(origin)
+        origin_host = (parsed.netloc or '').lower()
+        req_host = (request.get_host() or '').lower()
+        fwd_host = (request.META.get('HTTP_X_FORWARDED_HOST') or '').split(',')[0].strip().lower()
+        allowed_origins = {o.rstrip('/').lower() for o in getattr(settings, 'CORS_ALLOWED_ORIGINS', [])}
+        if (
+            origin.rstrip('/').lower() in allowed_origins
+            or (origin_host and origin_host == req_host)
+            or (origin_host and fwd_host and origin_host == fwd_host)
+        ):
+            return True
+        return False
+    # Sans en-tête Origin (ex. tests ou proxy même origine), exiger l'en-tête applicatif GP7-Web
+    return request.headers.get('X-Requested-With') == 'GP7-Web'
+
+
+def _attach_refresh_cookie(request, response: Response, refresh_token: str, remember: bool = True) -> None:
+    is_secure = _is_https_request(request)
+    samesite = 'None' if is_secure else 'Lax'
+    lifetime = settings.SIMPLE_JWT.get('REFRESH_TOKEN_LIFETIME', timedelta(days=7))
+    max_age = int(lifetime.total_seconds()) if remember else None
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        max_age=max_age,
+        httponly=True,
+        secure=is_secure,
+        samesite=samesite,
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+def _clear_refresh_cookie(request, response: Response) -> None:
+    is_secure = _is_https_request(request)
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        samesite='None' if is_secure else 'Lax',
+    )
+
+
 def _issue_jwt_payload(user: UserAccount) -> dict:
     user.dernier_acces = timezone.now()
     user.save(update_fields=['dernier_acces'])
@@ -184,6 +245,21 @@ def _issue_jwt_payload(user: UserAccount) -> dict:
         'refresh': str(refresh),
         'user': UserAccountSerializer(user).data,
     }
+
+
+def _issue_jwt_response(
+    request,
+    user: UserAccount,
+    extra: dict | None = None,
+    remember: bool = True,
+    status_code: int = status.HTTP_200_OK,
+) -> Response:
+    payload = _issue_jwt_payload(user)
+    if extra:
+        payload.update(extra)
+    response = Response(payload, status=status_code)
+    _attach_refresh_cookie(request, response, payload['refresh'], remember=remember)
+    return response
 
 
 class LoginView(APIView):
@@ -257,7 +333,8 @@ class LoginView(APIView):
             cible=user.email,
             niveau='INFO',
         )
-        return Response(_issue_jwt_payload(user))
+        remember = bool(request.data.get('remember', True))
+        return _issue_jwt_response(request, user, remember=remember)
 
 
 class FirstLoginPasswordView(APIView):
@@ -291,7 +368,8 @@ class FirstLoginPasswordView(APIView):
         ):
             return Response({'requires2FA': True, 'user': UserAccountSerializer(user).data})
 
-        return Response(_issue_jwt_payload(user))
+        remember = bool(request.data.get('remember', True))
+        return _issue_jwt_response(request, user, remember=remember)
 
 
 class VerifyTwoFactorView(APIView):
@@ -303,7 +381,8 @@ class VerifyTwoFactorView(APIView):
         user = UserAccount.objects.filter(id=serializer.validated_data['user_id'], actif=True).first()
         if not user:
             return Response({'detail': 'Session expirée.'}, status=status.HTTP_404_NOT_FOUND)
-        return Response(_issue_jwt_payload(user))
+        remember = bool(request.data.get('remember', True))
+        return _issue_jwt_response(request, user, remember=remember)
 
 
 class GoogleAuthView(APIView):
@@ -370,7 +449,8 @@ class GoogleAuthView(APIView):
         ):
             return Response({'requires2FA': True, 'user': UserAccountSerializer(user).data})
 
-        return Response(_issue_jwt_payload(user))
+        remember = bool(request.data.get('remember', True))
+        return _issue_jwt_response(request, user, remember=remember)
 
 
 class MeProfileView(APIView):
@@ -529,7 +609,7 @@ class AcceptInvitationView(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        return Response(_issue_jwt_payload(user), status=status.HTTP_200_OK)
+        return _issue_jwt_response(request, user, remember=True)
 
 
 class UserInvitationViewSet(viewsets.ViewSet):
@@ -976,9 +1056,7 @@ class VerifyEmailView(APIView):
             niveau='INFO',
         )
 
-        jwt_payload = _issue_jwt_payload(user)
-        jwt_payload['verified'] = True
-        return Response(jwt_payload, status=status.HTTP_200_OK)
+        return _issue_jwt_response(request, user, extra={'verified': True}, remember=True)
 
     def get(self, request):
         return self._handle(request.query_params.get('token', ''))
@@ -1025,3 +1103,50 @@ class ResendVerificationView(APIView):
         if settings.DEBUG and debug_link:
             payload['verification_link'] = debug_link
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class CookieTokenRefreshView(APIView):
+    """Restaure ou rafraîchit la session utilisateur depuis le cookie HttpOnly sécurisé (sans stockage navigateur)."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        body_refresh = (request.data.get('refresh') or '').strip() if isinstance(request.data, dict) else ''
+        cookie_refresh = (request.COOKIES.get(REFRESH_COOKIE_NAME) or '').strip()
+
+        if not body_refresh:
+            if not _is_trusted_cookie_origin(request) or request.headers.get('X-Requested-With') != 'GP7-Web':
+                return Response({'detail': 'Origine non autorisée pour le renouvellement de session.'}, status=status.HTTP_403_FORBIDDEN)
+
+        raw_refresh = body_refresh or cookie_refresh
+        if not raw_refresh:
+            return Response({'detail': 'Aucune session active.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        try:
+            token = RefreshToken(raw_refresh)
+            user_id = token.get('user_id')
+            user = UserAccount.objects.filter(id=user_id, actif=True, email_verifie=True).first()
+            if not user:
+                response = Response({'detail': 'Compte inactif ou introuvable.'}, status=status.HTTP_401_UNAUTHORIZED)
+                _clear_refresh_cookie(request, response)
+                return response
+            access_token = str(token.access_token)
+            return Response({
+                'access': access_token,
+                'user': UserAccountSerializer(user).data,
+            })
+        except TokenError:
+            response = Response({'detail': 'Session expirée. Veuillez vous reconnecter.'}, status=status.HTTP_401_UNAUTHORIZED)
+            _clear_refresh_cookie(request, response)
+            return response
+
+
+class LogoutView(APIView):
+    """Ferme la session et supprime le cookie HttpOnly de rafraîchissement."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        if not _is_trusted_cookie_origin(request):
+            return Response({'detail': 'Origine non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        _clear_refresh_cookie(request, response)
+        return response

@@ -7,6 +7,7 @@ from .models import (
     ArticleComment,
     AuditLog,
     BookLoan,
+    ContactMessage,
     LibraryResource,
 )
 
@@ -70,3 +71,25 @@ class AppNotificationSerializer(serializers.ModelSerializer):
         model = AppNotification
         fields = '__all__'
         read_only_fields = ['id', 'date']
+
+
+class ContactMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ContactMessage
+        fields = '__all__'
+        read_only_fields = ['id', 'email_envoye', 'created_at']
+
+
+class PublicContactCreateSerializer(serializers.Serializer):
+    nom = serializers.CharField(min_length=2, max_length=160)
+    email = serializers.EmailField(max_length=254)
+    destinataire = serializers.CharField(required=False, default='DREG', max_length=40)
+    sujet = serializers.CharField(min_length=3, max_length=255)
+    message = serializers.CharField(min_length=10, max_length=4000)
+
+    def validate_destinataire(self, value):
+        clean = (value or 'DREG').strip().upper()
+        if not clean:
+            return 'DREG'
+        return clean[:40]
+

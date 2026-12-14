@@ -1,15 +1,19 @@
 """Vues API pour bibliothèque, prêts, articles éditoriaux, audit, annonces et notifications."""
 import uuid
 from datetime import timedelta
+from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from core.permissions import REGISTRARIAT_ROLES, scope_queryset_by_entity
+from apps.entites.models import EntityConfig, PlatformConfig
 from apps.etudiants.models import Student
 from .models import (
     AcademicArticle,
@@ -18,6 +22,7 @@ from .models import (
     ArticleComment,
     AuditLog,
     BookLoan,
+    ContactMessage,
     LibraryResource,
 )
 from .permissions import AuditLogReadOnlyPermission, EditorialArticlePermission, LibraryPermission
@@ -28,7 +33,9 @@ from .serializers import (
     ArticleCommentSerializer,
     AuditLogSerializer,
     BookLoanSerializer,
+    ContactMessageSerializer,
     LibraryResourceSerializer,
+    PublicContactCreateSerializer,
 )
 
 
@@ -255,3 +262,115 @@ class AppNotificationViewSet(viewsets.ModelViewSet):
     def mark_all_read(self, request):
         updated = self.get_queryset().filter(lue=False).update(lue=True)
         return Response({'marked_read': updated})
+
+
+class PublicContactAPIView(APIView):
+    """Réception publique sécurisée des messages adressés à la DReg, aux entités ou au support GP7 Web."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PublicContactCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+
+        dest = d['destinataire']
+        entity_obj = EntityConfig.objects.filter(id__iexact=dest).first() if dest not in ('DREG', 'SUPPORT_GP7') else None
+        if dest not in ('DREG', 'SUPPORT_GP7') and not entity_obj:
+            dest = 'DREG'
+
+        platform, _ = PlatformConfig.objects.get_or_create(pk=1)
+        target_email = (
+            entity_obj.email
+            if entity_obj and entity_obj.email
+            else (platform.email_support_dreg or 'support.dreg@ueh.edu.ht')
+        )
+        notif_entity_id = entity_obj.id if entity_obj else 'DREG'
+        dest_label = (
+            'Support technique GP7 Web'
+            if dest == 'SUPPORT_GP7'
+            else (f'Entité {entity_obj.sigle}' if entity_obj else 'Direction du Bureau du Registraire (DReg)')
+        )
+
+        msg = ContactMessage.objects.create(
+            id=f'MSG-{uuid.uuid4().hex[:8].upper()}',
+            nom=d['nom'].strip(),
+            email=d['email'].strip().lower(),
+            destinataire=dest,
+            sujet=d['sujet'].strip(),
+            message=d['message'].strip(),
+        )
+
+        email_body = (
+            f"Nouveau message reçu depuis le portail GP7 Web\n"
+            f"Référence : {msg.id}\n"
+            f"Destinataire : {dest_label}\n"
+            f"Expéditeur : {msg.nom} <{msg.email}>\n"
+            f"Objet : {msg.sujet}\n\n"
+            f"{msg.message}\n"
+        )
+        email_sent = False
+        try:
+            sent_count = send_mail(
+                subject=f"[GP7 Web · {dest_label}] {msg.sujet}",
+                message=email_body,
+                from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'GP7 Web UEH <no-reply@ueh.edu.ht>'),
+                recipient_list=[target_email],
+                fail_silently=True,
+            )
+            email_sent = bool(sent_count)
+        except Exception:
+            email_sent = False
+
+        if email_sent:
+            msg.email_envoye = True
+            msg.save(update_fields=['email_envoye'])
+
+        AppNotification.objects.create(
+            id=f'NOTIF-{uuid.uuid4().hex[:8].upper()}',
+            user_id='',
+            titre=f'Contact {dest_label} : {msg.sujet[:120]}',
+            message=f'De {msg.nom} ({msg.email}) — Réf. {msg.id}',
+            entity_id=notif_entity_id,
+            module_cible='communication',
+            type='INFO',
+        )
+        AuditLog.objects.create(
+            utilisateur=msg.nom,
+            role='PUBLIC',
+            entity_id=notif_entity_id,
+            module='communication',
+            action=f'Message public adressé à {dest_label}',
+            cible=f'{msg.id} · {msg.email}',
+            niveau='INFO',
+        )
+
+        return Response(
+            {
+                'id': msg.id,
+                'reference': msg.id,
+                'destinataire': msg.destinataire,
+                'destinataireLabel': dest_label,
+                'sujet': msg.sujet,
+                'emailEnvoye': email_sent,
+                'detail': 'Votre message a été enregistré et transmis avec succès.',
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ContactMessageViewSet(viewsets.ModelViewSet):
+    queryset = ContactMessage.objects.all()
+    serializer_class = ContactMessageSerializer
+    permission_classes = [IsAuthenticated]
+    filterset_fields = ['destinataire', 'statut']
+    search_fields = ['nom', 'email', 'sujet', 'message']
+
+    def get_queryset(self):
+        user = self.request.user
+        if user.role not in REGISTRARIAT_ROLES:
+            return ContactMessage.objects.none()
+        qs = super().get_queryset()
+        if user.role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR') or user.entity_id == 'DREG':
+            return qs
+        return qs.filter(destinataire=user.entity_id)
+

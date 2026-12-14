@@ -5,12 +5,10 @@ import {
   LANDING_FEATURES,
   LANDING_HELP_GUIDES,
   LANDING_LEGAL_DOCS,
-  LANDING_NEWS_ITEMS,
   LANDING_PROFILES_SHOWCASE,
   LANDING_SECURITY_ITEMS,
   LANDING_STEPS,
   LandingFaqItem,
-  LandingNewsItem,
   LegalDocItem,
   ProfileShowcaseItem,
 } from '../data/landingData';
@@ -51,16 +49,16 @@ export interface LandingCopy {
     kpiStudents: string;
     kpiCourses: string;
     kpiActs: string;
-    sampleRecordTitle: string;
-    sampleRecordBadge: string;
-    sampleEntityLabel: string;
-    sampleLevelLabel: string;
-    sampleLevelValue: string;
-    sampleDecisionLabel: string;
-    sampleDecisionValue: string;
-    sampleActKicker: string;
-    sampleActTitle: string;
-    sampleQrTag: string;
+    liveOverviewTitle: string;
+    liveOverviewBadge: string;
+    liveEntitiesLabel: string;
+    liveAdmissionsLabel: string;
+    liveAdmissionsOpenCount: (open: number, total: number) => string;
+    livePeriodsLabel: string;
+    liveRegistryKicker: string;
+    liveRegistryTitle: string;
+    liveRegistryEmpty: string;
+    liveRegistryTag: string;
   };
   trust: {
     headline: string;
@@ -88,7 +86,7 @@ export interface LandingCopy {
     kicker: string;
     title: string;
     subtitle: string;
-    testSpacePrefix: string;
+    accessSpacePrefix: string;
     viewPrefix: string;
     items: ProfileShowcaseItem[];
   };
@@ -178,7 +176,10 @@ export interface LandingCopy {
     title: string;
     subtitle: string;
     examplesLabel: string;
-    testUnknownBtn: string;
+    noExamplesText: string;
+    loadingText: string;
+    errorText: string;
+    avgLabel: string;
     inputPlaceholder: string;
     submitBtn: string;
     emptyPrompt: string;
@@ -213,12 +214,23 @@ export interface LandingCopy {
     publishedBy: string;
     detailFallbackTitle: string;
     sourceLabel: string;
-    items: LandingNewsItem[];
+    emptyTitle: string;
+    emptyDesc: string;
+    badgeAnnouncement: string;
+    badgeArticle: string;
   };
   calendar: {
     yearPrefix: string;
     title: string;
-    milestones: Array<{ periode: string; titre: string; detail: string; etat: string }>;
+    emptyTitle: string;
+    emptyDesc: string;
+    statusPublished: string;
+    statusEnrollmentOpen: string;
+    statusActive: string;
+    statusClosed: string;
+    detailRangePrefix: string;
+    notesYes: string;
+    notesNo: string;
   };
   help: {
     kicker: string;
@@ -255,22 +267,25 @@ export interface LandingCopy {
     emailsLabel: string;
     info: typeof LANDING_CONTACT_INFO;
     sentTitle: string;
-    sentText: (name: string, subject: string, email: string) => string;
+    sentText: (name: string, subject: string, email: string, reference?: string) => string;
     sendAnotherBtn: string;
     errName: string;
     errEmail: string;
     errSubject: string;
     errMessage: string;
+    errServer: string;
     nameLabel: string;
     namePlaceholder: string;
     emailLabel: string;
     emailPlaceholder: string;
     entityLabel: string;
+    supportOption: string;
     subjectLabel: string;
     subjectPlaceholder: string;
     messageLabel: string;
     messagePlaceholder: string;
     submitBtn: string;
+    sendingBtn: string;
   };
   finalCta: {
     title: string;
@@ -346,33 +361,33 @@ const FR_LANDING: LandingCopy = {
     kpiStudents: 'Étudiants',
     kpiCourses: 'Unités d’ens.',
     kpiActs: 'Actes QR',
-    sampleRecordTitle: 'Aperçu dossier type (fictif)',
-    sampleRecordBadge: 'Note 3 & 5 OK',
-    sampleEntityLabel: 'Entité :',
-    sampleLevelLabel: 'Niveau :',
-    sampleLevelValue: 'Propédeutique',
-    sampleDecisionLabel: 'Décision :',
-    sampleDecisionValue: 'Passage autorisé',
-    sampleActKicker: 'Acte officiel A4',
-    sampleActTitle: 'Diplôme & Relevé sécurisés',
-    sampleQrTag: 'Spécimen QR',
+    liveOverviewTitle: 'État en direct du registre UEH',
+    liveOverviewBadge: 'Données réelles',
+    liveEntitiesLabel: 'Entités actives :',
+    liveAdmissionsLabel: 'Admissions :',
+    liveAdmissionsOpenCount: (open, total) => `${open} / ${total} ouvertes`,
+    livePeriodsLabel: 'Périodes actives :',
+    liveRegistryKicker: 'Registre des actes',
+    liveRegistryTitle: 'Vérification QR publique',
+    liveRegistryEmpty: 'Aucun acte publié',
+    liveRegistryTag: 'Authentifié',
   },
   trust: {
-    headline: 'Déployé en phase pilote dans 4 entités de l’Université d’État d’Haïti',
+    headline: 'Déployé dans les entités académiques de l’Université d’État d’Haïti',
   },
   stats: {
     studentsLabel: 'Dossiers étudiants',
-    studentsSub: 'Immatriculés sur 4 entités',
+    studentsSub: 'Immatriculés dans GP7 Web',
     coursesLabel: 'Cours référencés',
     coursesSub: 'Obligatoires & optionnels',
     actsLabel: 'Actes académiques',
     actsSub: 'Vérifiables par code QR',
-    entitiesLabel: 'Entités pilotes',
+    entitiesLabel: 'Entités actives',
     entitiesSub: 'Règlements propres actifs',
     passRateLabel: 'Parcours réguliers',
     passRateSub: 'En cours ou diplômés',
     footnote:
-      'Données de démonstration calculées en direct depuis la base pilote de GP7 Web.',
+      'Indicateurs calculés en temps réel depuis la base de données officielle GP7 Web.',
   },
   features: {
     kicker: 'Couverture fonctionnelle complète',
@@ -386,7 +401,7 @@ const FR_LANDING: LandingCopy = {
     title: 'Un espace conçu pour chaque profil universitaire',
     subtitle:
       'Sélectionnez un profil ci-dessous pour découvrir son interface dédiée et ses outils quotidiens.',
-    testSpacePrefix: 'Tester l’espace',
+    accessSpacePrefix: 'Accéder à l’espace',
     viewPrefix: 'Vue',
     items: LANDING_PROFILES_SHOWCASE,
   },
@@ -583,10 +598,15 @@ const FR_LANDING: LandingCopy = {
     title: 'Vérifier l’authenticité d’un acte académique',
     subtitle:
       'Employeurs, institutions partenaires et étudiants peuvent contrôler instantanément un diplôme, un relevé de notes ou une attestation à partir de son numéro de série ou de son code QR.',
-    examplesLabel: 'Exemples de numéros de série à tester :',
-    testUnknownBtn: 'Tester code inexistant',
+    examplesLabel: 'Références enregistrées dans le registre :',
+    noExamplesText:
+      'Saisissez le numéro de série ou le code QR inscrit sur votre document officiel.',
+    loadingText: 'Vérification en cours dans le registre de la DReg…',
+    errorText:
+      'Impossible de contacter le service de vérification pour le moment.',
+    avgLabel: 'Moyenne générale',
     inputPlaceholder:
-      'Ex. UEH-DREG-FAMV-2025-00101 ou VERIF-FAMV-00101-UEH',
+      'Ex. UEH-DREG-FAMV-2025-00101 ou code QR officiel',
     submitBtn: 'Vérifier l’acte',
     emptyPrompt:
       'Saisissez un numéro de série ci-dessus pour consulter le registre officiel de la DReg.',
@@ -620,45 +640,29 @@ const FR_LANDING: LandingCopy = {
     readMoreBtn: 'Lire l’annonce complète',
     allModalTitle: 'Toutes les actualités et annonces officielles',
     allModalSubtitle:
-      'Communications publiques de la DReg et des entités pilotes',
+      'Communications publiques publiées par la DReg et les entités UEH',
     publishedBy: 'Publié par :',
     detailFallbackTitle: 'Annonce officielle',
     sourceLabel: 'Source :',
-    items: LANDING_NEWS_ITEMS,
+    emptyTitle: 'Aucune actualité ou annonce publiée pour le moment',
+    emptyDesc:
+      'Les annonces officielles destinées au public et les articles publiés depuis la plateforme apparaîtront ici automatiquement.',
+    badgeAnnouncement: 'Annonce DReg',
+    badgeArticle: 'Article',
   },
   calendar: {
     yearPrefix: 'Année académique',
     title: 'Repères du calendrier académique',
-    milestones: [
-      {
-        periode: 'Septembre – Octobre 2025',
-        titre: 'Importation des admissions & vérification (Note 3)',
-        detail:
-          'Contrôle des pièces NIF/CIN et immatriculation depuis admission.ueh.edu.ht.',
-        etat: 'En cours',
-      },
-      {
-        periode: 'Octobre 2025 – Février 2026',
-        titre: 'Inscriptions pédagogiques & 1re période',
-        detail:
-          'Acquittement des frais (Note 5), choix des cours obligatoires et optionnels.',
-        etat: 'Ouvert',
-      },
-      {
-        periode: 'Février – Juin 2026',
-        titre: '2e période / Quadrimestre & examens ordinaires',
-        detail:
-          'Enseignements, évaluations intra/finales et saisie des notes dans GP7 Web.',
-        etat: 'Programmé',
-      },
-      {
-        periode: 'Juillet – Septembre 2026',
-        titre: 'Session de reprise & délibérations annuelles',
-        detail:
-          'Épreuves de reprise, calcul automatique des décisions et soutenances de mémoires.',
-        etat: 'À venir',
-      },
-    ],
+    emptyTitle: 'Aucune période académique enregistrée',
+    emptyDesc:
+      'Les repères du calendrier académique configurés dans la base s’afficheront ici automatiquement.',
+    statusPublished: 'Notes publiées',
+    statusEnrollmentOpen: 'Inscriptions ouvertes',
+    statusActive: 'En cours',
+    statusClosed: 'Clôturée',
+    detailRangePrefix: 'Période',
+    notesYes: 'Résultats publiés',
+    notesNo: 'Évaluations en cours',
   },
   help: {
     kicker: 'Ressources et prise en main',
@@ -673,16 +677,16 @@ const FR_LANDING: LandingCopy = {
       helpCenterTitle: 'Centre d’aide',
       helpCenterDesc: 'Règlements FAMV, FLA, IERAH et FASCH.',
       supportTitle: 'Support technique',
-      supportDesc: 'Assistance directe auprès de la DReg.',
+      supportDesc: 'Assistance directe auprès du support GP7 Web.',
     },
     tourModalTitle: 'Visite guidée — Découvrir GP7 Web en 4 étapes',
     tourModalSubtitle:
       'Parcours de prise en main pour visiteurs et nouveaux utilisateurs',
     tourSteps: [
-      '1. Explorez les 5 profils ci-dessus : testez l’environnement Étudiant, Professeur, Secrétariat, Doyen ou Administrateur/DReg en un seul clic.',
+      '1. Explorez les 5 profils ci-dessus : consultez les outils réservés aux espaces Étudiant, Professeur, Secrétariat, Doyen et Administrateur/DReg.',
       '2. Simulez une délibération : comparez les règles Cohorte (FAMV, FLA) et Crédit (IERAH, FASCH) dans la section « Moteur de règles académiques ».',
-      '3. Vérifiez un diplôme : utilisez un numéro de série d’exemple dans « Vérifier un acte » pour contrôler son QR code et sa validité.',
-      '4. Connectez-vous : accédez aux modules applicatifs complets via les cartes de démonstration de l’écran de connexion.',
+      '3. Vérifiez un diplôme : saisissez un numéro de série ou un code QR dans « Vérifier un acte » pour contrôler son authenticité en direct.',
+      '4. Connectez-vous : accédez à votre espace sécurisé avec vos identifiants institutionnels ou créez un compte candidat.',
     ],
     closeBtn: 'Fermer',
     guides: LANDING_HELP_GUIDES,
@@ -701,30 +705,34 @@ const FR_LANDING: LandingCopy = {
     phoneHoursLabel: 'Téléphone & horaires',
     emailsLabel: 'Courriels de contact',
     info: LANDING_CONTACT_INFO,
-    sentTitle: 'Message transmis à la DReg (simulation)',
-    sentText: (name, subject, email) =>
-      `Merci ${name}. Votre demande concernant « ${subject} » a bien été enregistrée pour ${email}. Un accusé de réception simulé a été généré.`,
+    sentTitle: 'Message transmis à la DReg avec succès',
+    sentText: (name, subject, email, reference) =>
+      `Merci ${name}. Votre demande concernant « ${subject} » a bien été enregistrée${reference ? ` sous la référence ${reference}` : ''}. Un suivi sera adressé à ${email}.`,
     sendAnotherBtn: 'Envoyer un autre message',
     errName: 'Veuillez indiquer votre nom complet.',
     errEmail: 'Veuillez saisir une adresse courriel valide.',
     errSubject: 'Veuillez préciser l’objet de votre demande.',
     errMessage:
       'Votre message doit contenir au moins 10 caractères pour être traité.',
+    errServer:
+      'Impossible de transmettre votre message pour le moment. Veuillez réessayer.',
     nameLabel: 'Nom complet *',
     namePlaceholder: 'Ex. Marie-Claude Joseph',
     emailLabel: 'Courriel *',
     emailPlaceholder: 'nom@exemple.ht',
-    entityLabel: 'Entité concernée',
+    entityLabel: 'Destinataire / Entité concernée',
+    supportOption: 'Support technique GP7 Web',
     subjectLabel: 'Objet de la demande *',
     subjectPlaceholder: 'Ex. Authentification d’un relevé',
     messageLabel: 'Message détaillé *',
     messagePlaceholder: 'Décrivez votre besoin ou indiquez votre matricule UEH…',
     submitBtn: 'Envoyer le message',
+    sendingBtn: 'Envoi en cours…',
   },
   finalCta: {
     title: 'Prêt à accéder à votre espace ?',
     subtitle:
-      'Ouvrez votre session GP7 Web ou testez directement chacun des profils institutionnels.',
+      'Ouvrez votre session GP7 Web ou créez votre compte candidat pour accéder aux services académiques de l’UEH.',
     contactBtn: 'Contacter la DReg',
   },
   footer: {
@@ -732,9 +740,9 @@ const FR_LANDING: LandingCopy = {
     colPlatform: 'Plateforme',
     colServices: 'Services',
     colHelpLegal: 'Aide et légal',
-    colContact: 'Contact (Démo)',
+    colContact: 'Contact',
     linkEngine: 'Moteur de règles',
-    linkEntities: 'Entités pilotes',
+    linkEntities: 'Entités académiques',
     linkSecurity: 'Sécurité',
     linkHelpCenter: 'Centre d’aide',
     linkLegal: 'Mentions légales',
@@ -796,32 +804,32 @@ const EN_LANDING: LandingCopy = {
     kpiStudents: 'Students',
     kpiCourses: 'Course Units',
     kpiActs: 'QR Deeds',
-    sampleRecordTitle: 'Sample record preview (demo)',
-    sampleRecordBadge: 'Note 3 & 5 OK',
-    sampleEntityLabel: 'Entity:',
-    sampleLevelLabel: 'Level:',
-    sampleLevelValue: 'Preparatory',
-    sampleDecisionLabel: 'Decision:',
-    sampleDecisionValue: 'Promotion approved',
-    sampleActKicker: 'Official A4 Deed',
-    sampleActTitle: 'Verified Diploma & Transcript',
-    sampleQrTag: 'QR Specimen',
+    liveOverviewTitle: 'Live UEH Registry Status',
+    liveOverviewBadge: 'Live Database',
+    liveEntitiesLabel: 'Active entities:',
+    liveAdmissionsLabel: 'Admissions:',
+    liveAdmissionsOpenCount: (open, total) => `${open} / ${total} open`,
+    livePeriodsLabel: 'Active periods:',
+    liveRegistryKicker: 'Deeds Registry',
+    liveRegistryTitle: 'Public QR Verification',
+    liveRegistryEmpty: 'No published deeds',
+    liveRegistryTag: 'Authenticated',
   },
   trust: {
-    headline: 'Deployed in pilot phase across 4 entities of the State University of Haiti',
+    headline: 'Deployed across academic entities of the State University of Haiti',
   },
   stats: {
     studentsLabel: 'Student Records',
-    studentsSub: 'Registered across 4 entities',
+    studentsSub: 'Registered in GP7 Web',
     coursesLabel: 'Cataloged Courses',
     coursesSub: 'Mandatory & elective',
     actsLabel: 'Academic Deeds',
     actsSub: 'Verifiable by QR code',
-    entitiesLabel: 'Pilot Entities',
+    entitiesLabel: 'Active Entities',
     entitiesSub: 'Active internal rules',
     passRateLabel: 'Regular Progress',
     passRateSub: 'Active or graduated',
-    footnote: 'Demonstration figures computed live from the GP7 Web pilot database.',
+    footnote: 'Live metrics computed directly from the official GP7 Web database.',
   },
   features: {
     kicker: 'Full functional coverage',
@@ -896,7 +904,7 @@ const EN_LANDING: LandingCopy = {
     title: 'A workspace designed for every university role',
     subtitle:
       'Select a profile below to preview its dedicated interface and daily tools.',
-    testSpacePrefix: 'Try workspace:',
+    accessSpacePrefix: 'Open workspace:',
     viewPrefix: 'View:',
     items: [
       {
@@ -1220,9 +1228,13 @@ const EN_LANDING: LandingCopy = {
     title: 'Verify the authenticity of an academic deed',
     subtitle:
       'Employers, partner universities, and students can instantly verify a diploma, transcript, or certificate using its serial number or QR code.',
-    examplesLabel: 'Sample serial numbers to test:',
-    testUnknownBtn: 'Test unknown code',
-    inputPlaceholder: 'E.g. UEH-DREG-FAMV-2025-00101 or VERIF-FAMV-00101-UEH',
+    examplesLabel: 'Registered references in database:',
+    noExamplesText:
+      'Enter the serial number or QR verification code printed on your official document.',
+    loadingText: 'Checking the official DReg registry…',
+    errorText: 'Unable to reach the verification service right now.',
+    avgLabel: 'Overall Average',
+    inputPlaceholder: 'E.g. UEH-DREG-FAMV-2025-00101 or official QR code',
     submitBtn: 'Verify deed',
     emptyPrompt:
       'Enter a serial number above to query the official DReg registry.',
@@ -1286,93 +1298,29 @@ const EN_LANDING: LandingCopy = {
     viewAllBtn: 'View all announcements',
     readMoreBtn: 'Read full announcement',
     allModalTitle: 'All official news and announcements',
-    allModalSubtitle: 'Public communications from DReg and pilot entities',
+    allModalSubtitle: 'Public communications from DReg and UEH entities',
     publishedBy: 'Published by:',
     detailFallbackTitle: 'Official announcement',
     sourceLabel: 'Source:',
-    items: [
-      {
-        id: 'NEWS-1',
-        categorie: 'Calendrier',
-        date: 'October 14, 2025',
-        entite: 'Central DReg',
-        titre: 'Opening of course registration for the 2025-2026 academic year',
-        resume:
-          'Admitted and returning students across the 4 pilot entities can now confirm their course selection after administrative verification.',
-        contenuComplet:
-          'The Office of the Registrar (DReg) informs the university community that the course registration window for 2025-2026 is open in GP7 Web for FAMV, FLA, IERAH/ISSERS, and FASCH. Per Notes 3 and 5, dossier verification and tuition clearance are required prior to selecting mandatory and elective courses.',
-        auteur: 'Office of the Registrar (DReg)',
-      },
-      {
-        id: 'NEWS-2',
-        categorie: 'Système',
-        date: 'October 9, 2025',
-        entite: 'FAMV · FLA · IERAH · FASCH',
-        titre: 'Rollout of public QR verification for diplomas and transcripts',
-        resume:
-          'Any employer or partner institution can now verify the authenticity of a UEH deed in seconds.',
-        contenuComplet:
-          'To strengthen academic trust and prevent document forgery, GP7 Web equips every official diploma, attestation, and transcript with a unique serial number and publicly verifiable QR code.',
-        auteur: 'UEH Security & Information Systems Unit',
-      },
-      {
-        id: 'NEWS-3',
-        categorie: 'Règlement',
-        date: 'October 3, 2025',
-        entite: 'FASCH · IERAH/ISSERS',
-        titre: 'Harmonized automated promotion rules for Credit and Cohort systems',
-        resume:
-          'Deliberation boards benefit from a rules engine configured to each faculty’s internal regulations.',
-        contenuComplet:
-          'GP7 Web automatically applies entity-specific thresholds: ≥ 65 average at FAMV, ≥ 60 at FLA, passed course count in specialty at IERAH/ISSERS, and the strict 3-retake cap per course at FASCH.',
-        auteur: 'Inter-Entity Academic Commission',
-      },
-      {
-        id: 'NEWS-4',
-        categorie: 'Cérémonie',
-        date: 'September 26, 2025',
-        entite: 'FAMV — Damien',
-        titre: 'Completion of thesis defenses and 2024-2025 minutes publication',
-        resume:
-          'Jury-approved defense minutes are now archived and linked to graduation records.',
-        contenuComplet:
-          'All theses defended at the Faculty of Agronomy and Veterinary Medicine during the latest session are now recorded in GP7 Web with jury composition, honors, and minutes ID.',
-        auteur: 'FAMV Dean’s Office & Registrar',
-      },
-    ],
+    emptyTitle: 'No public announcements published yet',
+    emptyDesc:
+      'Official announcements and published articles from DReg and entities will appear here automatically.',
+    badgeAnnouncement: 'DReg Announcement',
+    badgeArticle: 'Article',
   },
   calendar: {
     yearPrefix: 'Academic year',
     title: 'Academic calendar milestones',
-    milestones: [
-      {
-        periode: 'September – October 2025',
-        titre: 'Admission import & verification (Note 3)',
-        detail:
-          'Check NIF/CIN documents and matriculate candidates from admission.ueh.edu.ht.',
-        etat: 'In progress',
-      },
-      {
-        periode: 'October 2025 – February 2026',
-        titre: 'Course registration & 1st term',
-        detail:
-          'Tuition payment clearance (Note 5) and selection of mandatory and elective courses.',
-        etat: 'Open',
-      },
-      {
-        periode: 'February – June 2026',
-        titre: '2nd term & regular exams',
-        detail: 'Instruction, midterm/final exams, and grade entry in GP7 Web.',
-        etat: 'Scheduled',
-      },
-      {
-        periode: 'July – September 2026',
-        titre: 'Retake session & annual deliberations',
-        detail:
-          'Retake exams, automated decision calculation, and thesis defenses.',
-        etat: 'Upcoming',
-      },
-    ],
+    emptyTitle: 'No academic periods recorded',
+    emptyDesc:
+      'Configured academic calendar periods from the database will appear here automatically.',
+    statusPublished: 'Grades published',
+    statusEnrollmentOpen: 'Registration open',
+    statusActive: 'Active',
+    statusClosed: 'Closed',
+    detailRangePrefix: 'Period',
+    notesYes: 'Results published',
+    notesNo: 'Assessments ongoing',
   },
   help: {
     kicker: 'Resources & onboarding',
@@ -1387,15 +1335,15 @@ const EN_LANDING: LandingCopy = {
       helpCenterTitle: 'Help Center',
       helpCenterDesc: 'FAMV, FLA, IERAH & FASCH rules.',
       supportTitle: 'Technical Support',
-      supportDesc: 'Direct assistance from DReg.',
+      supportDesc: 'Direct assistance from GP7 Web support.',
     },
     tourModalTitle: 'Guided Tour — Discover GP7 Web in 4 steps',
     tourModalSubtitle: 'Quick-start walkthrough for visitors and new users',
     tourSteps: [
-      '1. Explore the 5 profiles above: preview Student, Professor, Secretariat, Dean, or Admin/DReg environments in one click.',
+      '1. Explore the 5 profiles above: review Student, Professor, Secretariat, Dean, and Admin/DReg capabilities.',
       '2. Simulate a deliberation: compare Cohort (FAMV, FLA) and Credit (IERAH, FASCH) rules in the Rules Engine section.',
-      '3. Verify a diploma: click a sample serial number under Verify Deed to inspect its QR code and status.',
-      '4. Sign in: access all application modules using the demonstration role cards on the login screen.',
+      '3. Verify a diploma: enter a serial number or QR code under Verify Deed to inspect its authenticity live.',
+      '4. Sign in: access your secure workspace with your institutional credentials or create a candidate account.',
     ],
     closeBtn: 'Close',
     guides: [
@@ -1447,7 +1395,7 @@ const EN_LANDING: LandingCopy = {
         id: 'faq-1',
         question: 'How do I access my GP7 Web workspace for the first time?',
         reponse:
-          'Click "Sign in or Create Account" at the top of the page, then enter your UEH student code, NIF, CIN, or email. In demo mode you can also launch any role in one click.',
+          'Click "Sign in or Create Account" at the top of the page, then enter your UEH student code, NIF, CIN, or institutional email. Candidates can also create an account from the same screen.',
       },
       {
         id: 'faq-2',
@@ -1504,32 +1452,35 @@ const EN_LANDING: LandingCopy = {
     info: {
       ...LANDING_CONTACT_INFO,
       horaires: 'Monday to Friday · 8:00 AM – 4:00 PM',
-      noteDemonstration:
-        'Demonstration contact details provided for reference in the GP7 Web pilot environment.',
+      noteInstitutionnelle:
+        'Office of the Registrar (DReg) — Central desk for deed verification and GP7 Web user support.',
     },
-    sentTitle: 'Message sent to DReg (simulation)',
-    sentText: (name, subject, email) =>
-      `Thank you ${name}. Your inquiry regarding "${subject}" has been logged for ${email}. A simulated confirmation has been generated.`,
+    sentTitle: 'Message sent to DReg successfully',
+    sentText: (name, subject, email, reference) =>
+      `Thank you ${name}. Your inquiry regarding "${subject}" has been registered${reference ? ` under reference ${reference}` : ''}. A response will be sent to ${email}.`,
     sendAnotherBtn: 'Send another message',
     errName: 'Please enter your full name.',
     errEmail: 'Please enter a valid email address.',
     errSubject: 'Please specify the subject of your inquiry.',
     errMessage: 'Your message must be at least 10 characters long.',
+    errServer: 'Unable to send your message right now. Please try again.',
     nameLabel: 'Full name *',
     namePlaceholder: 'E.g. Marie-Claude Joseph',
     emailLabel: 'Email *',
     emailPlaceholder: 'name@example.ht',
-    entityLabel: 'Target entity',
+    entityLabel: 'Recipient / Target entity',
+    supportOption: 'GP7 Web Technical Support',
     subjectLabel: 'Subject *',
     subjectPlaceholder: 'E.g. Transcript verification',
     messageLabel: 'Detailed message *',
     messagePlaceholder: 'Describe your request or include your UEH student ID…',
     submitBtn: 'Send message',
+    sendingBtn: 'Sending…',
   },
   finalCta: {
     title: 'Ready to access your workspace?',
     subtitle:
-      'Sign in to GP7 Web or test any of the institutional profiles directly.',
+      'Sign in to GP7 Web or create your candidate account to access official UEH academic services.',
     contactBtn: 'Contact DReg',
   },
   footer: {
@@ -1537,9 +1488,9 @@ const EN_LANDING: LandingCopy = {
     colPlatform: 'Platform',
     colServices: 'Services',
     colHelpLegal: 'Help & Legal',
-    colContact: 'Contact (Demo)',
+    colContact: 'Contact',
     linkEngine: 'Rules Engine',
-    linkEntities: 'Pilot Entities',
+    linkEntities: 'Academic Entities',
     linkSecurity: 'Security',
     linkHelpCenter: 'Help Center',
     linkLegal: 'Legal Notice',
@@ -1677,32 +1628,32 @@ const HT_LANDING: LandingCopy = {
     kpiStudents: 'Etidyan',
     kpiCourses: 'Inite ans.',
     kpiActs: 'Ak QR',
-    sampleRecordTitle: 'Apèsi dosye tip (egzanp)',
-    sampleRecordBadge: 'Nòt 3 & 5 OK',
-    sampleEntityLabel: 'Antite :',
-    sampleLevelLabel: 'Nivo :',
-    sampleLevelValue: 'Pwopedetik',
-    sampleDecisionLabel: 'Desizyon :',
-    sampleDecisionValue: 'Pasaj otorize',
-    sampleActKicker: 'Ak ofisyèl A4',
-    sampleActTitle: 'Diplòm & Relve sekirize',
-    sampleQrTag: 'Echantiyon QR',
+    liveOverviewTitle: 'Eta rejis UEH la an dirèk',
+    liveOverviewBadge: 'Baz done reyèl',
+    liveEntitiesLabel: 'Antite aktif :',
+    liveAdmissionsLabel: 'Admisyon :',
+    liveAdmissionsOpenCount: (open, total) => `${open} / ${total} louvri`,
+    livePeriodsLabel: 'Peryòd aktif :',
+    liveRegistryKicker: 'Rejis ak akademik',
+    liveRegistryTitle: 'Verifikasyon QR piblik',
+    liveRegistryEmpty: 'Pa gen okenn ak pibliye',
+    liveRegistryTag: 'Otantifye',
   },
   trust: {
-    headline: 'Deplwaye an faz pilòt nan 4 antite Inivèsite Leta d Ayiti',
+    headline: 'Deplwaye nan antite akademik Inivèsite Leta d Ayiti yo',
   },
   stats: {
     studentsLabel: 'Dosye etidyan',
-    studentsSub: 'Imatrikile sou 4 antite',
+    studentsSub: 'Imatrikile nan GP7 Web',
     coursesLabel: 'Kou referanse',
     coursesSub: 'Obligatwa & opsyonèl',
     actsLabel: 'Ak akademik',
     actsSub: 'Verifyab ak kòd QR',
-    entitiesLabel: 'Antite pilòt',
+    entitiesLabel: 'Antite aktif',
     entitiesSub: 'Règleman pwòp aktif',
     passRateLabel: 'Pakou regilye',
     passRateSub: 'An kou oswa diplome',
-    footnote: 'Done demonstrasyon ki kalkile an dirèk apati baz pilòt GP7 Web la.',
+    footnote: 'Endikatè yo kalkile an tan reyèl apati baz done ofisyèl GP7 Web la.',
   },
   features: {
     kicker: 'Kouvèti fonksyonèl konplè',
@@ -1777,7 +1728,7 @@ const HT_LANDING: LandingCopy = {
     title: 'Yon espas ki fèt pou chak pwofil inivèsitè',
     subtitle:
       'Chwazi yon pwofil anba a pou dekouvri entèfas dedye li ak zouti chak jou li yo.',
-    testSpacePrefix: 'Teste espas',
+    accessSpacePrefix: 'Ale nan espas',
     viewPrefix: 'Vi',
     items: [
       {
@@ -2099,9 +2050,13 @@ const HT_LANDING: LandingCopy = {
     title: 'Verifye otantisite yon ak akademik',
     subtitle:
       'Anplwayè, inivèsite patnè ak etidyan kapab kontwole imedyatman yon diplòm, relve nòt oswa atestasyon apati nimewo seri oswa kòd QR li.',
-    examplesLabel: 'Egzanp nimewo seri pou teste :',
-    testUnknownBtn: 'Teste yon kòd ki pa egziste',
-    inputPlaceholder: 'Egz. UEH-DREG-FAMV-2025-00101 oswa VERIF-FAMV-00101-UEH',
+    examplesLabel: 'Referans ki anrejistre nan rejis la :',
+    noExamplesText:
+      'Antre nimewo seri oswa kòd QR ki enprime sou dokiman ofisyèl ou a.',
+    loadingText: 'Verifikasyon ap fèt nan rejis ofisyèl DReg la…',
+    errorText: 'Enposib pou kontakte sèvis verifikasyon an pou kounye a.',
+    avgLabel: 'Mwayèn jeneral',
+    inputPlaceholder: 'Egz. UEH-DREG-FAMV-2025-00101 oswa kòd QR ofisyèl',
     submitBtn: 'Verifye ak la',
     emptyPrompt:
       'Antre yon nimewo seri anwo a pou konsilte rejis ofisyèl DReg la.',
@@ -2165,90 +2120,29 @@ const HT_LANDING: LandingCopy = {
     viewAllBtn: 'Wè tout anons yo',
     readMoreBtn: 'Li anons konplè a',
     allModalTitle: 'Tout nouvèl ak anons ofisyèl yo',
-    allModalSubtitle: 'Kominikasyon piblik DReg ak antite pilòt yo',
+    allModalSubtitle: 'Kominikasyon piblik DReg ak antite UEH yo',
     publishedBy: 'Pibliye pa :',
     detailFallbackTitle: 'Anons ofisyèl',
     sourceLabel: 'Sous :',
-    items: [
-      {
-        id: 'NEWS-1',
-        categorie: 'Calendrier',
-        date: '14 oktòb 2025',
-        entite: 'DReg Santral',
-        titre: 'Ouvèti enskripsyon pedagojik pou ane 2025-2026 la',
-        resume:
-          'Etidyan ki admèt ak sa k ap re-enskri nan 4 antite pilòt yo kapab valide chwa kou yo kounye a apre kontwòl administratif.',
-        contenuComplet:
-          'Direksyon Biwo Rejistrè a (DReg) enfòme tout kominote inivèsitè a ke peryòd enskripsyon pedagojik 2025-2026 la louvri nan GP7 Web pou FAMV, FLA, IERAH/ISSERS ak FASCH.',
-        auteur: 'Direksyon Biwo Rejistrè a (DReg)',
-      },
-      {
-        id: 'NEWS-2',
-        categorie: 'Système',
-        date: '09 oktòb 2025',
-        entite: 'FAMV · FLA · IERAH · FASCH',
-        titre: 'Deplwaman verifikasyon piblik diplòm ak relve pa kòd QR',
-        resume:
-          'Nenpòt anplwayè oswa enstitisyon patnè kapab verifye otantisite yon ak UEH nan kèk segonn.',
-        contenuComplet:
-          'Pou ranfòse konfyans akademik epi anpeche fo dokiman, GP7 Web mete yon nimewo seri inik ak yon kòd QR verifyab sou chak diplòm, atestasyon ak relve nòt ofisyèl.',
-        auteur: 'Selil Sekirite & Sistèm Enfòmasyon UEH',
-      },
-      {
-        id: 'NEWS-3',
-        categorie: 'Règlement',
-        date: '03 oktòb 2025',
-        entite: 'FASCH · IERAH/ISSERS',
-        titre: 'Amonizasyon kalkil otomatik pasaj nan rejim Kredi ak Kowòt',
-        resume:
-          'Komisyon deliberasyon yo gen yon motè règ ki adapte ak règleman entèn chak fakilte.',
-        contenuComplet:
-          'Motè deliberasyon GP7 Web aplike papòt pwòp chak antite : ≥ 65 nan FAMV, ≥ 60 nan FLA, kantite kou reyisi nan IERAH/ISSERS ak limit 3 repriz pa kou nan FASCH.',
-        auteur: 'Komisyon Akademik Ant-Antite',
-      },
-      {
-        id: 'NEWS-4',
-        categorie: 'Cérémonie',
-        date: '26 septanm 2025',
-        entite: 'FAMV — Damien',
-        titre: 'Fen soutnans memwa ak edisyon pwosè-vèbal 2024-2025 yo',
-        resume:
-          'Pwosè-vèbal soutnans jiri yo valide yo achive epi lye ak dosye diplomasyon yo.',
-        contenuComplet:
-          'Tout memwa ki soutni nan Fakilte Agwonomi ak Medsin Veterinè yo anrejistre nan GP7 Web ak konpozisyon jiri yo ak mansyon yo.',
-        auteur: 'Dekanat ak Rejistrarya FAMV',
-      },
-    ],
+    emptyTitle: 'Pa gen okenn nouvèl oswa anons piblik pou kounye a',
+    emptyDesc:
+      'Anons ofisyèl ak atik ki pibliye nan platfòm nan ap parèt la a otomatikman.',
+    badgeAnnouncement: 'Anons DReg',
+    badgeArticle: 'Atik',
   },
   calendar: {
     yearPrefix: 'Ane akademik',
     title: 'Repè kalandriye akademik la',
-    milestones: [
-      {
-        periode: 'Septanm – Oktòb 2025',
-        titre: 'Enpòtasyon admisyon & verifikasyon (Nòt 3)',
-        detail: 'Kontwòl pyès NIF/CIN ak imatrikilasyon depi admission.ueh.edu.ht.',
-        etat: 'An kou',
-      },
-      {
-        periode: 'Oktòb 2025 – Fevriye 2026',
-        titre: 'Enskripsyon pedagojik & 1ye peryòd',
-        detail: 'Pèman frè (Nòt 5), chwa kou obligatwa ak opsyonèl.',
-        etat: 'Louvri',
-      },
-      {
-        periode: 'Fevriye – Jen 2026',
-        titre: '2e peryòd / Kadrimès & egzamen òdinè',
-        detail: 'Kou, evalyasyon intra/final ak antre nòt nan GP7 Web.',
-        etat: 'Pwograme',
-      },
-      {
-        periode: 'Jiyè – Septanm 2026',
-        titre: 'Sesyon repriz & deliberasyon anyèl',
-        detail: 'Eprèv repriz, kalkil otomatik desizyon ak soutnans memwa.',
-        etat: 'Ap vini',
-      },
-    ],
+    emptyTitle: 'Pa gen okenn peryòd akademik ki anrejistre',
+    emptyDesc:
+      'Peryòd kalandriye ki konfigire nan baz done a ap parèt la a otomatikman.',
+    statusPublished: 'Nòt pibliye',
+    statusEnrollmentOpen: 'Enskripsyon louvri',
+    statusActive: 'An kou',
+    statusClosed: 'Fèmen',
+    detailRangePrefix: 'Peryòd',
+    notesYes: 'Rezilta pibliye',
+    notesNo: 'Evalyasyon an kou',
   },
   help: {
     kicker: 'Resous ak akonpayman',
@@ -2263,15 +2157,15 @@ const HT_LANDING: LandingCopy = {
       helpCenterTitle: 'Sant èd',
       helpCenterDesc: 'Règleman FAMV, FLA, IERAH ak FASCH.',
       supportTitle: 'Sipò teknik',
-      supportDesc: 'Asistans dirèk nan men DReg.',
+      supportDesc: 'Asistans dirèk auprès sipò GP7 Web.',
     },
     tourModalTitle: 'Vizit gide — Dekouvri GP7 Web an 4 etap',
     tourModalSubtitle: 'Pakou demaraj pou vizitè ak nouvo itilizatè',
     tourSteps: [
-      '1. Eksplore 5 pwofil anwo yo : teste espas Etidyan, Pwofesè, Sekretarya, Dwayen oswa Administratè/DReg nan yon sèl klik.',
+      '1. Eksplore 5 pwofil anwo yo : dekouvri fonksyonalite espas Etidyan, Pwofesè, Sekretarya, Dwayen ak Administratè/DReg.',
       '2. Simile yon deliberasyon : konpare règ Kowòt (FAMV, FLA) ak Kredi (IERAH, FASCH) nan seksyon Motè règ yo.',
-      '3. Verifye yon diplòm : itilize yon nimewo seri egzanp nan Verifye yon ak pou kontwole kòd QR li.',
-      '4. Konekte : aksede ak tout modil yo atravè kat demonstrasyon yo nan ekran koneksyon an.',
+      '3. Verifye yon diplòm : antre yon nimewo seri oswa kòd QR nan Verifye yon ak pou kontwole otantisite li an dirèk.',
+      '4. Konekte : aksede ak espas sekirize w la ak idantifyan enstitisyonèl ou oswa kreye yon kont kandida.',
     ],
     closeBtn: 'Fèmen',
     guides: [
@@ -2380,32 +2274,35 @@ const HT_LANDING: LandingCopy = {
     info: {
       ...LANDING_CONTACT_INFO,
       horaires: 'Lendi rive vandredi · 8 è – 4 è PM',
-      noteDemonstration:
-        'Kowòdone demonstrasyon bay pou referans nan anviwònman pilòt GP7 Web la.',
+      noteInstitutionnelle:
+        'Direksyon Biwo Rejistrè a (DReg) — Sèvis santral otantifikasyon ak sipò itilizatè GP7 Web.',
     },
-    sentTitle: 'Mesaj voye bay DReg (similasyon)',
-    sentText: (name, subject, email) =>
-      `Mèsi ${name}. Demann ou sou « ${subject} » anrejistre pou ${email}. Yon akize resepsyon simule jenere.`,
+    sentTitle: 'Mesaj voye bay DReg avèk siksè',
+    sentText: (name, subject, email, reference) =>
+      `Mèsi ${name}. Demann ou sou « ${subject} » anrejistre${reference ? ` anba referans ${reference}` : ''}. Y ap voye yon repons nan ${email}.`,
     sendAnotherBtn: 'Voye yon lòt mesaj',
     errName: 'Tanpri endike non konplè ou.',
     errEmail: 'Tanpri antre yon adrès imèl valid.',
     errSubject: 'Tanpri presize sijè demann ou an.',
     errMessage: 'Mesaj ou dwe gen omwen 10 karaktè.',
+    errServer: 'Enposib pou voye mesaj la pou kounye a. Tanpri eseye ankò.',
     nameLabel: 'Non konplè *',
     namePlaceholder: 'Egz. Marie-Claude Joseph',
     emailLabel: 'Imèl *',
     emailPlaceholder: 'non@egzanp.ht',
-    entityLabel: 'Antite konsène',
+    entityLabel: 'Destinatè / Antite konsène',
+    supportOption: 'Sipò teknik GP7 Web',
     subjectLabel: 'Sijè demann lan *',
     subjectPlaceholder: 'Egz. Otantifikasyon yon relve nòt',
     messageLabel: 'Mesaj detaye *',
     messagePlaceholder: 'Dekri bezwen ou oswa mete matrikil UEH ou…',
     submitBtn: 'Voye mesaj la',
+    sendingBtn: 'Voyaj ap fèt…',
   },
   finalCta: {
     title: 'Prè pou ale nan espas ou ?',
     subtitle:
-      'Louvri sesyon GP7 Web ou oswa teste dirèkteman chak pwofil enstitisyonèl yo.',
+      'Louvri sesyon GP7 Web ou oswa kreye kont kandida w pou jwenn aksè ak sèvis UEH yo.',
     contactBtn: 'Kontakte DReg',
   },
   footer: {
@@ -2413,9 +2310,9 @@ const HT_LANDING: LandingCopy = {
     colPlatform: 'Platfòm',
     colServices: 'Sèvis',
     colHelpLegal: 'Èd ak legal',
-    colContact: 'Kontak (Demo)',
+    colContact: 'Kontak',
     linkEngine: 'Motè règ',
-    linkEntities: 'Antite pilòt',
+    linkEntities: 'Antite akademik',
     linkSecurity: 'Sekirite',
     linkHelpCenter: 'Sant èd',
     linkLegal: 'Mansyon legal',
@@ -2538,33 +2435,33 @@ const ES_LANDING: LandingCopy = {
     kpiStudents: 'Estudiantes',
     kpiCourses: 'Unidades',
     kpiActs: 'Actas QR',
-    sampleRecordTitle: 'Vista previa de expediente (ejemplo)',
-    sampleRecordBadge: 'Nota 3 y 5 OK',
-    sampleEntityLabel: 'Entidad:',
-    sampleLevelLabel: 'Nivel:',
-    sampleLevelValue: 'Propedéutico',
-    sampleDecisionLabel: 'Decisión:',
-    sampleDecisionValue: 'Promoción autorizada',
-    sampleActKicker: 'Documento oficial A4',
-    sampleActTitle: 'Diploma e Historial seguros',
-    sampleQrTag: 'Muestra QR',
+    liveOverviewTitle: 'Estado en vivo del registro UEH',
+    liveOverviewBadge: 'Datos reales',
+    liveEntitiesLabel: 'Entidades activas:',
+    liveAdmissionsLabel: 'Admisiones:',
+    liveAdmissionsOpenCount: (open, total) => `${open} / ${total} abiertas`,
+    livePeriodsLabel: 'Períodos activos:',
+    liveRegistryKicker: 'Registro de actas',
+    liveRegistryTitle: 'Verificación QR pública',
+    liveRegistryEmpty: 'Sin actas publicadas',
+    liveRegistryTag: 'Autenticado',
   },
   trust: {
-    headline: 'Desplegado en fase piloto en 4 entidades de la Universidad Estatal de Haití',
+    headline: 'Desplegado en las entidades académicas de la Universidad Estatal de Haití',
   },
   stats: {
     studentsLabel: 'Expedientes estudiantiles',
-    studentsSub: 'Matriculados en 4 entidades',
+    studentsSub: 'Matriculados en GP7 Web',
     coursesLabel: 'Cursos registrados',
     coursesSub: 'Obligatorios y optativos',
     actsLabel: 'Documentos académicos',
     actsSub: 'Verificables por código QR',
-    entitiesLabel: 'Entidades piloto',
+    entitiesLabel: 'Entidades activas',
     entitiesSub: 'Reglamentos propios activos',
     passRateLabel: 'Trayectorias regulares',
     passRateSub: 'En curso o graduados',
     footnote:
-      'Datos de demostración calculados en vivo desde la base piloto de GP7 Web.',
+      'Indicadores calculados en tiempo real desde la base de datos oficial GP7 Web.',
   },
   features: {
     kicker: 'Cobertura funcional completa',
@@ -2639,7 +2536,7 @@ const ES_LANDING: LandingCopy = {
     title: 'Un espacio diseñado para cada perfil universitario',
     subtitle:
       'Seleccione un perfil a continuación para explorar su interfaz dedicada y sus herramientas diarias.',
-    testSpacePrefix: 'Probar espacio:',
+    accessSpacePrefix: 'Acceder al espacio:',
     viewPrefix: 'Vista',
     items: [
       {
@@ -2963,10 +2860,14 @@ const ES_LANDING: LandingCopy = {
     title: 'Verificar la autenticidad de un documento académico',
     subtitle:
       'Empleadores, universidades asociadas y estudiantes pueden comprobar al instante un diploma, historial o constancia por su número de serie o código QR.',
-    examplesLabel: 'Ejemplos de números de serie para probar:',
-    testUnknownBtn: 'Probar código inexistente',
+    examplesLabel: 'Referencias registradas en la base:',
+    noExamplesText:
+      'Ingrese el número de serie o código QR impreso en su documento oficial.',
+    loadingText: 'Verificando en el registro oficial de la DReg…',
+    errorText: 'No se pudo contactar el servicio de verificación en este momento.',
+    avgLabel: 'Promedio general',
     inputPlaceholder:
-      'Ej. UEH-DREG-FAMV-2025-00101 o VERIF-FAMV-00101-UEH',
+      'Ej. UEH-DREG-FAMV-2025-00101 o código QR oficial',
     submitBtn: 'Verificar acta',
     emptyPrompt:
       'Ingrese un número de serie arriba para consultar el registro oficial de la DReg.',
@@ -3031,94 +2932,29 @@ const ES_LANDING: LandingCopy = {
     readMoreBtn: 'Leer anuncio completo',
     allModalTitle: 'Todas las noticias y anuncios oficiales',
     allModalSubtitle:
-      'Comunicaciones públicas de la DReg y las entidades piloto',
+      'Comunicaciones públicas de la DReg y las entidades UEH',
     publishedBy: 'Publicado por:',
     detailFallbackTitle: 'Anuncio oficial',
     sourceLabel: 'Fuente:',
-    items: [
-      {
-        id: 'NEWS-1',
-        categorie: 'Calendrier',
-        date: '14 de octubre de 2025',
-        entite: 'DReg Central',
-        titre: 'Apertura de inscripciones académicas para el año 2025-2026',
-        resume:
-          'Los estudiantes admitidos y reingresados de las 4 entidades piloto ya pueden confirmar su selección de cursos.',
-        contenuComplet:
-          'La Dirección del Registro (DReg) informa a la comunidad universitaria que la ventana de inscripción académica 2025-2026 está abierta en GP7 Web para FAMV, FLA, IERAH/ISSERS y FASCH.',
-        auteur: 'Dirección del Registro (DReg)',
-      },
-      {
-        id: 'NEWS-2',
-        categorie: 'Système',
-        date: '09 de octubre de 2025',
-        entite: 'FAMV · FLA · IERAH · FASCH',
-        titre: 'Despliegue de la verificación pública de diplomas por código QR',
-        resume:
-          'Cualquier empleador o institución socia puede validar un documento oficial de la UEH en segundos.',
-        contenuComplet:
-          'Para fortalecer la confianza académica y evitar falsificaciones, GP7 Web incorpora un número de serie único y código QR verificable en cada diploma e historial.',
-        auteur: 'Unidad de Seguridad y Sistemas UEH',
-      },
-      {
-        id: 'NEWS-3',
-        categorie: 'Règlement',
-        date: '03 de octubre de 2025',
-        entite: 'FASCH · IERAH/ISSERS',
-        titre: 'Armonización automática de reglas en régimen Crédito y Cohorte',
-        resume:
-          'Las comisiones de deliberación cuentan con un motor de reglas configurado por facultad.',
-        contenuComplet:
-          'GP7 Web aplica automáticamente los umbrales propios de cada entidad: ≥ 65 en FAMV, ≥ 60 en FLA, cursos aprobados en IERAH/ISSERS y máximo 3 recuperaciones en FASCH.',
-        auteur: 'Comisión Académica Inter-Entidades',
-      },
-      {
-        id: 'NEWS-4',
-        categorie: 'Cérémonie',
-        date: '26 de septiembre de 2025',
-        entite: 'FAMV — Damien',
-        titre: 'Cierre de defensas de tesis y publicación de actas 2024-2025',
-        resume:
-          'Las actas aprobadas por los jurados quedan archivadas y vinculadas a los expedientes de titulación.',
-        contenuComplet:
-          'Todas las tesis defendidas en FAMV durante la última sesión se registraron en GP7 Web con sus jurados y menciones.',
-        auteur: 'Decanato y Registro FAMV',
-      },
-    ],
+    emptyTitle: 'No hay noticias ni anuncios publicados por el momento',
+    emptyDesc:
+      'Los anuncios oficiales y artículos publicados desde la plataforma aparecerán aquí automáticamente.',
+    badgeAnnouncement: 'Anuncio DReg',
+    badgeArticle: 'Artículo',
   },
   calendar: {
     yearPrefix: 'Año académico',
     title: 'Hitos del calendario académico',
-    milestones: [
-      {
-        periode: 'Septiembre – Octubre 2025',
-        titre: 'Importación de admisiones y verificación (Nota 3)',
-        detail:
-          'Control de documentos NIF/CIN y matrícula desde admission.ueh.edu.ht.',
-        etat: 'En curso',
-      },
-      {
-        periode: 'Octubre 2025 – Febrero 2026',
-        titre: 'Inscripciones académicas y 1er período',
-        detail:
-          'Pago de aranceles (Nota 5), selección de cursos obligatorios y optativos.',
-        etat: 'Abierto',
-      },
-      {
-        periode: 'Febrero – Junio 2026',
-        titre: '2do período / Cuatrimestre y exámenes ordinarios',
-        detail:
-          'Clases, evaluaciones parciales/finales y registro de notas en GP7 Web.',
-        etat: 'Programado',
-      },
-      {
-        periode: 'Julio – Septiembre 2026',
-        titre: 'Sesión de recuperación y deliberaciones anuales',
-        detail:
-          'Exámenes de recuperación, cálculo automático de decisiones y defensas de tesis.',
-        etat: 'Próximamente',
-      },
-    ],
+    emptyTitle: 'No hay períodos académicos registrados',
+    emptyDesc:
+      'Los períodos configurados en la base de datos se mostrarán aquí automáticamente.',
+    statusPublished: 'Notas publicadas',
+    statusEnrollmentOpen: 'Inscripciones abiertas',
+    statusActive: 'En curso',
+    statusClosed: 'Cerrado',
+    detailRangePrefix: 'Período',
+    notesYes: 'Resultados publicados',
+    notesNo: 'Evaluaciones en curso',
   },
   help: {
     kicker: 'Recursos y acompañamiento',
@@ -3133,15 +2969,15 @@ const ES_LANDING: LandingCopy = {
       helpCenterTitle: 'Centro de ayuda',
       helpCenterDesc: 'Reglamentos FAMV, FLA, IERAH y FASCH.',
       supportTitle: 'Soporte técnico',
-      supportDesc: 'Asistencia directa con la DReg.',
+      supportDesc: 'Asistencia directa con el soporte GP7 Web.',
     },
     tourModalTitle: 'Visita guiada — Descubra GP7 Web en 4 pasos',
     tourModalSubtitle: 'Recorrido inicial para visitantes y nuevos usuarios',
     tourSteps: [
-      '1. Explore los 5 perfiles arriba: pruebe Estudiante, Profesor, Secretaría, Decano o Administrador/DReg en un clic.',
+      '1. Explore los 5 perfiles arriba: revise las herramientas de Estudiante, Profesor, Secretaría, Decano y Administrador/DReg.',
       '2. Simule una deliberación: compare las reglas Cohorte (FAMV, FLA) y Crédito (IERAH, FASCH) en el Motor de reglas.',
-      '3. Verifique un diploma: pruebe un número de serie en Verificar acta para comprobar su código QR.',
-      '4. Inicie sesión: acceda a todos los módulos mediante las tarjetas de demostración.',
+      '3. Verifique un diploma: ingrese un número de serie o código QR en Verificar acta para comprobar su autenticidad.',
+      '4. Inicie sesión: acceda a su espacio seguro con sus credenciales institucionales o cree una cuenta de candidato.',
     ],
     closeBtn: 'Cerrar',
     guides: [
@@ -3251,32 +3087,35 @@ const ES_LANDING: LandingCopy = {
     info: {
       ...LANDING_CONTACT_INFO,
       horaires: 'Lunes a viernes · 8:00 a. m. – 4:00 p. m.',
-      noteDemonstration:
-        'Datos de contacto de demostración indicados como referencia en el entorno piloto GP7 Web.',
+      noteInstitutionnelle:
+        'Dirección de la Oficina del Registrador (DReg) — Servicio central de verificación y soporte GP7 Web.',
     },
-    sentTitle: 'Mensaje enviado a la DReg (simulación)',
-    sentText: (name, subject, email) =>
-      `Gracias ${name}. Su solicitud sobre « ${subject} » quedó registrada para ${email}. Se generó un acuse simulado.`,
+    sentTitle: 'Mensaje enviado a la DReg con éxito',
+    sentText: (name, subject, email, reference) =>
+      `Gracias ${name}. Su solicitud sobre « ${subject} » quedó registrada${reference ? ` bajo la referencia ${reference}` : ''}. Se enviará respuesta a ${email}.`,
     sendAnotherBtn: 'Enviar otro mensaje',
     errName: 'Por favor ingrese su nombre completo.',
     errEmail: 'Por favor ingrese un correo electrónico válido.',
     errSubject: 'Por favor indique el asunto de su solicitud.',
     errMessage: 'Su mensaje debe tener al menos 10 caracteres.',
+    errServer: 'No se pudo enviar el mensaje en este momento. Inténtelo de nuevo.',
     nameLabel: 'Nombre completo *',
     namePlaceholder: 'Ej. Marie-Claude Joseph',
     emailLabel: 'Correo electrónico *',
     emailPlaceholder: 'nombre@ejemplo.ht',
-    entityLabel: 'Entidad relacionada',
+    entityLabel: 'Destinatario / Entidad relacionada',
+    supportOption: 'Soporte técnico GP7 Web',
     subjectLabel: 'Asunto *',
     subjectPlaceholder: 'Ej. Autenticación de historial',
     messageLabel: 'Mensaje detallado *',
     messagePlaceholder: 'Describa su solicitud o incluya su matrícula UEH…',
     submitBtn: 'Enviar mensaje',
+    sendingBtn: 'Enviando…',
   },
   finalCta: {
     title: '¿Listo para acceder a su espacio?',
     subtitle:
-      'Inicie sesión en GP7 Web o pruebe directamente cualquiera de los perfiles institucionales.',
+      'Inicie sesión en GP7 Web o cree su cuenta de candidato para acceder a los servicios de la UEH.',
     contactBtn: 'Contactar a la DReg',
   },
   footer: {
@@ -3284,9 +3123,9 @@ const ES_LANDING: LandingCopy = {
     colPlatform: 'Plataforma',
     colServices: 'Servicios',
     colHelpLegal: 'Ayuda y legal',
-    colContact: 'Contacto (Demo)',
+    colContact: 'Contacto',
     linkEngine: 'Motor de reglas',
-    linkEntities: 'Entidades piloto',
+    linkEntities: 'Entidades académicas',
     linkSecurity: 'Seguridad',
     linkHelpCenter: 'Centro de ayuda',
     linkLegal: 'Aviso legal',

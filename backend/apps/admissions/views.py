@@ -590,6 +590,21 @@ class AdmissionCandidateProfileViewSet(viewsets.ModelViewSet):
             return (qs.filter(email__iexact=user.email) | qs.filter(user_id=user.id)).distinct()
         return qs
 
+    def create(self, request, *args, **kwargs):
+        user = request.user
+        if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
+            existing = AdmissionCandidateProfile.objects.filter(
+                Q(user_id=user.id) | Q(email__iexact=user.email)
+            ).first()
+            if existing:
+                payload = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+                payload['email'] = user.email
+                serializer = self.get_serializer(existing, data=payload, partial=True)
+                serializer.is_valid(raise_exception=True)
+                serializer.save(user_id=user.id, email=user.email)
+                return Response(serializer.data, status=status.HTTP_200_OK)
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         user = self.request.user
         if _effective_role(user) in ('CANDIDAT', 'ETUDIANT'):
@@ -606,6 +621,14 @@ class AdmissionCandidateProfileViewSet(viewsets.ModelViewSet):
         return Response(ser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
+    def remove_prior_school(self, request, pk=None):
+        profile = self.get_object()
+        school_id = request.data.get('id')
+        if school_id:
+            profile.prior_schools.filter(id=school_id).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'])
     def add_higher_track(self, request, pk=None):
         profile = self.get_object()
         ser = AdmissionHigherTrackSerializer(data={**request.data, 'profile': profile.id})
@@ -614,12 +637,28 @@ class AdmissionCandidateProfileViewSet(viewsets.ModelViewSet):
         return Response(ser.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
+    def remove_higher_track(self, request, pk=None):
+        profile = self.get_object()
+        track_id = request.data.get('id')
+        if track_id:
+            profile.higher_tracks.filter(id=track_id).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'])
     def add_document(self, request, pk=None):
         profile = self.get_object()
         ser = AdmissionDocumentSerializer(data={**request.data, 'profile': profile.id})
         ser.is_valid(raise_exception=True)
         ser.save()
         return Response(ser.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def remove_document(self, request, pk=None):
+        profile = self.get_object()
+        doc_id = request.data.get('id')
+        if doc_id:
+            profile.documents.filter(id=doc_id).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AdmissionRoomViewSet(viewsets.ModelViewSet):

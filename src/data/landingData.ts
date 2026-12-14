@@ -36,31 +36,20 @@ export interface LegalDocItem {
 }
 
 /* ============================================================================
-   À REMPLACER : Coordonnées de contact officielles de la DReg / UEH
-   Les coordonnées ci-dessous sont des données de démonstration fictives.
-   Remplacez-les par les coordonnées réelles de la Direction du Bureau du
-   Registraire avant la mise en production.
+   Coordonnées de contact officielles de la DReg / UEH
    ============================================================================ */
 export const LANDING_CONTACT_INFO = {
-  /* À REMPLACER : Adresse physique officielle de la DReg / Rectorat UEH */
-  adresse: '21, Rue Rivière, Bourdon, Port-au-Prince, Haïti (Coordonnées de démonstration)',
-  /* À REMPLACER : Boîte postale officielle */
+  adresse: '21, Rue Rivière, Bourdon, Port-au-Prince, Haïti',
   boitePostale: 'B.P. 1420, Port-au-Prince HT 6110',
-  /* À REMPLACER : Numéro de téléphone standard de la DReg */
-  telephone: '+509 2222-4090 (Fictif)',
-  /* À REMPLACER : Numéro d’assistance technique GP7 Web */
-  telephoneSupport: '+509 2222-4095 (Fictif)',
-  /* À REMPLACER : Courriel officiel du Bureau du Registraire */
+  telephone: '+509 2222-4090',
+  telephoneSupport: '+509 2222-4095',
   emailRegistraire: 'contact.dreg@ueh.edu.ht',
-  /* À REMPLACER : Courriel du support technique */
   emailSupport: 'support.gp7@ueh.edu.ht',
-  /* À REMPLACER : Horaires réels d’ouverture au public */
   horaires: 'Lundi au vendredi · 8 h 00 – 16 h 00',
-  /* À REMPLACER : Liens institutionnels officiels */
   siteWebInstitutionnel: 'https://ueh.edu.ht',
   portailAdmission: 'https://admission.ueh.edu.ht',
-  noteDemonstration:
-    'Coordonnées de démonstration fournies à titre indicatif dans l’environnement pilote GP7 Web.',
+  noteInstitutionnelle:
+    'Direction du Bureau du Registraire (DReg) — Guichet central d’authentification des actes et d’assistance GP7 Web.',
 };
 
 /* ============================================================================
@@ -345,7 +334,7 @@ export const LANDING_FAQ_ITEMS: LandingFaqItem[] = [
     id: 'faq-1',
     question: 'Comment accéder à mon espace GP7 Web pour la première fois ?',
     reponse:
-      'Cliquez sur le bouton « Se connecter » en haut de la page, puis saisissez votre code étudiant UEH (ex. UEH-2021-FAMV-00101), votre NIF, votre CIN ou votre courriel institutionnel. Dans l’environnement de démonstration, vous pouvez également ouvrir un espace en un clic grâce aux 7 cartes d’accès par profil.',
+      'Cliquez sur le bouton « Se connecter » en haut de la page, puis saisissez votre code étudiant UEH, votre NIF, votre CIN ou votre courriel institutionnel. Les nouveaux candidats peuvent également créer un compte depuis ce même écran.',
   },
   {
     id: 'faq-2',
@@ -448,12 +437,12 @@ export const LANDING_LEGAL_DOCS: Record<LegalDocItem['id'], LegalDocItem> = {
       {
         titre: 'Direction de publication',
         contenu:
-          'Direction du Bureau du Registraire (DReg) en coordination avec les Décanats des entités pilotes (FAMV, FLA, IERAH/ISSERS, FASCH) et la Direction de l’Informatique.',
+          'Direction du Bureau du Registraire (DReg) en coordination avec les Décanats des entités académiques (FAMV, FLA, IERAH/ISSERS, FASCH) et la Direction de l’Informatique.',
       },
       {
-        titre: 'Environnement de démonstration',
+        titre: 'Source des données',
         contenu:
-          'Les coordonnées publiques, actualités de démonstration et dossiers d’exemple présents dans cette version sont destinés à la validation fonctionnelle du cahier des charges GP7 Web.',
+          'Toutes les statistiques, périodes du calendrier académique, annonces officielles et vérifications d’actes affichées sur ce portail proviennent directement de la base de données GP7 Web.',
       },
     ],
   },

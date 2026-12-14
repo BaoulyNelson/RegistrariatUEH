@@ -7,7 +7,9 @@ from .views import (
     ArticleCommentViewSet,
     AuditLogViewSet,
     BookLoanViewSet,
+    ContactMessageViewSet,
     LibraryResourceViewSet,
+    PublicContactAPIView,
 )
 
 router = DefaultRouter()
@@ -18,7 +20,9 @@ router.register('commentaires', ArticleCommentViewSet, basename='article-comment
 router.register('audit', AuditLogViewSet, basename='audit-logs')
 router.register('annonces', AnnouncementViewSet, basename='announcements')
 router.register('notifications', AppNotificationViewSet, basename='notifications')
+router.register('contacts', ContactMessageViewSet, basename='contact-messages')
 
 urlpatterns = [
+    path('public/contact/', PublicContactAPIView.as_view(), name='public-contact'),
     path('', include(router.urls)),
 ]

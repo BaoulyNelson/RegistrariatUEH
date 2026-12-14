@@ -117,16 +117,22 @@ import {
   bulkInviteUsersViaApi,
   clearAuthTokens,
   fetchInvitationsViaApi,
+  fetchPublicOverviewViaApi,
   firstLoginPasswordViaApi,
   googleAuthViaApi,
   hasAuthToken,
   inviteUserViaApi,
   IS_BACKEND_API_MODE,
   loginViaApi,
+  logoutViaApi,
+  PublicContactPayload,
+  PublicSampleAct,
   registerCandidateViaApi,
   resendInvitationViaApi,
   resendVerificationViaApi,
+  restoreSessionViaApi,
   revokeInvitationViaApi,
+  submitPublicContactViaApi,
   verifyEmailViaApi,
   verifyInvitationTokenViaApi,
   verifyTwoFactorViaApi,
@@ -176,6 +182,7 @@ import {
   gradeAssignmentSubmissionApi,
   immatriculateAdmissionImportApi,
   issueAcademicActApi,
+  mapDrfEntity,
   markAllNotificationsReadApi,
   processDigitalPaymentApi,
   promoteBulkStudentsApi,
@@ -208,6 +215,8 @@ import {
 const STORAGE_KEY = 'gp7_ueh_state_v1';
 const AUTH_STORAGE_KEY = 'gp7_ueh_auth_v1';
 const TAB_SESSION_KEY = 'gp7_ueh_tab_entered_v1';
+const ACTIVE_MODULE_KEY = 'gp7_ueh_active_module_v1';
+const ACTIVE_SCOPE_KEY = 'gp7_ueh_active_scope_v1';
 const LANG_STORAGE_KEY = 'gp7_ueh_lang_v1';
 
 function createEmptyBackendState(): InitialDatabaseState {
@@ -361,7 +370,23 @@ interface GP7ContextValue {
   currentUser: UserAccount;
   isSignedOut: boolean;
   isAuthenticated: boolean;
+  isAuthBootstrapping: boolean;
   publicView: PublicView;
+  publicSampleActs: PublicSampleAct[];
+  publicOverviewStats: {
+    students: number;
+    courses: number;
+    acts: number;
+    entities: number;
+    passRate: number;
+  } | null;
+  submitPublicContact: (payload: PublicContactPayload) => Promise<{
+    ok: boolean;
+    reference?: string;
+    destinataireLabel?: string;
+    emailEnvoye?: boolean;
+    message: string;
+  }>;
   openPublicLanding: () => void;
   loginInitialMode: 'login' | 'register';
   openLoginScreen: (mode?: 'login' | 'register') => void;
@@ -1120,13 +1145,27 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return 'FAMV';
   }, [db.users, initialAuth.userId, initialAuth.role]);
 
-  const [activeScope, setActiveScope] = useState<ScopeEntity>(initialScope);
+  const [activeScope, setActiveScopeState] = useState<ScopeEntity>(initialScope);
+  const setActiveScope = (scope: ScopeEntity) => {
+    setActiveScopeState(scope);
+    try {
+      sessionStorage.setItem(ACTIVE_SCOPE_KEY, scope);
+    } catch {
+      // Ignorer
+    }
+  };
   const [activePeriodCode, setActivePeriodCode] = useState<string>(
     () => db.platformConfig?.anneeAcademiqueActive || '2025-2026'
   );
-  const [activeModule, setActiveModuleState] = useState<ModuleId>(() =>
-    initialAuth.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard'
-  );
+  const [activeModule, setActiveModuleState] = useState<ModuleId>(() => {
+    try {
+      const savedMod = sessionStorage.getItem(ACTIVE_MODULE_KEY) as ModuleId | null;
+      if (savedMod) return savedMod;
+    } catch {
+      // Ignorer
+    }
+    return initialAuth.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard';
+  });
   const [recentModules, setRecentModules] = useState<ModuleId[]>(() => [
     initialAuth.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard',
   ]);
@@ -1135,6 +1174,17 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
     initialAuth.authenticated
   );
+  const [isAuthBootstrapping, setIsAuthBootstrapping] = useState<boolean>(
+    IS_BACKEND_API_MODE
+  );
+  const [publicSampleActs, setPublicSampleActs] = useState<PublicSampleAct[]>([]);
+  const [publicOverviewStats, setPublicOverviewStats] = useState<{
+    students: number;
+    courses: number;
+    acts: number;
+    entities: number;
+    passRate: number;
+  } | null>(null);
   const [publicView, setPublicView] = useState<PublicView>(() => {
     if (!initialAuth.authenticated) return 'landing';
     try {
@@ -1373,6 +1423,173 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   useEffect(() => {
+    if (!IS_BACKEND_API_MODE) {
+      setIsAuthBootstrapping(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const [overviewRes, sessionRes] = await Promise.all([
+          fetchPublicOverviewViaApi().catch(() => null),
+          restoreSessionViaApi().catch(() => null),
+        ]);
+
+        if (cancelled) return;
+
+        if (overviewRes) {
+          setPublicSampleActs(overviewRes.sampleActs || []);
+          setPublicOverviewStats(overviewRes.stats || null);
+          setDb((prev) => {
+            const nextEntities: Record<string, EntityConfig> =
+              overviewRes.entities?.length > 0 ? {} : { ...prev.entityConfigs };
+            (overviewRes.entities || []).forEach((raw) => {
+              const mapped = mapDrfEntity(raw as unknown as Parameters<typeof mapDrfEntity>[0]);
+              nextEntities[mapped.id] = {
+                ...(prev.entityConfigs[mapped.id] || {}),
+                ...mapped,
+              };
+            });
+            return {
+              ...prev,
+              platformConfig: overviewRes.platformConfig
+                ? {
+                    ...prev.platformConfig,
+                    ...overviewRes.platformConfig,
+                    logoPlateformeDataUrl:
+                      overviewRes.platformConfig.logoPlateformeDataUrl ||
+                      prev.platformConfig.logoPlateformeDataUrl,
+                  }
+                : prev.platformConfig,
+              entityConfigs: nextEntities,
+              programs: overviewRes.programs?.length
+                ? overviewRes.programs.map((p) => ({
+                    id: p.id,
+                    entityId: p.entityId as EntityCode,
+                    departement: p.departement,
+                    code: p.code,
+                    nom: p.nom,
+                    type: p.type,
+                    niveau: p.niveau,
+                    dureeAnnees: p.dureeAnnees,
+                    creditsTotalRequis: p.creditsTotalRequis,
+                    actif: p.actif,
+                  }))
+                : prev.programs,
+              periods: overviewRes.periods?.length
+                ? overviewRes.periods.map((per) => ({
+                    id: per.id,
+                    entityId: per.entityId as EntityCode,
+                    anneeAcademique: per.anneeAcademique,
+                    code: per.code,
+                    nom: per.nom,
+                    type: per.type,
+                    dateDebut: per.dateDebut,
+                    dateFin: per.dateFin,
+                    inscriptionOuverte: per.inscriptionOuverte,
+                    modificationChoixOuverte: per.modificationChoixOuverte,
+                    notesPubliees: per.notesPubliees,
+                    statut: per.statut,
+                  }))
+                : prev.periods,
+              announcements: (overviewRes.announcements || []).map((a) => ({
+                id: a.id,
+                titre: a.titre,
+                contenu: a.contenu,
+                entityId: a.entityId as ScopeEntity,
+                destinataires: a.destinataires as Announcement['destinataires'],
+                datePublication: a.datePublication,
+                auteur: a.auteur,
+                priorite: a.priorite as Announcement['priorite'],
+              })),
+              academicArticles: (overviewRes.articles || []).map((art) => ({
+                id: art.id,
+                entityId: art.entityId as EntityCode,
+                titre: art.titre,
+                categorie: art.categorie as AcademicArticle['categorie'],
+                resume: art.resume,
+                contenu: art.contenu,
+                auteurId: '',
+                auteurNom: art.auteurNom,
+                datePublication: art.datePublication,
+                statut: 'PUBLIE' as const,
+                vues: art.vues || 0,
+              })),
+            };
+          });
+          if (overviewRes.platformConfig?.anneeAcademiqueActive) {
+            setActivePeriodCode(overviewRes.platformConfig.anneeAcademiqueActive);
+          }
+        }
+
+        if (sessionRes?.access && sessionRes.user) {
+          const mappedUser = mapApiUserToAccount(sessionRes.user);
+          let savedTab: string | null = null;
+          let savedModule: ModuleId | null = null;
+          let savedScope: ScopeEntity | null = null;
+          try {
+            savedTab = sessionStorage.getItem(TAB_SESSION_KEY);
+            savedModule = sessionStorage.getItem(ACTIVE_MODULE_KEY) as ModuleId | null;
+            savedScope = sessionStorage.getItem(ACTIVE_SCOPE_KEY) as ScopeEntity | null;
+            if (savedTab !== 'landing') {
+              sessionStorage.setItem(TAB_SESSION_KEY, '1');
+            }
+          } catch {
+            // Ignorer
+          }
+
+          const defaultMod: ModuleId =
+            mappedUser.role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard';
+          const restoredModule: ModuleId = savedModule || defaultMod;
+          const defaultScope: ScopeEntity =
+            mappedUser.role === 'CANDIDAT'
+              ? mappedUser.entityId || 'AUCUNE'
+              : mappedUser.entityId !== 'DREG'
+                ? mappedUser.entityId
+                : 'DREG';
+          const restoredScope: ScopeEntity =
+            mappedUser.entityId === 'DREG' && savedScope ? savedScope : defaultScope;
+
+          setActiveUserId(mappedUser.id);
+          setActiveRole(mappedUser.role);
+          setActiveScopeState(restoredScope);
+          setActiveModuleState(restoredModule);
+          setIsAuthenticated(true);
+          setIsSignedOut(false);
+          setIsLocked(false);
+          setPublicView(savedTab === 'landing' ? 'landing' : 'app');
+          setDb((prev) => ({
+            ...prev,
+            users: [mappedUser, ...prev.users.filter((u) => u.id !== mappedUser.id)],
+          }));
+          await hydrateAllFromApi(mappedUser.id);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsAuthBootstrapping(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!iconLink) return;
+    const customLogo = db.platformConfig?.logoPlateformeDataUrl;
+    if (customLogo && (customLogo.startsWith('data:image/') || customLogo.startsWith('https://') || customLogo.startsWith('/'))) {
+      iconLink.href = customLogo;
+    } else {
+      iconLink.href = '/favicon.svg';
+    }
+  }, [db.platformConfig?.logoPlateformeDataUrl]);
+
+  useEffect(() => {
     const root = document.documentElement;
     if (darkMode) {
       root.classList.add('dark');
@@ -1430,6 +1647,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
   const setActiveModule = (mod: ModuleId) => {
     setActiveModuleState(mod);
+    try {
+      sessionStorage.setItem(ACTIVE_MODULE_KEY, mod);
+    } catch {
+      // Ignorer
+    }
     setRecentModules((prev) =>
       [mod, ...prev.filter((m) => m !== mod)].slice(0, 3)
     );
@@ -1478,8 +1700,15 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     role: UserRole,
     remember: boolean
   ) => {
-    if (IS_BACKEND_API_MODE) return;
     try {
+      if (authenticated) {
+        sessionStorage.setItem(TAB_SESSION_KEY, '1');
+      } else {
+        sessionStorage.removeItem(TAB_SESSION_KEY);
+        sessionStorage.removeItem(ACTIVE_MODULE_KEY);
+        sessionStorage.removeItem(ACTIVE_SCOPE_KEY);
+      }
+      if (IS_BACKEND_API_MODE) return;
       if (authenticated && remember) {
         localStorage.setItem(
           AUTH_STORAGE_KEY,
@@ -1487,11 +1716,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         );
       } else {
         localStorage.removeItem(AUTH_STORAGE_KEY);
-      }
-      if (authenticated) {
-        sessionStorage.setItem(TAB_SESSION_KEY, '1');
-      } else {
-        sessionStorage.removeItem(TAB_SESSION_KEY);
       }
     } catch {
       // Ignorer erreurs de stockage navigateur
@@ -1509,14 +1733,14 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         : initialModule;
     setActiveUserId(user.id);
     setActiveRole(user.role);
-    if (user.role === 'CANDIDAT') {
-      setActiveScope(user.entityId || 'AUCUNE');
-    } else if (user.entityId !== 'DREG') {
-      setActiveScope(user.entityId);
-    } else {
-      setActiveScope('DREG');
-    }
-    setActiveModuleState(resolvedModule);
+    const resolvedScope: ScopeEntity =
+      user.role === 'CANDIDAT'
+        ? user.entityId || 'AUCUNE'
+        : user.entityId !== 'DREG'
+          ? user.entityId
+          : 'DREG';
+    setActiveScope(resolvedScope);
+    setActiveModule(resolvedModule);
     setIsAuthenticated(true);
     setIsSignedOut(false);
     setIsLocked(false);
@@ -1559,6 +1783,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const openPublicLanding = () => {
+    try {
+      sessionStorage.setItem(TAB_SESSION_KEY, 'landing');
+    } catch {
+      // Ignorer
+    }
     setPublicView('landing');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1606,7 +1835,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     if (IS_BACKEND_API_MODE) {
       try {
-        const res = await loginViaApi(identifier.trim(), cleanPass);
+        const res = await loginViaApi(identifier.trim(), cleanPass, remember);
         if (!res.user) {
           return { ok: false, message: 'Réponse d’authentification invalide.' };
         }
@@ -1750,7 +1979,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (IS_BACKEND_API_MODE) {
       try {
-        const res = await firstLoginPasswordViaApi(userId, clean);
+        const res = await firstLoginPasswordViaApi(userId, clean, remember);
         if (!res.user) return { ok: false, message: 'Réponse serveur invalide.' };
         const mapped = mapApiUserToAccount(res.user);
         setDb((prev) => ({
@@ -1837,7 +2066,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (IS_BACKEND_API_MODE) {
       try {
-        const res = await verifyTwoFactorViaApi(userId, cleanCode);
+        const res = await verifyTwoFactorViaApi(userId, cleanCode, remember);
         if (!res.user) return { ok: false, message: 'Session expirée.' };
         const mapped = mapApiUserToAccount(res.user);
         setDb((prev) => ({
@@ -1881,6 +2110,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           googleName,
           fallbackRole,
           fallbackEntity,
+          remember,
         });
         if (!res.user) return { ok: false, message: 'Réponse Google OAuth invalide.' };
         const mapped = mapApiUserToAccount(res.user);
@@ -2062,7 +2292,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const signOut = () => {
     const userLabel = currentUser.nomComplet;
     const entity = currentUser.entityId;
-    if (!IS_BACKEND_API_MODE) {
+    if (IS_BACKEND_API_MODE) {
+      void logoutViaApi();
+    } else {
       setDb((prev) => ({
         ...prev,
         auditLogs: [
@@ -9666,6 +9898,75 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     [terminologyContext]
   );
 
+  const submitPublicContact: GP7ContextValue['submitPublicContact'] = async (
+    payload
+  ) => {
+    const cleanPayload: PublicContactPayload = {
+      nom: payload.nom.trim(),
+      email: payload.email.trim().toLowerCase(),
+      destinataire: payload.destinataire || 'DREG',
+      sujet: payload.sujet.trim(),
+      message: payload.message.trim(),
+    };
+    if (IS_BACKEND_API_MODE) {
+      try {
+        const res = await submitPublicContactViaApi(cleanPayload);
+        return {
+          ok: true,
+          reference: res.reference,
+          destinataireLabel: res.destinataireLabel,
+          emailEnvoye: res.emailEnvoye,
+          message: res.detail,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Impossible d’enregistrer le message pour le moment.',
+        };
+      }
+    }
+
+    const refId = `MSG-${Date.now().toString().slice(-6)}`;
+    const destLabel =
+      cleanPayload.destinataire === 'SUPPORT_GP7'
+        ? 'Support technique GP7 Web'
+        : cleanPayload.destinataire === 'DREG'
+          ? 'Direction du Bureau du Registraire (DReg)'
+          : `Entité ${cleanPayload.destinataire}`;
+
+    setDb((prev) => ({
+      ...prev,
+      notifications: [
+        {
+          id: `NOTIF-${Date.now()}`,
+          titre: `Contact ${destLabel} : ${cleanPayload.sujet}`,
+          message: `De ${cleanPayload.nom} (${cleanPayload.email}) — Réf. ${refId}`,
+          date: nowStamp(),
+          lue: false,
+          entityId:
+            cleanPayload.destinataire === 'SUPPORT_GP7' ||
+            cleanPayload.destinataire === 'DREG'
+              ? 'DREG'
+              : (cleanPayload.destinataire as EntityCode),
+          moduleCible: 'communication',
+          type: 'INFO',
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    return {
+      ok: true,
+      reference: refId,
+      destinataireLabel: destLabel,
+      emailEnvoye: true,
+      message: 'Votre message a été enregistré et transmis avec succès.',
+    };
+  };
+
   return (
     <GP7Context.Provider
       value={{
@@ -9682,7 +9983,11 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         currentUser,
         isSignedOut,
         isAuthenticated,
+        isAuthBootstrapping,
         publicView,
+        publicSampleActs,
+        publicOverviewStats,
+        submitPublicContact,
         openPublicLanding,
         loginInitialMode,
         openLoginScreen,

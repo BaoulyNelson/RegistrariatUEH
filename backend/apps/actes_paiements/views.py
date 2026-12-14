@@ -114,14 +114,18 @@ class PublicVerifyActAPIView(APIView):
             'valid': act.statut == 'VALIDE',
             'statut': act.statut,
             'numeroSerie': act.numero_serie,
+            'codeVerificationQR': act.code_verification_qr,
             'type': act.type,
             'etudiant': f'{act.student.prenom} {act.student.nom}',
             'codeEtudiant': act.student.code_etudiant,
             'entite': act.entity.sigle,
+            'entityId': act.entity_id,
             'programme': act.program.nom,
+            'periodNom': act.period.nom if act.period else '',
             'dateEmission': act.date_emission,
             'signataire': act.signataire,
             'mention': act.mention,
+            'moyenneGenerale': act.moyenne_generale,
         })
 
 
