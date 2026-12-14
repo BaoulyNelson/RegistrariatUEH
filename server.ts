@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -79,7 +80,7 @@ function isSafeId(val: unknown): val is string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '512kb' }));
+  app.use('/api/local-admissions', express.json({ limit: '512kb' }));
 
   // Endpoint atomique de réservation de plage consécutive (3 numéros par candidat) et contrôle d'unicité par entité
   app.post('/api/local-admissions/reserve-dossier', async (req, res) => {
