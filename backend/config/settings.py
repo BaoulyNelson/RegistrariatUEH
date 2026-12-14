@@ -183,7 +183,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 GOOGLE_OAUTH_CLIENT_ID = os.getenv('GOOGLE_OAUTH_CLIENT_ID', '')
-GOOGLE_OAUTH_ALLOW_SIMULATION = os.getenv('GOOGLE_OAUTH_ALLOW_SIMULATION', 'True').lower() in ('1', 'true', 'yes')
+GOOGLE_OAUTH_ALLOW_SIMULATION = os.getenv('GOOGLE_OAUTH_ALLOW_SIMULATION', 'False').lower() in ('1', 'true', 'yes')
 
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:3000').rstrip('/')
 INVITATION_EXPIRY_DAYS = max(1, min(90, int(os.getenv('INVITATION_EXPIRY_DAYS', '14') or '14')))

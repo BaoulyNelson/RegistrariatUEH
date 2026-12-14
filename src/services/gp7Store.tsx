@@ -1,9 +1,6 @@
 // Store global GP7 Web avec persistance locale et journalisation d'audit automatique
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  buildDefaultDeanForEntity,
-  createSeedData,
-  DEFAULT_ENTITY_CONFIGS,
   DEFAULT_PLATFORM_CONFIG,
   InitialDatabaseState,
 } from '../data/seedData';
@@ -98,7 +95,6 @@ import {
   UserRole,
 } from '../types/academic';
 import {
-  createAdmissionSeedData,
   DEFAULT_ROLE_PERMISSIONS,
 } from '../data/seedData';
 import {
@@ -120,7 +116,6 @@ import {
   fetchInvitationsViaApi,
   fetchPublicOverviewViaApi,
   firstLoginPasswordViaApi,
-  googleAuthViaApi,
   hasAuthToken,
   inviteUserViaApi,
   IS_BACKEND_API_MODE,
@@ -224,7 +219,7 @@ const LANG_STORAGE_KEY = 'gp7_ueh_lang_v1';
 function createEmptyBackendState(): InitialDatabaseState {
   return {
     platformConfig: { ...DEFAULT_PLATFORM_CONFIG },
-    entityConfigs: JSON.parse(JSON.stringify(DEFAULT_ENTITY_CONFIGS)),
+    entityConfigs: {},
     programs: [],
     professors: [],
     courses: [],
@@ -288,7 +283,7 @@ function mapApiInvitation(inv: ApiUserInvitation, activationLink?: string): User
     email: inv.email,
     nomComplet: inv.nom_complet || '',
     role: inv.role as UserRole,
-    entityId: (inv.entity_id || 'FAMV') as ScopeEntity,
+    entityId: (inv.entity_id || 'DREG') as ScopeEntity,
     titrePoste: inv.titre_poste || '',
     roleEditorial: (inv.role_editorial as EditorialRole) || 'LECTEUR',
     status: inv.status,
@@ -368,7 +363,6 @@ interface GP7ContextValue {
   setActiveModule: (module: ModuleId) => void;
   recentModules: ModuleId[];
   activeRole: UserRole;
-  switchRole: (role: UserRole) => void;
   currentUser: UserAccount;
   isSignedOut: boolean;
   isAuthenticated: boolean;
@@ -421,19 +415,6 @@ interface GP7ContextValue {
     code: string,
     remember: boolean
   ) => Promise<{ ok: boolean; message?: string }>;
-  authenticateWithGoogle: (params: {
-    googleEmail: string;
-    googleName?: string;
-    fallbackRole?: UserRole;
-    fallbackEntity?: ScopeEntity;
-    remember: boolean;
-  }) => Promise<{
-    ok: boolean;
-    requires2FA?: boolean;
-    user?: UserAccount;
-    message?: string;
-  }>;
-  quickDemoLogin: (role: UserRole, remember?: boolean, entityId?: EntityCode) => void;
   activeInviteToken: string | null;
   openInviteActivation: (token: string) => void;
   clearInviteToken: () => void;
@@ -492,7 +473,6 @@ interface GP7ContextValue {
     message: string;
   }>;
   signOut: () => void;
-  signInAsUser: (userId: string) => void;
   updateCurrentUserProfile: (patch: Partial<UserAccount>) => Promise<void>;
   deleteCurrentUserAccount: () => Promise<void>;
   darkMode: boolean;
@@ -837,7 +817,6 @@ interface GP7ContextValue {
   bulkImportCourses: (rows: ParsedCourseImportRow[]) => Promise<{ added: number; skipped: number; message: string }>;
   bulkImportTimetables: (rows: ParsedTimetableImportRow[]) => Promise<{ added: number; skipped: number; message: string }>;
   logAudit: (entry: Omit<AuditLog, 'id' | 'horodatage'>) => void;
-  resetDemoData: () => void;
 }
 
 const GP7Context = createContext<GP7ContextValue | null>(null);
@@ -987,35 +966,21 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
             }
           );
         }
-        if (!parsed.users?.some((u) => u.role === 'CANDIDAT')) {
-          const candDemo = createSeedData().users.find((u) => u.role === 'CANDIDAT');
-          if (candDemo) parsed.users = [...(parsed.users || []), candDemo];
-        }
         if (isFirstExpansionMigration) {
-          const fallbackSeed = createSeedData();
-          parsed.assignments = fallbackSeed.assignments;
-          parsed.assignmentSubmissions = fallbackSeed.assignmentSubmissions;
-          parsed.libraryResources = fallbackSeed.libraryResources;
-          parsed.bookLoans = fallbackSeed.bookLoans;
-          parsed.academicArticles = fallbackSeed.academicArticles;
-          parsed.articleComments = fallbackSeed.articleComments;
-          if (!parsed.users?.some((u) => u.id === 'USR-INVITE-PROF')) {
-            const invite = fallbackSeed.users.find((u) => u.id === 'USR-INVITE-PROF');
-            if (invite) parsed.users = [...(parsed.users || []), invite];
-          }
+          parsed.assignments = parsed.assignments || [];
+          parsed.assignmentSubmissions = parsed.assignmentSubmissions || [];
+          parsed.libraryResources = parsed.libraryResources || [];
+          parsed.bookLoans = parsed.bookLoans || [];
+          parsed.academicArticles = parsed.academicArticles || [];
+          parsed.articleComments = parsed.articleComments || [];
         }
         const isFirstAdmissionMigration = !Array.isArray(parsed.admissionApplications);
         if (isFirstAdmissionMigration) {
-          const admSeed = createAdmissionSeedData({
-            entities: Object.keys(parsed.entityConfigs || DEFAULT_ENTITY_CONFIGS),
-            firstFamvStudent: (parsed.students || []).find((s) => s.entityId === 'FAMV'),
-            programs: parsed.programs || [],
-          });
-          parsed.admissionProfiles = admSeed.admissionProfiles;
-          parsed.admissionApplications = admSeed.admissionApplications;
-          parsed.admissionDrafts = admSeed.admissionDrafts;
-          parsed.admissionRooms = admSeed.admissionRooms;
-          parsed.admissionAuditLogs = admSeed.admissionAuditLogs;
+          parsed.admissionProfiles = parsed.admissionProfiles || [];
+          parsed.admissionApplications = [];
+          parsed.admissionDrafts = parsed.admissionDrafts || [];
+          parsed.admissionRooms = parsed.admissionRooms || [];
+          parsed.admissionAuditLogs = parsed.admissionAuditLogs || [];
           if (parsed.rolePermissions) {
             (Object.keys(parsed.rolePermissions) as UserRole[]).forEach((r) => {
               const defaultsForRole = DEFAULT_ROLE_PERMISSIONS[r] || [];
@@ -1044,47 +1009,26 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         };
         if (parsed.entityConfigs) {
           Object.keys(parsed.entityConfigs).forEach((code) => {
-            const baseDefault = DEFAULT_ENTITY_CONFIGS[code] || {};
             parsed.entityConfigs[code] = {
-              ...baseDefault,
               ...parsed.entityConfigs[code],
+              id: (parsed.entityConfigs[code].id || code) as EntityCode,
               inscriptionAdmissionOuverte:
                 parsed.entityConfigs[code].inscriptionAdmissionOuverte ?? true,
               horairesAdmission: parsed.entityConfigs[code].horairesAdmission || ['AM', 'PM'],
               quotaPlacesAdmission:
-                Number(parsed.entityConfigs[code].quotaPlacesAdmission) ||
-                baseDefault.quotaPlacesAdmission ||
-                60,
+                Number(parsed.entityConfigs[code].quotaPlacesAdmission) || 60,
               seuilMinimalAdmission:
-                parsed.entityConfigs[code].seuilMinimalAdmission ??
-                baseDefault.seuilMinimalAdmission ??
-                0,
+                parsed.entityConfigs[code].seuilMinimalAdmission ?? 0,
               notePlancherEpreuveAdmission:
-                parsed.entityConfigs[code].notePlancherEpreuveAdmission ??
-                baseDefault.notePlancherEpreuveAdmission ??
-                0,
+                parsed.entityConfigs[code].notePlancherEpreuveAdmission ?? 0,
             };
           });
+        } else {
+          parsed.entityConfigs = {};
         }
         parsed.invitations = Array.isArray(parsed.invitations)
           ? parsed.invitations
           : [];
-        const entityConfigsForDeans = parsed.entityConfigs || DEFAULT_ENTITY_CONFIGS;
-        Object.values(entityConfigsForDeans).forEach((cfg) => {
-          if (!cfg || !cfg.id || cfg.id === 'DREG' || cfg.id === 'AUCUNE') return;
-          const hasDean = parsed.users.some(
-            (u) => u.role === 'DOYEN' && u.entityId === cfg.id
-          );
-          if (!hasDean) {
-            const candidateDean = buildDefaultDeanForEntity(cfg);
-            const emailTaken = parsed.users.some(
-              (u) => u.email.toLowerCase() === candidateDean.email.toLowerCase()
-            );
-            if (!emailTaken) {
-              parsed.users.push(candidateDean);
-            }
-          }
-        });
         parsed.admissionProfiles = reconcileAdmissionProfilesWithUsers(
           parsed.admissionProfiles || [],
           parsed.users || []
@@ -1092,9 +1036,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         return parsed;
       }
     } catch {
-      // Ignorer erreur stockage et recréer les données de démonstration
+      // Ignorer erreur stockage et repartir sur un état vierge
     }
-    return createSeedData();
+    return createEmptyBackendState();
   });
 
   const initialAuth = useMemo(() => {
@@ -1138,6 +1082,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   const initialScope = useMemo<ScopeEntity>(() => {
     const matched = db.users.find((u) => u.id === initialAuth.userId);
     if (matched) return matched.entityId;
+    if (initialAuth.role === 'CANDIDAT') {
+      return 'AUCUNE';
+    }
     if (
       initialAuth.role === 'ADMIN' ||
       initialAuth.role === 'REGISTRAIRE_CENTRAL' ||
@@ -1145,8 +1092,8 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     ) {
       return 'DREG';
     }
-    return 'FAMV';
-  }, [db.users, initialAuth.userId, initialAuth.role]);
+    return Object.keys(db.entityConfigs)[0] || 'DREG';
+  }, [db.users, db.entityConfigs, initialAuth.userId, initialAuth.role]);
 
   const [activeScope, setActiveScopeState] = useState<ScopeEntity>(initialScope);
   const setActiveScope = (scope: ScopeEntity) => {
@@ -1339,11 +1286,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       ]);
       const targetUid = focusUserId || activeUserId;
       setDb((prev) => {
-        const nextEntityConfigs: Record<string, EntityConfig> =
-          backend.entities.length > 0 ? {} : { ...prev.entityConfigs };
+        const nextEntityConfigs: Record<string, EntityConfig> = {};
         backend.entities.forEach((ent) => {
           nextEntityConfigs[ent.id] = {
-            ...(prev.entityConfigs[ent.id] || {}),
             ...ent,
           };
         });
@@ -1450,14 +1395,10 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           setPublicSampleActs(overviewRes.sampleActs || []);
           setPublicOverviewStats(overviewRes.stats || null);
           setDb((prev) => {
-            const nextEntities: Record<string, EntityConfig> =
-              overviewRes.entities?.length > 0 ? {} : { ...prev.entityConfigs };
+            const nextEntities: Record<string, EntityConfig> = {};
             (overviewRes.entities || []).forEach((raw) => {
               const mapped = mapDrfEntity(raw as unknown as Parameters<typeof mapDrfEntity>[0]);
-              nextEntities[mapped.id] = {
-                ...(prev.entityConfigs[mapped.id] || {}),
-                ...mapped,
-              };
+              nextEntities[mapped.id] = mapped;
             });
             return {
               ...prev,
@@ -1471,36 +1412,32 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
                   }
                 : prev.platformConfig,
               entityConfigs: nextEntities,
-              programs: overviewRes.programs?.length
-                ? overviewRes.programs.map((p) => ({
-                    id: p.id,
-                    entityId: p.entityId as EntityCode,
-                    departement: p.departement,
-                    code: p.code,
-                    nom: p.nom,
-                    type: p.type,
-                    niveau: p.niveau,
-                    dureeAnnees: p.dureeAnnees,
-                    creditsTotalRequis: p.creditsTotalRequis,
-                    actif: p.actif,
-                  }))
-                : prev.programs,
-              periods: overviewRes.periods?.length
-                ? overviewRes.periods.map((per) => ({
-                    id: per.id,
-                    entityId: per.entityId as EntityCode,
-                    anneeAcademique: per.anneeAcademique,
-                    code: per.code,
-                    nom: per.nom,
-                    type: per.type,
-                    dateDebut: per.dateDebut,
-                    dateFin: per.dateFin,
-                    inscriptionOuverte: per.inscriptionOuverte,
-                    modificationChoixOuverte: per.modificationChoixOuverte,
-                    notesPubliees: per.notesPubliees,
-                    statut: per.statut,
-                  }))
-                : prev.periods,
+              programs: (overviewRes.programs || []).map((p) => ({
+                id: p.id,
+                entityId: p.entityId as EntityCode,
+                departement: p.departement,
+                code: p.code,
+                nom: p.nom,
+                type: p.type,
+                niveau: p.niveau,
+                dureeAnnees: p.dureeAnnees,
+                creditsTotalRequis: p.creditsTotalRequis,
+                actif: p.actif,
+              })),
+              periods: (overviewRes.periods || []).map((per) => ({
+                id: per.id,
+                entityId: per.entityId as EntityCode,
+                anneeAcademique: per.anneeAcademique,
+                code: per.code,
+                nom: per.nom,
+                type: per.type,
+                dateDebut: per.dateDebut,
+                dateFin: per.dateFin,
+                inscriptionOuverte: per.inscriptionOuverte,
+                modificationChoixOuverte: per.modificationChoixOuverte,
+                notesPubliees: per.notesPubliees,
+                statut: per.statut,
+              })),
               announcements: (overviewRes.announcements || []).map((a) => ({
                 id: a.id,
                 titre: a.titre,
@@ -1704,38 +1641,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return allowed.includes(module);
   };
 
-  const switchRole = (role: UserRole) => {
-    setActiveRole(role);
-    setIsSignedOut(false);
-    setIsLocked(false);
-    const matchedUser =
-      db.users.find((u) => u.role === role && u.actif) ||
-      db.users.find((u) => u.role === role);
-    if (matchedUser) {
-      setActiveUserId(matchedUser.id);
-      if (role === 'CANDIDAT') {
-        setActiveScope(matchedUser.entityId || 'AUCUNE');
-      } else if (matchedUser.entityId !== 'DREG') {
-        setActiveScope(matchedUser.entityId);
-      } else {
-        setActiveScope('DREG');
-      }
-    } else if (role === 'CANDIDAT') {
-      setActiveScope('AUCUNE');
-    }
-    const allowed =
-      db.rolePermissions[role] ||
-      (role === 'CANDIDAT' ? ['candidat_intro'] : ['dashboard']);
-    if (!allowed.includes(activeModule)) {
-      setActiveModule(role === 'CANDIDAT' ? 'candidat_intro' : 'dashboard');
-    }
-    pushToast({
-      titre: `Profil actif : ${matchedUser?.nomComplet || role}`,
-      message: 'Les menus, données visibles et droits d’action ont été adaptés.',
-      type: 'INFO',
-    });
-  };
-
   const persistAuthSession = (
     authenticated: boolean,
     userId: string,
@@ -1929,9 +1834,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
           s.email.toLowerCase() === cleanId
       );
       if (matchedStudent) {
-        matchedUser =
-          db.users.find((u) => u.linkedStudentId === matchedStudent.id) ||
-          db.users.find((u) => u.role === 'ETUDIANT');
+        matchedUser = db.users.find((u) => u.linkedStudentId === matchedStudent.id);
       }
     }
 
@@ -1950,9 +1853,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     if (!validPasswords.includes(cleanPass)) {
       return {
         ok: false,
-        message: matchedUser.motDePassePerso
-          ? 'Mot de passe incorrect. Veuillez saisir votre mot de passe personnalisé.'
-          : 'Mot de passe incorrect. Pour la démonstration, utilisez « GP7@2025 » ou le code PIN « 2025 ».',
+        message: 'Identifiant ou mot de passe incorrect.',
       };
     }
 
@@ -2137,207 +2038,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true };
   };
 
-  const authenticateWithGoogle: GP7ContextValue['authenticateWithGoogle'] = async ({
-    googleEmail,
-    googleName,
-    fallbackRole = 'ETUDIANT',
-    fallbackEntity,
-    remember,
-  }) => {
-    const cleanEmail = googleEmail.trim().toLowerCase();
-    if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
-      return {
-        ok: false,
-        message: 'Veuillez saisir une adresse courriel Google valide (ex. nom@gmail.com).',
-      };
-    }
-
-    if (IS_BACKEND_API_MODE) {
-      try {
-        const res = await googleAuthViaApi({
-          googleEmail: cleanEmail,
-          googleName,
-          fallbackRole,
-          fallbackEntity,
-          remember,
-        });
-        if (!res.user) return { ok: false, message: 'Réponse Google OAuth invalide.' };
-        const mapped = mapApiUserToAccount(res.user);
-        setDb((prev) => ({
-          ...prev,
-          users: [mapped, ...prev.users.filter((u) => u.id !== mapped.id)],
-        }));
-        if (res.requires2FA) return { ok: true, requires2FA: true, user: mapped };
-        finalizeSessionForUser(mapped, remember);
-        void hydrateAllFromApi(mapped.id);
-        return { ok: true, requires2FA: false, user: mapped };
-      } catch (err) {
-        return { ok: false, message: err instanceof Error ? err.message : 'Erreur Google OAuth API.' };
-      }
-    }
-
-    let matchedUser = db.users.find(
-      (u) => u.email.toLowerCase() === cleanEmail
-    );
-
-    if (!matchedUser) {
-      const matchedStudent = db.students.find(
-        (s) => s.email.toLowerCase() === cleanEmail
-      );
-      if (matchedStudent) {
-        matchedUser = db.users.find(
-          (u) => u.linkedStudentId === matchedStudent.id
-        );
-        if (!matchedUser) {
-          const studentGoogleUser: UserAccount = {
-            id: `USR-GOOGLE-${Date.now().toString().slice(-5)}`,
-            nomComplet:
-              googleName?.trim() ||
-              `${matchedStudent.prenom} ${matchedStudent.nom}`,
-            email: cleanEmail,
-            role: 'ETUDIANT',
-            entityId: matchedStudent.entityId,
-            linkedStudentId: matchedStudent.id,
-            telephone: matchedStudent.telephone,
-            titrePoste: `Étudiant(e) · ${matchedStudent.niveauActuel}`,
-            departement: `${matchedStudent.entityId} — Compte Google lié`,
-            pinCode: '2025',
-            actif: true,
-            doubleFacteurActive: false,
-            doitChangerMotDePasse: false,
-            roleEditorial: 'LECTEUR',
-            dernierAcces: nowStamp().slice(0, 16),
-          };
-          setDb((prev) => ({
-            ...prev,
-            users: [studentGoogleUser, ...prev.users],
-          }));
-          matchedUser = studentGoogleUser;
-        }
-      }
-    }
-
-    if (!matchedUser) {
-      const targetEntity: ScopeEntity =
-        fallbackRole === 'ADMIN' ||
-        fallbackRole === 'REGISTRAIRE_CENTRAL' ||
-        fallbackRole === 'AUDITEUR'
-          ? 'DREG'
-          : fallbackEntity && fallbackEntity !== 'DREG'
-            ? fallbackEntity
-            : Object.keys(db.entityConfigs)[0] || 'FAMV';
-
-      const defaultName =
-        googleName?.trim() ||
-        cleanEmail
-          .split('@')[0]
-          .replace(/[._-]+/g, ' ')
-          .replace(/\b\w/g, (c) => c.toUpperCase());
-
-      const linkedStudent =
-        fallbackRole === 'ETUDIANT'
-          ? db.students.find((s) => s.entityId === targetEntity) || db.students[0]
-          : undefined;
-      const linkedProfessor =
-        fallbackRole === 'PROFESSEUR'
-          ? db.professors.find((p) => p.entityId === targetEntity) || db.professors[0]
-          : undefined;
-
-      const createdGoogleUser: UserAccount = {
-        id: `USR-GOOGLE-${Date.now().toString().slice(-5)}`,
-        nomComplet: `${defaultName} (Google)`,
-        email: cleanEmail,
-        role: fallbackRole,
-        entityId: targetEntity,
-        linkedStudentId: linkedStudent?.id,
-        linkedProfessorId: linkedProfessor?.id,
-        telephone: '+509 3700-0000',
-        titrePoste: `${FR.roles[fallbackRole]} · Connexion Google`,
-        departement:
-          targetEntity === 'DREG'
-            ? 'Direction du Bureau du Registraire (DReg)'
-            : `Entité ${targetEntity} — Session Google`,
-        pinCode: '2025',
-        actif: true,
-        doubleFacteurActive: false,
-        doitChangerMotDePasse: false,
-        roleEditorial:
-          fallbackRole === 'ADMIN' ||
-          fallbackRole === 'REGISTRAIRE_CENTRAL' ||
-          fallbackRole === 'DOYEN'
-            ? 'EDITEUR'
-            : fallbackRole === 'PROFESSEUR'
-              ? 'AUTEUR'
-              : 'LECTEUR',
-        dernierAcces: nowStamp().slice(0, 16),
-      };
-
-      setDb((prev) => ({
-        ...prev,
-        users: [createdGoogleUser, ...prev.users],
-      }));
-      matchedUser = createdGoogleUser;
-    }
-
-    if (!matchedUser.actif) {
-      return {
-        ok: false,
-        message:
-          'Ce compte est actuellement désactivé. Contactez la Direction du Bureau du Registraire.',
-      };
-    }
-
-    setDb((prev) => ({
-      ...prev,
-      auditLogs: [
-        {
-          id: `AUD-${Date.now()}-G`,
-          horodatage: nowStamp(),
-          utilisateur: matchedUser!.nomComplet,
-          role: matchedUser!.role,
-          entityId: matchedUser!.entityId,
-          module: 'profile',
-          action: 'Authentification Google OAuth (simulée)',
-          cible: `${cleanEmail} → ${matchedUser!.email}`,
-          niveau: 'INFO',
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-
-    const isSensitiveRole =
-      matchedUser.role === 'ADMIN' ||
-      matchedUser.role === 'REGISTRAIRE_CENTRAL' ||
-      matchedUser.role === 'DOYEN' ||
-      matchedUser.role === 'AUDITEUR';
-
-    if (
-      (matchedUser.doubleFacteurActive || isSensitiveRole) &&
-      db.platformConfig.exiger2FAPourPersonnel
-    ) {
-      return {
-        ok: true,
-        requires2FA: true,
-        user: matchedUser,
-      };
-    }
-
-    finalizeSessionForUser(matchedUser, remember);
-    return { ok: true, requires2FA: false, user: matchedUser };
-  };
-
-  const quickDemoLogin = (role: UserRole, remember = true, entityId?: EntityCode) => {
-    const user =
-      (entityId
-        ? db.users.find((u) => u.role === role && u.entityId === entityId && u.actif) ||
-          db.users.find((u) => u.role === role && u.entityId === entityId)
-        : undefined) ||
-      db.users.find((u) => u.role === role && u.actif) ||
-      db.users.find((u) => u.role === role);
-    if (!user) return;
-    finalizeSessionForUser(user, remember);
-  };
-
   const signOut = () => {
     const userLabel = currentUser.nomComplet;
     const entity = currentUser.entityId;
@@ -2373,20 +2073,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       message: 'Vous avez été déconnecté en toute sécurité.',
       type: 'INFO',
     });
-  };
-
-  const signInAsUser = (userId: string) => {
-    const user = db.users.find((u) => u.id === userId);
-    if (!user) return;
-    if (!user.actif) {
-      pushToast({
-        titre: 'Compte suspendu',
-        message: 'Ce compte est actuellement désactivé par l’administration.',
-        type: 'ALERTE',
-      });
-      return;
-    }
-    finalizeSessionForUser(user, true);
   };
 
   const updateCurrentUserProfile = async (patch: Partial<UserAccount>) => {
@@ -4179,20 +3865,13 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       },
     ];
 
-    const newDeanUser = buildDefaultDeanForEntity(newConfig);
-
-    setDb((prev) => {
-      const hasDeanForEntity = prev.users.some(
-        (u) => u.role === 'DOYEN' && u.entityId === code
-      );
-      return {
-        ...prev,
-        entityConfigs: {
-          ...prev.entityConfigs,
-          [code]: newConfig,
-        },
-        users: hasDeanForEntity ? prev.users : [...prev.users, newDeanUser],
-        periods: [initialPeriod, ...prev.periods],
+    setDb((prev) => ({
+      ...prev,
+      entityConfigs: {
+        ...prev.entityConfigs,
+        [code]: newConfig,
+      },
+      periods: [initialPeriod, ...prev.periods],
         programs: [initialProgram, ...prev.programs],
         professors: [initialProfessor, ...prev.professors],
         admissionRooms: [...prev.admissionRooms, ...defaultRooms],
@@ -4209,10 +3888,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
             apres: `Régime ${newConfig.systeme} · Programme ${prgCode}`,
             niveau: 'CRITIQUE',
           },
-          ...prev.auditLogs,
-        ],
-      };
-    });
+        ...prev.auditLogs,
+      ],
+    }));
 
     pushToast({
       titre: `Entité ${sigle} créée`,
@@ -4736,14 +4414,49 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   // ==================== ACTIONS MODULE ADMISSION UEH ====================
+  const resolveEntityEntry = (
+    configs: Record<EntityCode, EntityConfig>,
+    entityId: string
+  ): { key: EntityCode; id: EntityCode; cfg: EntityConfig } | null => {
+    if (!entityId) return null;
+    if (configs[entityId]) {
+      const direct = configs[entityId];
+      return {
+        key: entityId,
+        id: (direct.id || entityId) as EntityCode,
+        cfg: direct,
+      };
+    }
+    const needle = String(entityId).trim().toLowerCase();
+    if (!needle) return null;
+    for (const [k, v] of Object.entries(configs)) {
+      if (!v) continue;
+      if (
+        k.trim().toLowerCase() === needle ||
+        (v.id || '').trim().toLowerCase() === needle ||
+        (v.sigle || '').trim().toLowerCase() === needle
+      ) {
+        return {
+          key: k as EntityCode,
+          id: (v.id || k) as EntityCode,
+          cfg: v,
+        };
+      }
+    }
+    return null;
+  };
+
   const canManageAdmissionForEntity = (entityId: EntityCode): boolean => {
+    const targetNorm = String(entityId || '').trim().toUpperCase();
+    const scopeNorm = String(activeScope || '').trim().toUpperCase();
+    const userEntNorm = String(currentUser.entityId || '').trim().toUpperCase();
     if (activeRole === 'ADMIN' || activeRole === 'REGISTRAIRE_CENTRAL') {
-      return activeScope === 'DREG' || activeScope === entityId;
+      return scopeNorm === 'DREG' || scopeNorm === targetNorm;
     }
     if (activeRole === 'DOYEN' || activeRole === 'SECRETARIAT') {
       return (
-        (currentUser.entityId === 'DREG' || currentUser.entityId === entityId) &&
-        (activeScope === 'DREG' || activeScope === entityId)
+        (userEntNorm === 'DREG' || userEntNorm === targetNorm) &&
+        (scopeNorm === 'DREG' || scopeNorm === targetNorm)
       );
     }
     return false;
@@ -5663,17 +5376,18 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     open,
     horaires
   ) => {
-    if (!canManageAdmissionForEntity(entityId)) {
+    const resolved = resolveEntityEntry(db.entityConfigs, entityId);
+    if (!resolved) return { ok: false, message: 'Entité introuvable.' };
+    const { key: entityKey, id: canonicalId, cfg } = resolved;
+    if (!canManageAdmissionForEntity(canonicalId)) {
       return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
     }
-    const cfg = db.entityConfigs[entityId];
-    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
     const nextHoraires =
       horaires && horaires.length > 0 ? horaires : cfg.horairesAdmission || ['AM', 'PM'];
 
     if (IS_BACKEND_API_MODE) {
       try {
-        await toggleEntityAdmissionOpenApi(entityId, open, nextHoraires);
+        await toggleEntityAdmissionOpenApi(canonicalId, open, nextHoraires);
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
@@ -5683,7 +5397,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       id: `ADMAUD-${Date.now()}`,
       horodatage: nowStamp(),
       utilisateur: currentUser.nomComplet,
-      entityId,
+      entityId: canonicalId,
       action: 'OUVERTURE_ADMISSION',
       details: `${cfg.sigle} : concours ${open ? 'OUVERT' : 'FERMÉ'} (horaires ${nextHoraires.join('/')}).`,
     };
@@ -5692,8 +5406,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       ...prev,
       entityConfigs: {
         ...prev.entityConfigs,
-        [entityId]: {
-          ...prev.entityConfigs[entityId],
+        [entityKey]: {
+          ...prev.entityConfigs[entityKey],
+          id: canonicalId,
           inscriptionAdmissionOuverte: open,
           horairesAdmission: nextHoraires,
         },
@@ -5712,11 +5427,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     entityId,
     options
   ) => {
-    if (!canManageAdmissionForEntity(entityId)) {
+    const resolved = resolveEntityEntry(db.entityConfigs, entityId);
+    if (!resolved) return { ok: false, message: 'Entité introuvable.' };
+    const { key: entityKey, id: canonicalId, cfg } = resolved;
+    if (!canManageAdmissionForEntity(canonicalId)) {
       return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
     }
-    const cfg = db.entityConfigs[entityId];
-    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
 
     const seen = new Set<string>();
     const cleaned: string[] = [];
@@ -5735,7 +5451,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     const shifts = cfg.horairesAdmission || ['AM', 'PM'];
     if (IS_BACKEND_API_MODE) {
       try {
-        await toggleEntityAdmissionOpenApi(entityId, isOpen, shifts, cleaned);
+        await toggleEntityAdmissionOpenApi(canonicalId, isOpen, shifts, cleaned);
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : 'Erreur API.' };
       }
@@ -5745,7 +5461,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       id: `ADMAUD-${Date.now()}`,
       horodatage: nowStamp(),
       utilisateur: currentUser.nomComplet,
-      entityId,
+      entityId: canonicalId,
       action: 'OUVERTURE_ADMISSION',
       details: `${cfg.sigle} : ${cleaned.length} option(s) / filière(s) de concours enregistrée(s).`,
     };
@@ -5754,8 +5470,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       ...prev,
       entityConfigs: {
         ...prev.entityConfigs,
-        [entityId]: {
-          ...prev.entityConfigs[entityId],
+        [entityKey]: {
+          ...prev.entityConfigs[entityKey],
+          id: canonicalId,
           optionsAdmission: cleaned,
         },
       },
@@ -5774,11 +5491,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     entityId,
     criteria
   ) => {
-    if (!canManageAdmissionForEntity(entityId)) {
+    const resolved = resolveEntityEntry(db.entityConfigs, entityId);
+    if (!resolved) return { ok: false, message: 'Entité introuvable.' };
+    const { key: entityKey, id: canonicalId, cfg } = resolved;
+    if (!canManageAdmissionForEntity(canonicalId)) {
       return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
     }
-    const cfg = db.entityConfigs[entityId];
-    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
 
     const quota = Math.max(1, Math.round(Number(criteria.quotaPlacesAdmission) || 0));
     const seuilMin = Math.round(Math.max(0, Math.min(100, Number(criteria.seuilMinimalAdmission) || 0)) * 100) / 100;
@@ -5792,7 +5510,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
 
     if (IS_BACKEND_API_MODE) {
       try {
-        await updateEntityAdmissionCriteriaApi(entityId, {
+        await updateEntityAdmissionCriteriaApi(canonicalId, {
           quotaPlacesAdmission: quota,
           seuilMinimalAdmission: seuilMin,
           notePlancherEpreuveAdmission: plancher,
@@ -5808,7 +5526,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       id: `ADMAUD-${Date.now()}`,
       horodatage: nowStamp(),
       utilisateur: currentUser.nomComplet,
-      entityId,
+      entityId: canonicalId,
       action: 'CONFIG_QUOTA_CONCOURS',
       details: `${cfg.sigle} : quota ${quota} places · moyenne min. ${seuilMin.toFixed(2)}/100 · plancher épreuve ${plancher.toFixed(2)}/100.`,
     };
@@ -5816,8 +5534,9 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     setDb((prev) => {
       const nextConfigs = {
         ...prev.entityConfigs,
-        [entityId]: {
-          ...prev.entityConfigs[entityId],
+        [entityKey]: {
+          ...prev.entityConfigs[entityKey],
+          id: canonicalId,
           quotaPlacesAdmission: quota,
           seuilMinimalAdmission: seuilMin,
           notePlancherEpreuveAdmission: plancher,
@@ -5827,7 +5546,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
       const rankedApps = computeCohortAdmissionRanking({
         applications: prev.admissionApplications,
         entityConfigs: nextConfigs,
-        targetEntityId: entityId,
+        targetEntityId: canonicalId,
       }).applications;
       return {
         ...prev,
@@ -5850,11 +5569,12 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     anneeAcademique,
     optionNom
   ) => {
-    if (!canManageAdmissionForEntity(entityId)) {
+    const resolved = resolveEntityEntry(db.entityConfigs, entityId);
+    if (!resolved) return { ok: false, message: 'Entité introuvable.' };
+    const { id: canonicalId, cfg } = resolved;
+    if (!canManageAdmissionForEntity(canonicalId)) {
       return { ok: false, message: 'Action réservée à l’administration de cette entité.' };
     }
-    const cfg = db.entityConfigs[entityId];
-    if (!cfg) return { ok: false, message: 'Entité introuvable.' };
 
     const targetCamp = normalizeCampaignYear(anneeAcademique) || anneeAcademique;
     const eligibleScored = db.admissionApplications.filter(
@@ -7514,7 +7234,7 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     requestedEntity?: ScopeEntity
   ): { ok: true; entityId: ScopeEntity } | { ok: false; message: string } => {
     const centralRoles: UserRole[] = ['ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR'];
-    let targetEntity: ScopeEntity = requestedEntity || currentUser.entityId || 'FAMV';
+    let targetEntity: ScopeEntity = requestedEntity || currentUser.entityId || 'DREG';
     if (centralRoles.includes(targetRole)) {
       targetEntity = 'DREG';
     } else if (targetEntity === 'DREG') {
@@ -9957,30 +9677,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
     return { added: entries.length, skipped, message };
   };
 
-  const resetDemoData = () => {
-    if (IS_BACKEND_API_MODE) {
-      void hydrateAllFromApi();
-      return;
-    }
-    void fetch('/api/local-admissions/reset-registry', { method: 'POST' }).catch(
-      () => undefined
-    );
-    const fresh = createSeedData();
-    setDb(fresh);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    setActiveRole('ADMIN');
-    setActiveUserId('USR-ADMIN');
-    setActiveScope('FAMV');
-    setActiveModuleState('dashboard');
-    setIsSignedOut(false);
-    setIsLocked(false);
-    pushToast({
-      titre: 'Base de démonstration réinitialisée',
-      message: 'Toutes les données pilotes UEH ont été restaurées.',
-      type: 'INFO',
-    });
-  };
-
   const terminologyContext = useMemo<TerminologyContext>(() => {
     const entityCfg =
       activeScope !== 'DREG'
@@ -10096,7 +9792,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         setActiveModule,
         recentModules,
         activeRole,
-        switchRole,
         currentUser,
         isSignedOut,
         isAuthenticated,
@@ -10112,8 +9807,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         authenticateCredentials,
         completeFirstLoginPasswordChange,
         completeTwoFactorLogin,
-        authenticateWithGoogle,
-        quickDemoLogin,
         activeInviteToken,
         openInviteActivation,
         clearInviteToken,
@@ -10126,7 +9819,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         verifyCandidateEmailToken,
         resendCandidateVerification,
         signOut,
-        signInAsUser,
         updateCurrentUserProfile,
         deleteCurrentUserAccount,
         darkMode,
@@ -10222,7 +9914,6 @@ export const GP7Provider: React.FC<{ children: React.ReactNode }> = ({
         bulkImportCourses,
         bulkImportTimetables,
         logAudit,
-        resetDemoData,
       }}
     >
       {children}

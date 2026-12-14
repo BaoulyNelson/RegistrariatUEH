@@ -192,7 +192,9 @@ export const LandingInteractiveSections: React.FC = () => {
   );
 
   // Simulateur « Moteur de règles académiques »
-  const [simEntity, setSimEntity] = useState<EntityCode>('FAMV');
+  const [simEntity, setSimEntity] = useState<EntityCode>(
+    () => entityConfigsList[0]?.id || ''
+  );
   const [simCycle, setSimCycle] = useState<'PROPEDEUTIQUE' | 'SPECIALITE'>(
     'PROPEDEUTIQUE'
   );
@@ -201,14 +203,26 @@ export const LandingInteractiveSections: React.FC = () => {
   const [simCoursReussis, setSimCoursReussis] = useState<number>(6);
   const [simReprisesCours, setSimReprisesCours] = useState<number>(1);
 
+  useEffect(() => {
+    if (entityConfigsList.length === 0) {
+      if (simEntity !== '') setSimEntity('');
+      return;
+    }
+    if (!simEntity || !db.entityConfigs[simEntity]) {
+      setSimEntity(entityConfigsList[0].id);
+    }
+  }, [entityConfigsList, db.entityConfigs, simEntity]);
+
   const simResult = useMemo(() => {
-    const cfg = db.entityConfigs[simEntity];
+    const cfg = simEntity ? db.entityConfigs[simEntity] : undefined;
+    if (!cfg) return null;
     let decision: AcademicDecision = 'EN_ATTENTE';
     let raison = '';
     const mention = computeMention(simMoyenne, cfg);
     const r = copy.simulator.reasons;
+    const usesCourseWindow = cfg.coursMaxSpecialite > 0 && cfg.creditsRequisNiveau <= 0;
 
-    if (simEntity === 'FAMV' || simEntity === 'FLA') {
+    if (cfg.systeme === 'COHORTE') {
       if (simMoyenne >= cfg.seuilSucces) {
         decision = 'SUCCES';
         raison = r.cohortPass(simMoyenne.toFixed(2), cfg.seuilSucces, cfg.sigle);
@@ -219,7 +233,7 @@ export const LandingInteractiveSections: React.FC = () => {
         decision = 'ECHEC';
         raison = r.cohortFail(simMoyenne.toFixed(2), cfg.seuilEchec, cfg.sigle);
       }
-    } else if (simEntity === 'IERAH') {
+    } else if (usesCourseWindow) {
       if (simCycle === 'PROPEDEUTIQUE') {
         if (simMoyenne >= cfg.seuilSucces) {
           decision = 'SUCCES';
@@ -248,7 +262,7 @@ export const LandingInteractiveSections: React.FC = () => {
         }
       }
     } else {
-      if (simReprisesCours >= cfg.maxReprisesParCours) {
+      if (cfg.maxReprisesParCours > 0 && simReprisesCours >= cfg.maxReprisesParCours) {
         decision = 'DOSSIER_FERME';
         raison = r.faschClosed(simReprisesCours, cfg.maxReprisesParCours);
       } else if (simCycle === 'PROPEDEUTIQUE') {
@@ -266,7 +280,7 @@ export const LandingInteractiveSections: React.FC = () => {
         if (simCredits >= cfg.creditsRequisNiveau && simMoyenne >= cfg.seuilSucces) {
           decision = 'SUCCES';
           raison = r.faschSpecPass(simCredits, cfg.creditsRequisNiveau, simMoyenne.toFixed(2));
-        } else if (simCredits >= 18) {
+        } else if (simCredits >= Math.round(cfg.creditsRequisNiveau * 0.6)) {
           decision = 'REPRISE';
           raison = r.faschSpecRetake(simCredits, cfg.creditsRequisNiveau);
         } else {
@@ -390,7 +404,20 @@ export const LandingInteractiveSections: React.FC = () => {
     copy.verifyAct.archivedFallback,
   ]);
 
-  const [selectedAdmissionEntity, setSelectedAdmissionEntity] = useState<EntityCode>('FAMV');
+  const [selectedAdmissionEntity, setSelectedAdmissionEntity] = useState<EntityCode>(
+    () => entityConfigsList[0]?.id || ''
+  );
+
+  useEffect(() => {
+    if (entityConfigsList.length === 0) {
+      if (selectedAdmissionEntity !== '') setSelectedAdmissionEntity('');
+      return;
+    }
+    if (!selectedAdmissionEntity || !db.entityConfigs[selectedAdmissionEntity]) {
+      setSelectedAdmissionEntity(entityConfigsList[0].id);
+    }
+  }, [entityConfigsList, db.entityConfigs, selectedAdmissionEntity]);
+
   const openAdmissionsCount = useMemo(
     () => entityConfigsList.filter((e) => e.inscriptionAdmissionOuverte !== false).length,
     [entityConfigsList]
@@ -925,197 +952,218 @@ export const LandingInteractiveSections: React.FC = () => {
               <p className="mt-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
                 {copy.simulator.subtitle}
               </p>
-              <div className="mt-6 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
-                <div className="font-bold text-[#0F172A] dark:text-white">
-                  {copy.simulator.activeRuleLabel} {simResult.cfg.sigle} (
-                  {simResult.cfg.systeme === 'COHORTE'
-                    ? copy.entitiesSection.cohortLabel
-                    : copy.entitiesSection.creditLabel}
-                  )
+              {simResult ? (
+                <div className="mt-6 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-4 text-xs text-[#475569] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                  <div className="font-bold text-[#0F172A] dark:text-white">
+                    {copy.simulator.activeRuleLabel} {simResult.cfg.sigle} (
+                    {simResult.cfg.systeme === 'COHORTE'
+                      ? copy.entitiesSection.cohortLabel
+                      : copy.entitiesSection.creditLabel}
+                    )
+                  </div>
+                  <p className="mt-1 leading-relaxed">{simResult.cfg.reglementResume}</p>
                 </div>
-                <p className="mt-1 leading-relaxed">{simResult.cfg.reglementResume}</p>
-              </div>
+              ) : (
+                <div className="mt-6 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-4 text-xs text-[#64748B] dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400">
+                  Aucune entité universitaire enregistrée dans la base de données.
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-[#E3E8EF] bg-[#F8FAFC] p-5 sm:p-6 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900/50">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="sim-entity"
-                    className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
-                  >
-                    {copy.simulator.entityLabel}
-                  </label>
-                  <select
-                    id="sim-entity"
-                    value={simEntity}
-                    onChange={(e) => setSimEntity(e.target.value as EntityCode)}
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
-                  >
-                    <option value="FAMV">{copy.simulator.entityOptions.FAMV}</option>
-                    <option value="FLA">{copy.simulator.entityOptions.FLA}</option>
-                    <option value="IERAH">{copy.simulator.entityOptions.IERAH}</option>
-                    <option value="FASCH">{copy.simulator.entityOptions.FASCH}</option>
-                  </select>
+              {!simResult ? (
+                <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white p-6 text-center dark:border-slate-700 dark:bg-[#11192C]">
+                  <Building2 className="h-7 w-7 text-[#94A3B8]" />
+                  <p className="mt-3 text-sm font-semibold text-[#0F172A] dark:text-white">
+                    Aucune entité configurée en base
+                  </p>
+                  <p className="mt-1 max-w-md text-xs text-[#64748B] dark:text-slate-400">
+                    Le simulateur de règlement s’activera automatiquement dès qu’une entité académique existera dans la base de données.
+                  </p>
                 </div>
-
-                <div>
-                  <label
-                    htmlFor="sim-cycle"
-                    className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
-                  >
-                    {copy.simulator.cycleLabel}
-                  </label>
-                  <select
-                    id="sim-cycle"
-                    value={simCycle}
-                    onChange={(e) =>
-                      setSimCycle(e.target.value as 'PROPEDEUTIQUE' | 'SPECIALITE')
-                    }
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
-                  >
-                    <option value="PROPEDEUTIQUE">{copy.simulator.cyclePropa}</option>
-                    <option value="SPECIALITE">{copy.simulator.cycleSpec}</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <div className="mb-1 flex items-center justify-between text-xs">
-                    <label
-                      htmlFor="sim-moyenne"
-                      className="font-semibold text-[#0F172A] dark:text-slate-200"
-                    >
-                      {copy.simulator.avgLabel}
-                    </label>
-                    <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
-                      {simMoyenne.toFixed(1)} / 100
-                    </span>
-                  </div>
-                  <input
-                    id="sim-moyenne"
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={0.5}
-                    value={simMoyenne}
-                    onChange={(e) => setSimMoyenne(Number(e.target.value))}
-                    className="w-full accent-[#14307A]"
-                  />
-                </div>
-
-                {(simEntity === 'IERAH' || simEntity === 'FASCH') && (
-                  <>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
+                      <label
+                        htmlFor="sim-entity"
+                        className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                      >
+                        {copy.simulator.entityLabel}
+                      </label>
+                      <select
+                        id="sim-entity"
+                        value={simEntity}
+                        onChange={(e) => setSimEntity(e.target.value as EntityCode)}
+                        className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
+                      >
+                        {entityConfigsList.map((cfg) => (
+                          <option key={cfg.id} value={cfg.id}>
+                            {cfg.sigle} — {cfg.nomComplet}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="sim-cycle"
+                        className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
+                      >
+                        {copy.simulator.cycleLabel}
+                      </label>
+                      <select
+                        id="sim-cycle"
+                        value={simCycle}
+                        onChange={(e) =>
+                          setSimCycle(e.target.value as 'PROPEDEUTIQUE' | 'SPECIALITE')
+                        }
+                        className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#14307A] focus:outline-none dark:border-slate-700 dark:bg-[#11192C] dark:text-white"
+                      >
+                        <option value="PROPEDEUTIQUE">{copy.simulator.cyclePropa}</option>
+                        <option value="SPECIALITE">{copy.simulator.cycleSpec}</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
                       <div className="mb-1 flex items-center justify-between text-xs">
                         <label
-                          htmlFor="sim-cours"
+                          htmlFor="sim-moyenne"
                           className="font-semibold text-[#0F172A] dark:text-slate-200"
                         >
-                          {copy.simulator.passedCoursesLabel}
+                          {copy.simulator.avgLabel}
                         </label>
-                        <span className="font-mono-tabular font-bold text-[#0F172A] dark:text-white">
-                          {simCoursReussis} {copy.simulator.passedCoursesUnit}
+                        <span className="font-mono-tabular font-bold text-[#14307A] dark:text-blue-400">
+                          {simMoyenne.toFixed(1)} / 100
                         </span>
                       </div>
                       <input
-                        id="sim-cours"
+                        id="sim-moyenne"
                         type="range"
                         min={0}
-                        max={10}
-                        step={1}
-                        value={simCoursReussis}
-                        onChange={(e) => setSimCoursReussis(Number(e.target.value))}
+                        max={100}
+                        step={0.5}
+                        value={simMoyenne}
+                        onChange={(e) => setSimMoyenne(Number(e.target.value))}
                         className="w-full accent-[#14307A]"
                       />
                     </div>
 
-                    {simEntity === 'FASCH' && (
+                    {simResult.cfg.systeme === 'CREDIT' && (
                       <>
                         <div>
                           <div className="mb-1 flex items-center justify-between text-xs">
                             <label
-                              htmlFor="sim-credits"
+                              htmlFor="sim-cours"
                               className="font-semibold text-[#0F172A] dark:text-slate-200"
                             >
-                              {copy.simulator.creditsLabel}
+                              {copy.simulator.passedCoursesLabel}
                             </label>
                             <span className="font-mono-tabular font-bold text-[#0F172A] dark:text-white">
-                              {simCredits} {copy.simulator.creditsUnit}
+                              {simCoursReussis} {copy.simulator.passedCoursesUnit}
                             </span>
                           </div>
                           <input
-                            id="sim-credits"
+                            id="sim-cours"
                             type="range"
                             min={0}
-                            max={36}
+                            max={10}
                             step={1}
-                            value={simCredits}
-                            onChange={(e) => setSimCredits(Number(e.target.value))}
+                            value={simCoursReussis}
+                            onChange={(e) => setSimCoursReussis(Number(e.target.value))}
                             className="w-full accent-[#14307A]"
                           />
                         </div>
 
-                        <div className="sm:col-span-2">
-                          <div className="mb-1 flex items-center justify-between text-xs">
-                            <label
-                              htmlFor="sim-reprises"
-                              className="font-semibold text-[#0F172A] dark:text-slate-200"
-                            >
-                              {copy.simulator.retakesLabel}
-                            </label>
-                            <span className="font-mono-tabular font-bold text-[#C8102E] dark:text-rose-400">
-                              {simReprisesCours} {copy.simulator.retakesMaxSuffix}
-                            </span>
-                          </div>
-                          <input
-                            id="sim-reprises"
-                            type="range"
-                            min={0}
-                            max={3}
-                            step={1}
-                            value={simReprisesCours}
-                            onChange={(e) => setSimReprisesCours(Number(e.target.value))}
-                            className="w-full accent-[#C8102E]"
-                          />
-                        </div>
+                        {!(simResult.cfg.coursMaxSpecialite > 0 && simResult.cfg.creditsRequisNiveau <= 0) && (
+                          <>
+                            <div>
+                              <div className="mb-1 flex items-center justify-between text-xs">
+                                <label
+                                  htmlFor="sim-credits"
+                                  className="font-semibold text-[#0F172A] dark:text-slate-200"
+                                >
+                                  {copy.simulator.creditsLabel}
+                                </label>
+                                <span className="font-mono-tabular font-bold text-[#0F172A] dark:text-white">
+                                  {simCredits} {copy.simulator.creditsUnit}
+                                </span>
+                              </div>
+                              <input
+                                id="sim-credits"
+                                type="range"
+                                min={0}
+                                max={36}
+                                step={1}
+                                value={simCredits}
+                                onChange={(e) => setSimCredits(Number(e.target.value))}
+                                className="w-full accent-[#14307A]"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <div className="mb-1 flex items-center justify-between text-xs">
+                                <label
+                                  htmlFor="sim-reprises"
+                                  className="font-semibold text-[#0F172A] dark:text-slate-200"
+                                >
+                                  {copy.simulator.retakesLabel}
+                                </label>
+                                <span className="font-mono-tabular font-bold text-[#C8102E] dark:text-rose-400">
+                                  {simReprisesCours} {copy.simulator.retakesMaxSuffix}
+                                </span>
+                              </div>
+                              <input
+                                id="sim-reprises"
+                                type="range"
+                                min={0}
+                                max={3}
+                                step={1}
+                                value={simReprisesCours}
+                                onChange={(e) => setSimReprisesCours(Number(e.target.value))}
+                                className="w-full accent-[#C8102E]"
+                              />
+                            </div>
+                          </>
+                        )}
                       </>
                     )}
-                  </>
-                )}
-              </div>
-
-              {/* Résultat du simulateur */}
-              <div
-                aria-live="polite"
-                className="mt-5 rounded-xl border border-[#E3E8EF] bg-white p-4 dark:border-slate-800 dark:bg-[#11192C]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {simResult.decision === 'SUCCES' ? (
-                      <CheckCircle2 className="h-5 w-5 text-[#0E9F6E]" />
-                    ) : simResult.decision === 'REPRISE' ? (
-                      <AlertTriangle className="h-5 w-5 text-[#D97706]" />
-                    ) : (
-                      <XCircle className="h-5 w-5 text-[#C8102E]" />
-                    )}
-                    <span className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
-                      {simResult.decision === 'SUCCES'
-                        ? copy.simulator.decisionSuccess
-                        : simResult.decision === 'REPRISE'
-                          ? copy.simulator.decisionRetake
-                          : simResult.decision === 'DOSSIER_FERME'
-                            ? copy.simulator.decisionClosed
-                            : copy.simulator.decisionFail}
-                    </span>
                   </div>
-                  <span className="rounded-lg bg-[#E8EEFB] px-2.5 py-1 text-xs font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                    {copy.simulator.mentionPrefix} {simResult.mention}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
-                  {simResult.raison}
-                </p>
-              </div>
+
+                  {/* Résultat du simulateur */}
+                  <div
+                    aria-live="polite"
+                    className="mt-5 rounded-xl border border-[#E3E8EF] bg-white p-4 dark:border-slate-800 dark:bg-[#11192C]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {simResult.decision === 'SUCCES' ? (
+                          <CheckCircle2 className="h-5 w-5 text-[#0E9F6E]" />
+                        ) : simResult.decision === 'REPRISE' ? (
+                          <AlertTriangle className="h-5 w-5 text-[#D97706]" />
+                        ) : (
+                          <XCircle className="h-5 w-5 text-[#C8102E]" />
+                        )}
+                        <span className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                          {simResult.decision === 'SUCCES'
+                            ? copy.simulator.decisionSuccess
+                            : simResult.decision === 'REPRISE'
+                              ? copy.simulator.decisionRetake
+                              : simResult.decision === 'DOSSIER_FERME'
+                                ? copy.simulator.decisionClosed
+                                : copy.simulator.decisionFail}
+                        </span>
+                      </div>
+                      <span className="rounded-lg bg-[#E8EEFB] px-2.5 py-1 text-xs font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
+                        {copy.simulator.mentionPrefix} {simResult.mention}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                      {simResult.raison}
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1136,14 +1184,19 @@ export const LandingInteractiveSections: React.FC = () => {
             </h2>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {entityConfigsList.map((cfg) => {
-              const code = cfg.id as EntityCode;
-              return (
-                <article
-                  key={code}
-                  className="flex flex-col justify-between rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]"
-                >
+          {entityConfigsList.length === 0 ? (
+            <div className="mt-8 rounded-2xl border border-dashed border-[#CBD5E1] bg-white p-8 text-center text-xs text-[#64748B] dark:border-slate-700 dark:bg-[#11192C] dark:text-slate-400">
+              Aucune entité universitaire enregistrée dans la base de données pour le moment.
+            </div>
+          ) : (
+            <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {entityConfigsList.map((cfg) => {
+                const code = cfg.id as EntityCode;
+                return (
+                  <article
+                    key={code}
+                    className="flex flex-col justify-between rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]"
+                  >
                   <div>
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -1211,7 +1264,8 @@ export const LandingInteractiveSections: React.FC = () => {
                 </article>
               );
             })}
-          </div>
+            </div>
+          )}
           <div
             id="admission-ueh"
             className="mt-8 space-y-6 rounded-2xl border border-[#E3E8EF] bg-white p-6 dark:border-slate-800 dark:bg-[#11192C]"
@@ -1249,8 +1303,13 @@ export const LandingInteractiveSections: React.FC = () => {
               <div className="mb-2.5 text-xs font-bold text-[#0F172A] dark:text-white">
                 {copy.entitiesSection.explorerLabel}
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {entityConfigsList.map((cfg) => {
+              {entityConfigsList.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B] dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
+                  Aucune entité ouverte aux admissions n’est actuellement enregistrée dans la base de données.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {entityConfigsList.map((cfg) => {
                   const code = cfg.id as EntityCode;
                   const isOpen = cfg.inscriptionAdmissionOuverte !== false;
                   const shifts = cfg.horairesAdmission || ['AM', 'PM'];
@@ -1302,10 +1361,11 @@ export const LandingInteractiveSections: React.FC = () => {
                     </button>
                   );
                 })}
-              </div>
+                </div>
+              )}
 
               {(() => {
-                const previewCfg = db.entityConfigs[selectedAdmissionEntity];
+                const previewCfg = selectedAdmissionEntity ? db.entityConfigs[selectedAdmissionEntity] : undefined;
                 if (!previewCfg) return null;
                 const previewOptions = getAdmissionOptionsForEntity(
                   selectedAdmissionEntity,

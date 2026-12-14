@@ -62,13 +62,13 @@ export const EntitySettingsPanel: React.FC = () => {
   const initialEntity: EntityCode =
     lockedEntityForDean ||
     (activeScope === 'DREG'
-      ? entityCodes[0] || 'FAMV'
+      ? entityCodes[0] || ''
       : (activeScope as EntityCode));
 
   const [selectedEntity, setSelectedEntity] = useState<EntityCode>(initialEntity);
   const [activeTab, setActiveTab] = useState<SettingsTab>('identite');
-  const [draft, setDraft] = useState<EntityConfig>(
-    () => db.entityConfigs[initialEntity] || Object.values(db.entityConfigs)[0]
+  const [draft, setDraft] = useState<EntityConfig | null>(
+    () => (initialEntity ? db.entityConfigs[initialEntity] : null) || Object.values(db.entityConfigs)[0] || null
   );
   const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
   const [confirmResetAccent, setConfirmResetAccent] = useState(false);
@@ -83,15 +83,18 @@ export const EntitySettingsPanel: React.FC = () => {
     } else if (activeScope !== 'DREG' && db.entityConfigs[activeScope]) {
       setSelectedEntity(activeScope as EntityCode);
       setDraft(db.entityConfigs[activeScope as EntityCode]);
+    } else if (!selectedEntity && entityCodes[0]) {
+      setSelectedEntity(entityCodes[0]);
+      setDraft(db.entityConfigs[entityCodes[0]] || null);
     }
-  }, [activeScope, lockedEntityForDean, db.entityConfigs]);
+  }, [activeScope, lockedEntityForDean, db.entityConfigs, entityCodes, selectedEntity]);
 
   useEffect(() => {
     const cfg =
-      db.entityConfigs[selectedEntity] || Object.values(db.entityConfigs)[0];
-    if (cfg) {
-      setDraft(cfg);
-    }
+      (selectedEntity ? db.entityConfigs[selectedEntity] : undefined) ||
+      Object.values(db.entityConfigs)[0] ||
+      null;
+    setDraft(cfg);
     setFormError('');
   }, [selectedEntity, db.entityConfigs]);
 
@@ -121,12 +124,12 @@ export const EntitySettingsPanel: React.FC = () => {
         periodId: 'PER-PREVIEW',
         dateEmission: '2025-10-16',
         emisPar: currentUser.nomComplet,
-        signataire: draft.doyen,
+        signataire: draft?.doyen || '',
         mention: 'Bien',
         moyenneGenerale: 78.4,
         statut: 'VALIDE' as const,
       },
-    [db.acts, selectedEntity, sampleStudent, sampleProgram, currentUser, draft.doyen]
+    [db.acts, selectedEntity, sampleStudent, sampleProgram, currentUser, draft?.doyen]
   );
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -142,7 +145,7 @@ export const EntitySettingsPanel: React.FC = () => {
       });
       return;
     }
-    setDraft((prev) => ({ ...prev, logoDataUrl: res.dataUrl }));
+    setDraft((prev) => (prev ? { ...prev, logoDataUrl: res.dataUrl } : prev));
     pushToast({
       titre: 'Logo chargé dans l’aperçu',
       message: 'Cliquez sur « Enregistrer la configuration » pour l’appliquer aux actes.',
@@ -152,7 +155,7 @@ export const EntitySettingsPanel: React.FC = () => {
 
   const handleSave = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (isReadOnly) return;
+    if (isReadOnly || !draft) return;
     const err = validateEntityConfig(draft);
     if (err) {
       setFormError(err);
@@ -166,6 +169,37 @@ export const EntitySettingsPanel: React.FC = () => {
     setFormError('');
     updateEntityConfig(selectedEntity, draft);
   };
+
+  if (!draft || entityCodes.length === 0) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-12 text-center dark:border-slate-700 dark:bg-[#11192C]">
+          <Building2 className="h-8 w-8 text-[#94A3B8]" />
+          <h3 className="font-display mt-3 text-base font-bold text-[#0F172A] dark:text-white">
+            Aucune entité enregistrée dans la base de données
+          </h3>
+          <p className="mt-1 max-w-md text-xs text-[#64748B] dark:text-slate-400">
+            Créez la première faculté ou entité académique directement en base pour configurer son identité, son logo et ses règles académiques.
+          </p>
+          {canCreateEntity && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Nouvelle entité</span>
+            </button>
+          )}
+        </div>
+        <CreateEntityModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(entityId) => setSelectedEntity(entityId)}
+        />
+      </div>
+    );
+  }
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
     {
@@ -858,7 +892,7 @@ export const EntitySettingsPanel: React.FC = () => {
         open={confirmRemoveLogo}
         onClose={() => setConfirmRemoveLogo(false)}
         onConfirm={() => {
-          setDraft((prev) => ({ ...prev, logoDataUrl: undefined }));
+          setDraft((prev) => (prev ? { ...prev, logoDataUrl: undefined } : prev));
           pushToast({
             titre: 'Logo retiré de l’aperçu',
             message: 'Enregistrez pour appliquer le retrait aux actes officiels.',
@@ -880,7 +914,7 @@ export const EntitySettingsPanel: React.FC = () => {
         open={confirmResetAccent}
         onClose={() => setConfirmResetAccent(false)}
         onConfirm={() => {
-          setDraft((prev) => ({ ...prev, couleurAccent: '#14307A' }));
+          setDraft((prev) => (prev ? { ...prev, couleurAccent: '#14307A' } : prev));
         }}
         severity="SENSIBLE"
         title="Réinitialiser la couleur d’accent ?"

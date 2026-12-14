@@ -623,7 +623,7 @@ export const MovementsModule: React.FC = () => {
   const [entiteCible, setEntiteCible] = useState<EntityCode>(
     Object.keys(db.entityConfigs).find((e) => e !== scopedStudents[0]?.entityId) ||
       Object.keys(db.entityConfigs)[0] ||
-      'FAMV'
+      ''
   );
   const [motif, setMotif] = useState('');
   const [formError, setFormError] = useState('');
@@ -635,7 +635,7 @@ export const MovementsModule: React.FC = () => {
     const nextOther =
       Object.keys(db.entityConfigs).find((e) => e !== firstStu?.entityId) ||
       Object.keys(db.entityConfigs)[0] ||
-      'FAMV';
+      '';
     setEntiteCible(nextOther);
   }, [activeScope, db.entityConfigs]);
 
@@ -669,7 +669,7 @@ export const MovementsModule: React.FC = () => {
                     (e) => e !== firstStu?.entityId
                   ) ||
                     Object.keys(db.entityConfigs)[0] ||
-                    'FAMV'
+                    ''
                 );
                 setMotif('');
                 setFormError('');

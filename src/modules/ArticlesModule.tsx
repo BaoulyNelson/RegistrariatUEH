@@ -57,7 +57,7 @@ export const ArticlesModule: React.FC = () => {
   const [commentText, setCommentText] = useState('');
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
 
   // Modale rédaction
   const [writeOpen, setWriteOpen] = useState(false);

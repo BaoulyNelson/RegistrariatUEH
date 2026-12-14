@@ -29,6 +29,9 @@ class EntityConfigViewSet(viewsets.ModelViewSet):
             return [IsCentralGovernance()]
         return super().get_permissions()
 
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
     def create(self, request, *args, **kwargs):
         """Création atomique d'une entité + période active + programme initial + professeur coordonnateur."""
         serializer = CreateDynamicEntitySerializer(data=request.data)

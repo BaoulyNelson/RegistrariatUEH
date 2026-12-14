@@ -37,7 +37,7 @@ export const AcademicStructureModule: React.FC = () => {
     activeRole === 'SECRETARIAT';
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
 
@@ -316,7 +316,7 @@ export const CoursesModule: React.FC = () => {
     activeRole !== 'ETUDIANT' &&
     activeRole !== 'AUDITEUR';
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
 
@@ -834,7 +834,7 @@ export const TimetableModule: React.FC = () => {
     activeRole === 'SECRETARIAT';
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
   const entCourses = useMemo(

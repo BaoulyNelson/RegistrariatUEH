@@ -62,7 +62,7 @@ export const LibraryModule: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<'TOUS' | LibraryResource['type']>('TOUS');
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
 
   // Modale ajout ressource
   const [addOpen, setAddOpen] = useState(false);

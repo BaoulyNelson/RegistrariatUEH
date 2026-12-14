@@ -49,6 +49,16 @@ MAX_CANDIDATURES_PER_YEAR = 3
 CLOSED_STUDENT_STATUSES = ('DOSSIER_FERME', 'ABANDON', 'DIPLOME')
 
 
+def _find_entity_in_db(raw_entity_id: str) -> EntityConfig | None:
+    cleaned = (raw_entity_id or '').strip()
+    if not cleaned:
+        return None
+    return (
+        EntityConfig.objects.filter(id__iexact=cleaned).first()
+        or EntityConfig.objects.filter(sigle__iexact=cleaned).first()
+    )
+
+
 def _digits_only(value: str) -> str:
     return ''.join(ch for ch in (value or '') if ch.isdigit())
 
@@ -1268,15 +1278,18 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
     def toggle_entity_open(self, request, pk=None):
         if _effective_role(request.user) not in REGISTRARIAT_ROLES:
             return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
-        entity_id = request.data.get('entity_id')
-        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
-            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
-        entity = EntityConfig.objects.filter(id=entity_id).first()
+        raw_entity_id = str(request.data.get('entity_id') or '').strip()
+        if not raw_entity_id:
+            return Response({'detail': 'Le champ entity_id est obligatoire.'}, status=status.HTTP_400_BAD_REQUEST)
+        entity = _find_entity_in_db(raw_entity_id)
         if not entity:
             return Response({'detail': 'Entité introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        user_ent = (getattr(request.user, 'entity_id', '') or '').strip().upper()
+        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and user_ent != 'DREG' and user_ent != entity.id.upper():
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
         if 'inscription_admission_ouverte' in request.data:
             entity.inscription_admission_ouverte = bool(request.data['inscription_admission_ouverte'])
-        if 'horaires_admission' in request.data:
+        if 'horaires_admission' in request.data and isinstance(request.data['horaires_admission'], list):
             horaires = [h for h in request.data['horaires_admission'] if h in ('AM', 'PM')]
             if horaires:
                 entity.horaires_admission = horaires
@@ -1309,12 +1322,15 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
     def update_concours_criteria(self, request, pk=None):
         if _effective_role(request.user) not in REGISTRARIAT_ROLES:
             return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
-        entity_id = request.data.get('entity_id')
-        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
-            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
-        entity = EntityConfig.objects.filter(id=entity_id).first()
+        raw_entity_id = str(request.data.get('entity_id') or '').strip()
+        if not raw_entity_id:
+            return Response({'detail': 'Le champ entity_id est obligatoire.'}, status=status.HTTP_400_BAD_REQUEST)
+        entity = _find_entity_in_db(raw_entity_id)
         if not entity:
             return Response({'detail': 'Entité introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        user_ent = (getattr(request.user, 'entity_id', '') or '').strip().upper()
+        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and user_ent != 'DREG' and user_ent != entity.id.upper():
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
 
         try:
             quota = int(request.data.get('quota_places_admission', entity.quota_places_admission))
@@ -1392,19 +1408,20 @@ class AdmissionApplicationViewSet(viewsets.ModelViewSet):
     def publish_ranking_list(self, request, pk=None):
         if _effective_role(request.user) not in REGISTRARIAT_ROLES:
             return Response({'detail': 'Action réservée au registrariat.'}, status=status.HTTP_403_FORBIDDEN)
-        entity_id = request.data.get('entity_id')
+        raw_entity_id = str(request.data.get('entity_id') or '').strip()
         annee = (request.data.get('annee_academique') or '').strip()
         option_concours = (request.data.get('option_concours') or '').strip()
-        if not entity_id or not annee:
+        if not raw_entity_id or not annee:
             return Response(
                 {'detail': 'Les champs entity_id et annee_academique sont obligatoires.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and entity_id != request.user.entity_id:
-            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
-        entity = EntityConfig.objects.filter(id=entity_id).first()
+        entity = _find_entity_in_db(raw_entity_id)
         if not entity:
             return Response({'detail': 'Entité introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        user_ent = (getattr(request.user, 'entity_id', '') or '').strip().upper()
+        if _effective_role(request.user) in ('DOYEN', 'SECRETARIAT') and user_ent != 'DREG' and user_ent != entity.id.upper():
+            return Response({'detail': 'Isolation par entité : action non autorisée.'}, status=status.HTTP_403_FORBIDDEN)
 
         with transaction.atomic():
             summary = _recompute_cohort_ranking(

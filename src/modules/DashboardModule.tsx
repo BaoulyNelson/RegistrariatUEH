@@ -137,7 +137,7 @@ export const DashboardModule: React.FC = () => {
         (s) => s.statut === 'ECHEC' || s.statut === 'DOSSIER_FERME'
       ).length;
       return {
-        entite: db.entityConfigs[e].sigle,
+        entite: db.entityConfigs[e]?.sigle || e,
         Effectif: list.length,
         Réussites: reussites,
         Reprises: reprises,
@@ -426,7 +426,7 @@ export const DashboardModule: React.FC = () => {
       <div className="space-y-6">
         <PageHeader
           title={`${dashboardMeta.titre} — ${me.prenom} ${me.nom}`}
-          description={`${me.codeEtudiant} · ${cfg.nomComplet} · ${prg?.nom || ''}`}
+          description={`${me.codeEtudiant} · ${cfg?.nomComplet || me.entityId} · ${prg?.nom || ''}`}
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -620,12 +620,14 @@ export const DashboardModule: React.FC = () => {
         title={
           activeScope === 'DREG'
             ? dashboardMeta.titre
-            : `${dashboardMeta.titre} — ${db.entityConfigs[activeScope].sigle}`
+            : `${dashboardMeta.titre} — ${db.entityConfigs[activeScope]?.sigle || activeScope}`
         }
         description={
           activeScope === 'DREG'
             ? dashboardMeta.description
-            : `${db.entityConfigs[activeScope].nomComplet} · ${db.entityConfigs[activeScope].reglementResume}`
+            : db.entityConfigs[activeScope]
+              ? `${db.entityConfigs[activeScope].nomComplet} · ${db.entityConfigs[activeScope].reglementResume}`
+              : dashboardMeta.description
         }
         actions={
           <>

@@ -183,17 +183,7 @@ export const StatisticsModule: React.FC = () => {
             (t) => ids.has(t.studentId) && t.statut === 'SOUTENU'
           ).length,
           'Durée moy. (ans)':
-            e === 'FAMV'
-              ? '4,8'
-              : e === 'FLA'
-                ? '4,1'
-                : e === 'IERAH'
-                  ? '4,3'
-                  : e === 'FASCH'
-                    ? '4,6'
-                    : cfg.systeme === 'COHORTE'
-                      ? '4,0'
-                      : '4,2',
+            cfg.systeme === 'COHORTE' ? '4,0' : '4,2',
         };
       });
   }, [db, activeScope]);

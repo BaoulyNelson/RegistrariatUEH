@@ -347,6 +347,11 @@ class FirstLoginPasswordView(APIView):
         user = UserAccount.objects.filter(id=serializer.validated_data['user_id'], actif=True).first()
         if not user:
             return Response({'detail': 'Compte introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        if not user.doit_changer_mot_de_passe:
+            return Response(
+                {'detail': 'Ce compte a déjà défini son mot de passe. Connectez-vous normalement.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         _validate_strong_password(serializer.validated_data['new_password'], user=user)
         user.set_password(serializer.validated_data['new_password'])
@@ -422,29 +427,29 @@ class GoogleAuthView(APIView):
                 google_requests.Request(),
                 settings.GOOGLE_OAUTH_CLIENT_ID,
             )
-            email = info.get('email')
+            email = (info.get('email') or '').strip().lower()
             name = info.get('name', name)
-        elif settings.GOOGLE_OAUTH_ALLOW_SIMULATION and data.get('google_email'):
-            email = data['google_email'].strip().lower()
         else:
             return Response(
-                {'detail': 'Jeton Google requis ou mode simulation désactivé.'},
+                {'detail': 'Authentification Google OAuth non configurée. Connectez-vous avec votre identifiant et mot de passe.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if not email:
+            return Response({'detail': 'Adresse e-mail Google manquante.'}, status=status.HTTP_400_BAD_REQUEST)
+
         user = UserAccount.objects.filter(email__iexact=email).first()
         if not user:
-            role = data.get('fallback_role', 'ETUDIANT')
-            entity_id = 'DREG' if role in ('ADMIN', 'REGISTRAIRE_CENTRAL', 'AUDITEUR') else data.get('fallback_entity', 'FAMV')
             user = UserAccount.objects.create_user(
                 id=f'USR-G-{uuid.uuid4().hex[:8].upper()}',
                 username=email,
                 email=email,
                 nom_complet=name or email.split('@')[0],
-                role=role,
-                entity_id=entity_id,
+                role='CANDIDAT',
+                entity_id='AUCUNE',
                 password=uuid.uuid4().hex,
                 actif=True,
+                email_verifie=True,
             )
 
         if not user.actif:

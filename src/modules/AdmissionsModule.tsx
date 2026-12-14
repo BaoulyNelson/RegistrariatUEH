@@ -348,7 +348,7 @@ export const AdmissionsModule: React.FC = () => {
     const firstOpen = Object.values(db.entityConfigs).find(
       (e) => e.inscriptionAdmissionOuverte !== false
     );
-    return firstOpen?.id || Object.keys(db.entityConfigs)[0] || 'FAMV';
+    return firstOpen?.id || Object.keys(db.entityConfigs)[0] || '';
   }, [activeScope, db.entityConfigs]);
 
   const [selectedCandidatId, setSelectedCandidatId] = useState<string>(
@@ -453,19 +453,25 @@ export const AdmissionsModule: React.FC = () => {
   }));
 
   useEffect(() => {
-    if (activeScope !== 'DREG' && db.entityConfigs[activeScope]) {
+    const nextEntity =
+      activeScope !== 'DREG' && db.entityConfigs[activeScope]
+        ? activeScope
+        : !appForm.entityId && defaultEntityForNewApp
+          ? defaultEntityForNewApp
+          : '';
+    if (nextEntity) {
       const opts = getAdmissionOptionsForEntity(
-        activeScope,
+        nextEntity,
         db.programs,
-        db.entityConfigs[activeScope]?.optionsAdmission
+        db.entityConfigs[nextEntity]?.optionsAdmission
       );
       setAppForm((prev) => ({
         ...prev,
-        entityId: activeScope,
+        entityId: nextEntity,
         optionNom: opts.includes(prev.optionNom) ? prev.optionNom : opts[0] || '',
       }));
     }
-  }, [activeScope, db.entityConfigs, db.programs]);
+  }, [activeScope, defaultEntityForNewApp, appForm.entityId, db.entityConfigs, db.programs]);
 
   const availableOptions = useMemo(
     () =>
@@ -613,8 +619,10 @@ export const AdmissionsModule: React.FC = () => {
   useEffect(() => {
     if (activeScope !== 'DREG' && db.entityConfigs[activeScope]) {
       setRoomEntity(activeScope);
+    } else if ((!roomEntity || !db.entityConfigs[roomEntity]) && defaultEntityForNewApp) {
+      setRoomEntity(defaultEntityForNewApp);
     }
-  }, [activeScope, db.entityConfigs]);
+  }, [activeScope, db.entityConfigs, roomEntity, defaultEntityForNewApp]);
 
   // Handlers
   const handleSaveProfile = async () => {
@@ -3599,10 +3607,20 @@ export const AdmissionsModule: React.FC = () => {
             <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
               Activez ou suspendez le dépôt des candidatures, définissez les horaires AM / PM et ajustez les filières ouvertes au concours.
             </p>
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-              {Object.values(db.entityConfigs)
-                .filter((cfg) => activeScope === 'DREG' || cfg.id === activeScope)
-                .map((cfg) => {
+            {(() => {
+              const configEntities = Object.values(db.entityConfigs).filter(
+                (cfg) => activeScope === 'DREG' || cfg.id === activeScope
+              );
+              if (configEntities.length === 0) {
+                return (
+                  <div className="mt-4 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B] dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
+                    Aucune entité universitaire enregistrée dans la base de données pour le moment.
+                  </div>
+                );
+              }
+              return (
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {configEntities.map((cfg) => {
                   const isOpen = cfg.inscriptionAdmissionOuverte !== false;
                   const shifts = cfg.horairesAdmission || ['AM', 'PM'];
                   const currentOpts = getAdmissionOptionsForEntity(
@@ -3969,7 +3987,9 @@ export const AdmissionsModule: React.FC = () => {
                     </div>
                   );
                 })}
-            </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Salles d'examen concours */}

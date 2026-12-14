@@ -80,7 +80,7 @@ export const UsersModule: React.FC = () => {
   const usersMeta = getModuleMeta('users');
 
   const firstEntityId: ScopeEntity =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultScopeEntity: ScopeEntity =
     activeScope === 'DREG' ? 'DREG' : activeScope;
 
@@ -2258,7 +2258,6 @@ export const SettingsHelpModule: React.FC = () => {
     setIsLocked,
     setIsTourOpen,
     updateCurrentUserProfile,
-    resetDemoData,
     setActiveModule,
     getModuleMeta,
   } = useGP7();
@@ -2268,7 +2267,6 @@ export const SettingsHelpModule: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<
     'securite' | 'entites' | 'guide'
   >(canCustomizeEntities ? 'entites' : 'securite');
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   return (
     <div className="space-y-6">
@@ -2287,14 +2285,6 @@ export const SettingsHelpModule: React.FC = () => {
                 Configuration générale (Superuser)
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirmResetOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/70 px-3.5 py-2 text-xs font-semibold text-[#C8102E] hover:bg-red-100/80 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Réinitialiser données de démonstration
-            </button>
           </div>
         }
       />
@@ -2441,23 +2431,6 @@ export const SettingsHelpModule: React.FC = () => {
         </div>
       )}
 
-      <ConfirmDangerModal
-        open={confirmResetOpen}
-        onClose={() => setConfirmResetOpen(false)}
-        onConfirm={resetDemoData}
-        severity="CRITIQUE"
-        title="Réinitialiser toutes les données de démonstration ?"
-        description="Cette opération efface l’ensemble de vos modifications locales (logos, photos de profil, notes saisies, actes émis, statuts modifiés) et restaure le jeu de données initial de l’UEH."
-        targetSummary="Stockage local GP7 Web (toutes entités pilotes)"
-        impacts={[
-          'Toutes les personnalisations d’entités et photos de profil seront réinitialisées.',
-          'Les nouveaux comptes créés ou suppressions effectuées seront annulés.',
-          'Cette action ne peut pas être annulée.',
-        ]}
-        requireCheckbox="Je confirme vouloir écraser les données locales actuelles et restaurer l’état initial."
-        requirePhrase="REINITIALISER"
-        confirmLabel="Réinitialiser l’instance"
-      />
     </div>
   );
 };

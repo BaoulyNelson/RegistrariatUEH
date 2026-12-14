@@ -695,7 +695,8 @@ export const PaymentsModule: React.FC = () => {
                   Entite: it.student.entityId,
                   MontantHTG:
                     it.payment?.montantHTG ||
-                    db.entityConfigs[it.student.entityId].fraisScolariteAnnuelHTG,
+                    db.entityConfigs[it.student.entityId]?.fraisScolariteAnnuelHTG ||
+                    0,
                   Bordereau: it.payment?.referenceBordereau || '—',
                   Statut: it.student.fraisAcquittes ? 'Acquitté' : 'En attente',
                 })),
@@ -785,7 +786,8 @@ export const PaymentsModule: React.FC = () => {
                     <td className="font-mono-tabular px-4 py-3 text-right font-semibold text-[#0F172A] dark:text-white whitespace-nowrap">
                       {(
                         payment?.montantHTG ||
-                        db.entityConfigs[student.entityId].fraisScolariteAnnuelHTG
+                        db.entityConfigs[student.entityId]?.fraisScolariteAnnuelHTG ||
+                        0
                       ).toLocaleString('fr-FR')}{' '}
                       HTG
                     </td>
@@ -879,7 +881,7 @@ export const PaymentsModule: React.FC = () => {
         {(() => {
           const target = db.students.find((s) => s.id === digitalStudentId);
           if (!target) return null;
-          const amount = db.entityConfigs[target.entityId].fraisScolariteAnnuelHTG;
+          const amount = db.entityConfigs[target.entityId]?.fraisScolariteAnnuelHTG || 0;
           return (
             <div className="space-y-4">
               <div className="rounded-lg border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs dark:border-slate-800 dark:bg-[#0B1222]">

@@ -25,17 +25,6 @@ import { LanguageSelector } from '../ui/LanguageSelector';
 import { OfficialSealSvg } from '../ui/OfficialGraphics';
 import { Modal } from '../ui/CommonUI';
 
-const DEMO_ROLES_ORDER: UserRole[] = [
-  'ADMIN',
-  'REGISTRAIRE_CENTRAL',
-  'DOYEN',
-  'SECRETARIAT',
-  'PROFESSEUR',
-  'ETUDIANT',
-  'CANDIDAT',
-  'AUDITEUR',
-];
-
 export const LoginScreen: React.FC = () => {
   const {
     db,
@@ -47,8 +36,6 @@ export const LoginScreen: React.FC = () => {
     authenticateCredentials,
     completeFirstLoginPasswordChange,
     completeTwoFactorLogin,
-    authenticateWithGoogle,
-    quickDemoLogin,
     loginInitialMode,
     activeInviteToken,
     clearInviteToken,
@@ -204,22 +191,10 @@ export const LoginScreen: React.FC = () => {
   const [showOtpCode, setShowOtpCode] = useState(false);
   const [otpError, setOtpError] = useState('');
 
-  // État mot de passe oublié simulé
+  // État mot de passe oublié
   const [forgotInput, setForgotInput] = useState('');
   const [forgotError, setForgotError] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
-
-  // État connexion Google simulée
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
-  const [googleOtherMode, setGoogleOtherMode] = useState(false);
-  const [googleEmailInput, setGoogleEmailInput] = useState('');
-  const [googleNameInput, setGoogleNameInput] = useState('');
-  const [googleFallbackRole, setGoogleFallbackRole] = useState<UserRole>('ETUDIANT');
-  const [googleFallbackEntity, setGoogleFallbackEntity] = useState<EntityCode>(
-    () => Object.keys(db.entityConfigs)[0] || 'FAMV'
-  );
-  const [googleError, setGoogleError] = useState('');
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleSubmitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -474,38 +449,6 @@ export const LoginScreen: React.FC = () => {
       return;
     }
     setForgotSent(true);
-  };
-
-  const triggerGoogleLogin = async (params: {
-    googleEmail: string;
-    googleName?: string;
-    fallbackRole?: UserRole;
-    fallbackEntity?: EntityCode;
-  }) => {
-    setGoogleError('');
-    setGoogleLoading(true);
-    try {
-      const res = await authenticateWithGoogle({
-        googleEmail: params.googleEmail,
-        googleName: params.googleName,
-        fallbackRole: params.fallbackRole,
-        fallbackEntity: params.fallbackEntity,
-        remember: rememberMe,
-      });
-      if (!res.ok) {
-        setGoogleError(res.message || copy.googleDeniedDefault);
-        return;
-      }
-      setGoogleModalOpen(false);
-      if (res.requires2FA && res.user) {
-        setPending2FAUser(res.user);
-        setOtpCode('');
-        setOtpError('');
-        setMode('2fa');
-      }
-    } finally {
-      setGoogleLoading(false);
-    }
   };
 
   return (
@@ -835,74 +778,11 @@ export const LoginScreen: React.FC = () => {
                   </button>
                 </form>
 
-                {/* Séparateur & Connexion Google simulée */}
-                <div className="my-4 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-[#E3E8EF] dark:bg-slate-800" />
-                  <span className="text-[11px] font-medium text-[#64748B] uppercase dark:text-slate-400">
-                    {copy.orSeparator}
-                  </span>
-                  <div className="h-px flex-1 bg-[#E3E8EF] dark:bg-slate-800" />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => {
-                    setGoogleError('');
-                    setGoogleOtherMode(false);
-                    setGoogleEmailInput('');
-                    setGoogleNameInput('');
-                    setGoogleFallbackRole('ETUDIANT');
-                    setGoogleFallbackEntity(
-                      (Object.keys(db.entityConfigs)[0] as EntityCode) || 'FAMV'
-                    );
-                    setGoogleModalOpen(true);
-                  }}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#E3E8EF] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F172A] shadow-xs transition-colors hover:bg-[#F8FAFC] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    className="h-4 w-4 shrink-0"
-                  >
-                    <path
-                      fill="#4285F4"
-                      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                    />
-                  </svg>
-                  <span>{copy.continueWithGoogle}</span>
-                  {!IS_BACKEND_API_MODE && (
-                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                      {copy.simulationTag}
-                    </span>
-                  )}
-                </button>
-
-                <div className="mt-4 space-y-1.5 border-t border-[#E3E8EF] pt-4 text-center text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
+                <div className="mt-4 border-t border-[#E3E8EF] pt-4 text-center text-[11px] text-[#64748B] dark:border-slate-800 dark:text-slate-400">
                   <div className="flex items-center justify-center gap-2">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#0E9F6E]" />
                     <span>{copy.secureConnectionNote}</span>
                   </div>
-                  {!IS_BACKEND_API_MODE && (
-                    <div>
-                      {copy.firstLoginTestHint}{' '}
-                      <span className="font-mono-tabular font-semibold text-[#14307A] dark:text-blue-400">
-                        kevens.celestin@ueh.edu.ht
-                      </span>
-                    </div>
-                  )}
                 </div>
               </>
             )}
@@ -1799,331 +1679,12 @@ export const LoginScreen: React.FC = () => {
               </div>
             )}
           </div>
-
-          {/* Cartes « Accès de démonstration » uniquement hors mode API backend */}
-          {!IS_BACKEND_API_MODE && (
-          <section aria-labelledby="demo-access-title" className="mt-6">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#C9971C]" />
-                <h2
-                  id="demo-access-title"
-                  className="font-display text-xs font-bold tracking-wide text-[#0F172A] uppercase dark:text-slate-200"
-                >
-                  {copy.demoTitle}
-                </h2>
-              </div>
-              <span className="text-[11px] text-[#64748B] dark:text-slate-400">
-                {copy.demoSubtitle}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {DEMO_ROLES_ORDER.map((roleKey) => {
-                const matched =
-                  db.users.find((u) => u.role === roleKey && u.actif) ||
-                  db.users.find((u) => u.role === roleKey);
-                const entityDeans =
-                  roleKey === 'DOYEN'
-                    ? db.users.filter((u) => u.role === 'DOYEN' && u.actif)
-                    : [];
-                const scopeInfo = copy.demoScopes[roleKey];
-                if (roleKey === 'DOYEN' && entityDeans.length > 1) {
-                  return (
-                    <div
-                      key={roleKey}
-                      className="flex flex-col justify-between gap-2 rounded-xl border border-[#E3E8EF] bg-white p-3 text-left transition-all hover:border-[#14307A] hover:shadow-sm dark:border-slate-800 dark:bg-[#11192C] dark:hover:border-blue-500"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#0F172A] dark:text-white">
-                            {dict.roles[roleKey]}
-                          </div>
-                          <div className="mt-0.5 truncate text-[11px] text-[#475569] dark:text-slate-400">
-                            {entityDeans.length} entités configurées
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => quickDemoLogin('DOYEN', rememberMe, entityDeans[0]?.entityId as EntityCode)}
-                          className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300"
-                        >
-                          {copy.enterBtn}
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {entityDeans.map((dean) => (
-                          <button
-                            key={dean.id}
-                            type="button"
-                            title={`${dean.nomComplet} (${dean.email})`}
-                            onClick={() =>
-                              quickDemoLogin('DOYEN', rememberMe, dean.entityId as EntityCode)
-                            }
-                            className="rounded border border-[#E3E8EF] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-semibold text-[#14307A] hover:border-[#14307A] hover:bg-[#E8EEFB] dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300 dark:hover:border-blue-500"
-                          >
-                            {dean.entityId}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                }
-                return (
-                  <button
-                    key={roleKey}
-                    type="button"
-                    onClick={() => quickDemoLogin(roleKey, rememberMe)}
-                    className="group flex items-center justify-between gap-2 rounded-xl border border-[#E3E8EF] bg-white p-3 text-left transition-all hover:border-[#14307A] hover:shadow-sm dark:border-slate-800 dark:bg-[#11192C] dark:hover:border-blue-500"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-[#0F172A] group-hover:text-[#14307A] dark:text-white dark:group-hover:text-blue-400">
-                          {dict.roles[roleKey]}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[#475569] dark:text-slate-400">
-                        {matched?.nomComplet || scopeInfo.badge} · {scopeInfo.scopeHint}
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                      {copy.enterBtn}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-          )}
         </div>
 
         <div className="mx-auto mt-8 w-full max-w-xl text-center text-[11px] text-[#64748B] dark:text-slate-400">
           {db.platformConfig.nomApplication} · {dict.app.direction} — {dict.app.institution}
         </div>
       </main>
-
-      <Modal
-        open={googleModalOpen}
-        onClose={() => !googleLoading && setGoogleModalOpen(false)}
-        title={copy.googleModalTitle}
-        maxWidthClass="max-w-lg"
-      >
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-xs text-[#475569] dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="h-6 w-6 shrink-0"
-            >
-              <path
-                fill="#4285F4"
-                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-              />
-            </svg>
-            <div>
-              <div className="font-semibold text-[#0F172A] dark:text-white">
-                {copy.googleChooseTitle}
-              </div>
-              <div className="mt-0.5">
-                {copy.googleChooseSubtitle}
-              </div>
-            </div>
-          </div>
-
-          {googleError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-[#C8102E]/30 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#991B1B] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
-            >
-              {googleError}
-            </div>
-          )}
-
-          {!googleOtherMode ? (
-            <div className="space-y-2">
-              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                {db.users
-                  .filter((u) => u.actif)
-                  .slice(0, 7)
-                  .map((u) => {
-                    const initial = u.nomComplet.trim().charAt(0).toUpperCase();
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        disabled={googleLoading}
-                        onClick={() =>
-                          triggerGoogleLogin({
-                            googleEmail: u.email,
-                            googleName: u.nomComplet,
-                          })
-                        }
-                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#14307A] hover:bg-[#F8FAFC] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500 dark:hover:bg-slate-800"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#14307A] text-xs font-bold text-white dark:bg-blue-600">
-                            {initial}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-[#0F172A] dark:text-white">
-                              {u.nomComplet}
-                            </div>
-                            <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
-                              {u.email}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-md bg-[#E8EEFB] px-2 py-0.5 text-[10px] font-semibold text-[#14307A] dark:bg-blue-950 dark:text-blue-300">
-                          {dict.roles[u.role]}
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
-
-              <button
-                type="button"
-                disabled={googleLoading}
-                onClick={() => {
-                  setGoogleOtherMode(true);
-                  setGoogleError('');
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-semibold text-[#14307A] transition-colors hover:bg-[#EEF4FF] dark:border-slate-700 dark:bg-slate-900/60 dark:text-blue-300 dark:hover:bg-slate-800"
-              >
-                {copy.googleUseOtherBtn}
-              </button>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                triggerGoogleLogin({
-                  googleEmail: googleEmailInput,
-                  googleName: googleNameInput,
-                  fallbackRole: googleFallbackRole,
-                  fallbackEntity: googleFallbackEntity,
-                });
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                  {copy.googleEmailLabel}
-                </label>
-                <input
-                  type="email"
-                  required
-                  autoFocus
-                  value={googleEmailInput}
-                  onChange={(e) => {
-                    setGoogleEmailInput(e.target.value);
-                    if (googleError) setGoogleError('');
-                  }}
-                  placeholder={copy.googleEmailPlaceholder}
-                  className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                  {copy.googleNameLabel}
-                </label>
-                <input
-                  type="text"
-                  value={googleNameInput}
-                  onChange={(e) => setGoogleNameInput(e.target.value)}
-                  placeholder={copy.googleNamePlaceholder}
-                  className="w-full rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#14307A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                    {copy.googleRoleLabel}
-                  </label>
-                  <select
-                    value={googleFallbackRole}
-                    onChange={(e) =>
-                      setGoogleFallbackRole(e.target.value as UserRole)
-                    }
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  >
-                    {(Object.keys(dict.roles) as UserRole[]).map((r) => (
-                      <option key={r} value={r}>
-                        {dict.roles[r]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
-                    {copy.googleEntityLabel}
-                  </label>
-                  <select
-                    value={googleFallbackEntity}
-                    disabled={
-                      googleFallbackRole === 'ADMIN' ||
-                      googleFallbackRole === 'REGISTRAIRE_CENTRAL' ||
-                      googleFallbackRole === 'AUDITEUR'
-                    }
-                    onChange={(e) =>
-                      setGoogleFallbackEntity(e.target.value as EntityCode)
-                    }
-                    className="w-full rounded-xl border border-[#E3E8EF] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  >
-                    {Object.values(db.entityConfigs).map((cfg) => (
-                      <option key={cfg.id} value={cfg.id}>
-                        {cfg.sigle} — {cfg.nomComplet}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={googleLoading}
-                  onClick={() => {
-                    setGoogleOtherMode(false);
-                    setGoogleError('');
-                  }}
-                  className="rounded-xl border border-[#E3E8EF] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  {copy.googleBackAccountsBtn}
-                </button>
-                <button
-                  type="submit"
-                  disabled={googleLoading}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
-                >
-                  {googleLoading ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>{copy.googleConnecting}</span>
-                    </>
-                  ) : (
-                    <span>{copy.googleConfirmBtn}</span>
-                  )}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </Modal>
 
       <Modal
         open={termsModalOpen}

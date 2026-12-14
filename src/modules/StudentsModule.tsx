@@ -54,7 +54,7 @@ export const StudentsModule: React.FC = () => {
     activeRole === 'SECRETARIAT';
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
 
@@ -271,7 +271,7 @@ export const StudentsModule: React.FC = () => {
                     {me.prenom} {me.nom}
                   </h2>
                   <div className="font-mono-tabular text-xs text-[#64748B] dark:text-slate-400">
-                    {me.codeEtudiant} · {cfg.sigle} ({cfg.systeme})
+                    {me.codeEtudiant} · {cfg?.sigle || me.entityId} ({cfg?.systeme || '—'})
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <StatusBadge status={me.statut} />

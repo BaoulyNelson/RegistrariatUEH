@@ -9,12 +9,14 @@ import {
   Student,
 } from '../types/academic';
 
-export function computeMention(moyenne: number, config: EntityConfig): string {
-  const matched = config.mentions.find(
+export function computeMention(moyenne: number, config?: EntityConfig): string {
+  const mentions = config?.mentions || [];
+  const seuil = config?.seuilSucces ?? 60;
+  const matched = mentions.find(
     (m) => moyenne >= m.minScore && moyenne <= m.maxScore
   );
   if (matched) return matched.label;
-  if (moyenne >= config.seuilSucces) return 'Passable';
+  if (moyenne >= seuil) return 'Passable';
   return 'Ajourné';
 }
 
@@ -34,11 +36,31 @@ export function computeGpaFromScore(score: number): number {
 
 export function evaluateStudentAcademicStanding(
   student: Student,
-  config: EntityConfig,
+  config: EntityConfig | undefined,
   program: Program | undefined,
   studentGrades: GradeRecord[],
   coursesById: Record<string, Course>
 ): DecisionEvaluation {
+  if (!config) {
+    return {
+      decision: 'EN_ATTENTE',
+      moyenneGenerale: 0,
+      gpa: 0,
+      creditsValides: 0,
+      creditsInscrits: 0,
+      coursReussis: 0,
+      coursTotaux: studentGrades.length,
+      coursEnReprise: [],
+      coursEnEchec: [],
+      eligibleNiveauSuivant: student.conditionsPassageRemplies,
+      eligibleMemoire: false,
+      mention: 'En attente',
+      explicationDetaillee:
+        'Aucune configuration réglementaire enregistrée en base pour cette entité.',
+      reglesAppliquees: [],
+    };
+  }
+
   if (student.statut === 'DOSSIER_FERME') {
     return {
       decision: 'DOSSIER_FERME',

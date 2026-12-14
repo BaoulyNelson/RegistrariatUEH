@@ -45,7 +45,7 @@ export const ExamsModule: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
   const entCourses = useMemo(
@@ -315,7 +315,7 @@ export const GradesModule: React.FC = () => {
   const gradesMeta = getModuleMeta('grades');
 
   const firstEntityId: EntityCode =
-    Object.keys(db.entityConfigs)[0] || 'FAMV';
+    Object.keys(db.entityConfigs)[0] || '';
   const defaultEntity: EntityCode =
     activeScope === 'DREG' ? firstEntityId : activeScope;
 
@@ -424,7 +424,7 @@ export const GradesModule: React.FC = () => {
                   {myGrades.map((g) => {
                     const crs = db.courses.find((c) => c.id === g.courseId);
                     const hidden = g.statutPublication !== 'PUBLIE';
-                    const pass = g.moyenneCours >= cfg.seuilSucces;
+                    const pass = g.moyenneCours >= (cfg?.seuilSucces ?? 60);
                     return (
                       <tr key={g.id}>
                         <td className="px-4 py-3">
@@ -680,7 +680,7 @@ export const GradesModule: React.FC = () => {
         <div className="overflow-hidden rounded-xl border border-[#E3E8EF] bg-white dark:border-slate-800 dark:bg-[#11192C]">
           <div className="flex flex-col gap-2 border-b border-[#E3E8EF] px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <span className="text-[#475569] dark:text-slate-300">
-              Seuil succès {cfg.sigle} : <strong className="font-mono-tabular text-[#0F172A] dark:text-white">{cfg.seuilSucces}/100</strong> · {FR.reglesNotes.note7}
+              Seuil succès {cfg?.sigle || selectedEntity || '—'} : <strong className="font-mono-tabular text-[#0F172A] dark:text-white">{cfg?.seuilSucces ?? 60}/100</strong> · {FR.reglesNotes.note7}
             </span>
             <button
               type="button"
@@ -759,7 +759,7 @@ export const GradesModule: React.FC = () => {
                       <td
                         className={`font-mono-tabular px-4 py-2.5 text-right font-bold ${
                           g
-                            ? g.moyenneCours >= cfg.seuilSucces
+                            ? g.moyenneCours >= (cfg?.seuilSucces ?? 60)
                               ? 'text-[#0E9F6E] dark:text-emerald-400'
                               : 'text-[#C8102E] dark:text-rose-400'
                             : ''

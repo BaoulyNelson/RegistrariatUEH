@@ -254,30 +254,6 @@ export async function firstLoginPasswordViaApi(
   return res;
 }
 
-export async function googleAuthViaApi(params: {
-  googleEmail: string;
-  googleName?: string;
-  fallbackRole?: string;
-  fallbackEntity?: string;
-  remember?: boolean;
-}): Promise<ApiAuthResponse> {
-  const res = await apiRequest<ApiAuthResponse>('/api/auth/google/', {
-    method: 'POST',
-    skipAuth: true,
-    body: JSON.stringify({
-      google_email: params.googleEmail,
-      google_name: params.googleName || '',
-      fallback_role: params.fallbackRole || 'ETUDIANT',
-      fallback_entity: params.fallbackEntity || 'FAMV',
-      remember: params.remember ?? true,
-    }),
-  });
-  if (res.access) {
-    setAuthTokens(res.access, res.refresh || null);
-  }
-  return res;
-}
-
 export async function restoreSessionViaApi(): Promise<ApiAuthResponse | null> {
   try {
     const res = await fetch(buildUrl('/api/auth/refresh/'), {

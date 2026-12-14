@@ -521,14 +521,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
     activeModule,
     setActiveModule,
     activeRole,
-    switchRole,
     currentUser,
     isSignedOut,
     openPublicLanding,
+    openLoginScreen,
     signOut,
-    signInAsUser,
     deleteCurrentUserAccount,
-    resetDemoData,
     darkMode,
     toggleDarkMode,
     isLocked,
@@ -1170,8 +1168,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
   if (isSignedOut) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F8FB] p-4 text-[#0F172A] dark:bg-[#0B1120] dark:text-slate-100">
-        <div className="w-full max-w-2xl rounded-2xl border border-[#E3E8EF] bg-white p-6 shadow-sm sm:p-8 dark:border-slate-800 dark:bg-[#11192C]">
-          <div className="flex flex-col items-center border-b border-[#E3E8EF] pb-5 text-center dark:border-slate-800">
+        <div className="w-full max-w-md rounded-2xl border border-[#E3E8EF] bg-white p-6 text-center shadow-sm sm:p-8 dark:border-slate-800 dark:bg-[#11192C]">
+          <div className="flex flex-col items-center border-b border-[#E3E8EF] pb-5 dark:border-slate-800">
             {db.platformConfig.logoPlateformeDataUrl ? (
               <img
                 src={db.platformConfig.logoPlateformeDataUrl}
@@ -1189,55 +1187,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
             </p>
           </div>
 
-          <div className="mt-5 space-y-3">
-            <div className="text-xs font-semibold tracking-wider text-[#64748B] uppercase dark:text-slate-400">
-              {shell.selectActiveAccount}
-            </div>
-
-            {db.users.filter((u) => u.actif).length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center dark:border-slate-700 dark:bg-slate-900/50">
-                <p className="text-xs text-[#475569] dark:text-slate-300">
-                  {shell.noActiveAccount}
-                </p>
-                <button
-                  type="button"
-                  onClick={resetDemoData}
-                  className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
-                >
-                  {shell.restoreDemoAccounts}
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {db.users
-                  .filter((u) => u.actif)
-                  .map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => signInAsUser(u.id)}
-                      className="flex items-center gap-3 rounded-xl border border-[#E3E8EF] bg-[#F8FAFC] p-3 text-left transition-colors hover:border-[#14307A] hover:bg-white dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-blue-500 dark:hover:bg-slate-900"
-                    >
-                      <UserAvatar
-                        name={u.nomComplet}
-                        photoDataUrl={u.photoDataUrl}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-bold text-[#0F172A] dark:text-white">
-                          {u.nomComplet}
-                        </div>
-                        <div className="truncate text-[11px] text-[#14307A] dark:text-blue-400">
-                          {dict.roles[u.role]} · {u.entityId}
-                        </div>
-                        <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
-                          {u.email}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-              </div>
-            )}
+          <div className="mt-5 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => openLoginScreen('login')}
+              className="w-full rounded-xl bg-[#14307A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2561]"
+            >
+              Se connecter
+            </button>
+            <button
+              type="button"
+              onClick={openPublicLanding}
+              className="w-full rounded-xl border border-[#E3E8EF] bg-white px-4 py-2.5 text-xs font-semibold text-[#334155] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {shell.goHome}
+            </button>
           </div>
         </div>
       </div>
@@ -1338,21 +1302,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               <option value="2024-2025">{shell.periodClosed}</option>
             </select>
 
-            {/* Bureau : Sélecteur de rôle de démonstration */}
-            <div className="relative hidden lg:block">
-              <select
-                aria-label={shell.roleSelectorAria}
-                data-no-translate="true"
-                value={activeRole}
-                onChange={(e) => switchRole(e.target.value as UserRole)}
-                className="max-w-[168px] truncate rounded-lg border border-[#14307A]/25 bg-[#E8EEFB] px-2.5 py-1.5 text-xs font-semibold text-[#14307A] focus:outline-none dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-              >
-                {(Object.keys(dict.roles) as UserRole[]).map((r) => (
-                  <option key={r} value={r}>
-                    {shell.rolePrefix} : {dict.roles[r]}
-                  </option>
-                ))}
-              </select>
+            {/* Bureau : Rôle authentifié (lecture seule) */}
+            <div
+              data-no-translate="true"
+              className="hidden max-w-[190px] truncate rounded-lg border border-[#14307A]/20 bg-[#E8EEFB] px-2.5 py-1.5 text-xs font-semibold text-[#14307A] lg:block dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+            >
+              {shell.rolePrefix} : {dict.roles[activeRole]}
             </div>
 
             {/* Notifications */}
@@ -1691,10 +1646,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
                 <button
                   type="button"
-                  onClick={() => switchRole('ADMIN')}
+                  onClick={() => {
+                    signOut();
+                    openLoginScreen('login');
+                  }}
                   className="rounded-lg bg-[#14307A] px-4 py-2 font-semibold text-white hover:bg-[#0F2561]"
                 >
-                  {shell.maintenanceSuperuserBtn}
+                  Se connecter avec un autre compte
                 </button>
                 <button
                   type="button"
@@ -1823,13 +1781,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({
           </p>
           <ol className="list-decimal space-y-2 pl-5">
             <li>
-              <strong>Changement d’entité et de régime :</strong> utilisez le sélecteur en haut à gauche pour basculer entre <em>FAMV</em> (Cohorte M ≥ 65), <em>FLA</em> (Cohorte M ≥ 60), <em>IERAH/ISSERS</em> (Crédit), <em>FASCH</em> (Crédit 30 cr. / 3 reprises) ou la <em>Vue DReg centrale</em>.
+              <strong>Périmètre d’entité :</strong> selon les autorisations de votre compte, utilisez le sélecteur en haut à gauche pour consulter les données de votre entité ou la vue transversale DReg.
             </li>
             <li>
-              <strong>Changement de rôle :</strong> testez instantanément l’application en tant qu’Administrateur, Registraire central, Doyen, Secrétariat, Professeur, Étudiant ou Auditeur via le sélecteur dans la barre supérieure.
+              <strong>Contrôle d’accès par rôle :</strong> chaque session est liée au rôle officiel de votre compte authentifié (Administrateur, Registraire central, Doyen, Secrétariat, Professeur, Étudiant, Candidat ou Auditeur).
             </li>
             <li>
-              <strong>Parcours complet de démonstration :</strong> Imports admission (<code>admission.ueh.edu.ht</code>) → Vérification de dossier (Note 3) → Validation frais (Note 5) → Inscription pédagogique (Note 1 & 2) → Saisie/Import Excel des notes (Note 7) → Délibérations en masse → Acte académique A4 avec QR code → Statistiques mises à jour.
+              <strong>Parcours académique officiel :</strong> Candidatures &amp; Concours → Vérification de dossier → Validation des frais → Inscription pédagogique → Saisie des notes → Délibérations → Émission d’actes académiques vérifiables par QR code.
             </li>
           </ol>
         </div>

@@ -41,7 +41,8 @@ export const PlatformConfigModule: React.FC = () => {
   const {
     db,
     activeRole,
-    switchRole,
+    signOut,
+    openLoginScreen,
     setActiveModule,
     updatePlatformConfig,
     resetPlatformConfig,
@@ -78,10 +79,13 @@ export const PlatformConfigModule: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => switchRole('ADMIN')}
+                onClick={() => {
+                  signOut();
+                  openLoginScreen('login');
+                }}
                 className="rounded-lg bg-[#14307A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2561]"
               >
-                Basculer vers Superuser
+                Se connecter avec un compte Superuser
               </button>
               <button
                 type="button"
