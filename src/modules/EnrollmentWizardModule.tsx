@@ -47,6 +47,20 @@ export const EnrollmentWizardModule: React.FC = () => {
   const canMutateEnrollment =
     activeRole !== 'AUDITEUR' && activeRole !== 'PROFESSEUR';
 
+  const activeScopeEntityConfig = useMemo(() => {
+    if (activeScope === 'DREG' || activeScope === 'AUCUNE') return undefined;
+    return (
+      db.entityConfigs[activeScope] ||
+      Object.values(db.entityConfigs).find(
+        (c) =>
+          c.id.toUpperCase() === activeScope.toUpperCase() ||
+          c.sigle.toUpperCase() === activeScope.toUpperCase()
+      )
+    );
+  }, [activeScope, db.entityConfigs]);
+
+  const effectiveScopeEntityId = activeScopeEntityConfig?.id || activeScope;
+
   const availableStudents = useMemo(() => {
     if (activeRole === 'ETUDIANT') {
       const me = resolveStudentForUser(db.students, currentUser);
@@ -54,8 +68,8 @@ export const EnrollmentWizardModule: React.FC = () => {
     }
     return activeScope === 'DREG'
       ? db.students
-      : db.students.filter((s) => s.entityId === activeScope);
-  }, [db.students, activeScope, activeRole, currentUser]);
+      : db.students.filter((s) => s.entityId === effectiveScopeEntityId);
+  }, [db.students, activeScope, effectiveScopeEntityId, activeRole, currentUser]);
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     availableStudents[0]?.id || ''
@@ -76,9 +90,9 @@ export const EnrollmentWizardModule: React.FC = () => {
     setSavedEnrollmentId(null);
     const nextCourse = firstStu
       ? db.courses.find((c) => c.entityId === firstStu.entityId)
-      : db.courses.find((c) => activeScope === 'DREG' || c.entityId === activeScope);
+      : db.courses.find((c) => activeScope === 'DREG' || c.entityId === effectiveScopeEntityId);
     setListCourseId(nextCourse?.id || '');
-  }, [activeScope, activeRole, currentUser.id]);
+  }, [activeScope, effectiveScopeEntityId, activeRole, currentUser.id]);
 
   const selectedStudent = useMemo(
     () =>
@@ -89,14 +103,17 @@ export const EnrollmentWizardModule: React.FC = () => {
 
   const entityConfig =
     (selectedStudent ? db.entityConfigs[selectedStudent.entityId] : undefined) ||
+    activeScopeEntityConfig ||
     Object.values(db.entityConfigs)[0];
 
   const entityPrograms = useMemo(
     () =>
       selectedStudent
         ? db.programs.filter((p) => p.entityId === selectedStudent.entityId)
-        : [],
-    [db.programs, selectedStudent]
+        : activeScopeEntityConfig
+          ? db.programs.filter((p) => p.entityId === activeScopeEntityConfig.id)
+          : [],
+    [db.programs, selectedStudent, activeScopeEntityConfig]
   );
 
   const currentPeriod = useMemo(
@@ -198,31 +215,120 @@ export const EnrollmentWizardModule: React.FC = () => {
     | 'PAR_NIVEAU'
     | 'PAR_STATUT'
   >('PAYES');
+  const [dregListEntityFilter, setDregListEntityFilter] = useState<string>('TOUTES');
+  const [listProgramId, setListProgramId] = useState<string>('TOUS');
   const [listCourseId, setListCourseId] = useState<string>(
     programCourses[0]?.id || ''
   );
 
   useEffect(() => {
+    if (activeScope !== 'DREG') {
+      setDregListEntityFilter('TOUTES');
+    }
+    setListProgramId('TOUS');
+  }, [activeScope]);
+
+  const listTargetEntityId =
+    activeScope === 'DREG' ? dregListEntityFilter : effectiveScopeEntityId;
+
+  const listEntityConfig = useMemo(() => {
+    if (activeScope !== 'DREG') {
+      return activeScopeEntityConfig;
+    }
+    if (dregListEntityFilter !== 'TOUTES' && db.entityConfigs[dregListEntityFilter]) {
+      return db.entityConfigs[dregListEntityFilter];
+    }
+    return {
+      id: 'DREG',
+      sigle: 'DReg',
+      nomComplet: db.platformConfig.directionCentrale || 'Direction du Bureau du Registraire (DReg)',
+      systeme: 'CREDIT' as const,
+      adresse: db.platformConfig.adresseRecteur || '',
+      telephone: db.platformConfig.telephoneSupportDReg || '',
+      email: db.platformConfig.emailSupportDReg || '',
+      doyen: 'Direction du Bureau du Registraire (DReg)',
+      registraireEntite: 'Registraire Central UEH',
+      propedeutiqueDuree: '',
+      specialiteOptionsCount: 0,
+      specialiteDuree: '',
+      periodesDescription: '',
+      periodeRepriseDescription: '',
+      seuilSucces: 60,
+      seuilRepriseMin: 50,
+      seuilRepriseMax: 59.99,
+      seuilEchec: 50,
+      noteEliminatoire: 0,
+      creditsRequisNiveau: 30,
+      coursMinSpecialite: 0,
+      coursMaxSpecialite: 0,
+      coursReussisNiveau1: 0,
+      maxReprisesParCours: 3,
+      tauxReussiteApresRepriseMin: 50,
+      creditsOptionnelsMaxParPeriode: 6,
+      formatCodeEtudiant: '',
+      fraisScolariteAnnuelHTG: 0,
+      mentions: [],
+      couleurAccent: db.platformConfig.couleurPrimaire || '#14307A',
+      reglementResume: '',
+    };
+  }, [activeScope, activeScopeEntityConfig, dregListEntityFilter, db.entityConfigs, db.platformConfig]);
+
+  const listPrograms = useMemo(
+    () =>
+      listTargetEntityId === 'TOUTES'
+        ? db.programs
+        : db.programs.filter((p) => p.entityId === listTargetEntityId),
+    [db.programs, listTargetEntityId]
+  );
+
+  const listCourses = useMemo(
+    () =>
+      listTargetEntityId === 'TOUTES'
+        ? db.courses
+        : db.courses.filter((c) => c.entityId === listTargetEntityId),
+    [db.courses, listTargetEntityId]
+  );
+
+  useEffect(() => {
     if (
-      programCourses.length > 0 &&
-      !programCourses.some((c) => c.id === listCourseId)
+      listProgramId !== 'TOUS' &&
+      !listPrograms.some((p) => p.id === listProgramId)
     ) {
-      setListCourseId(programCourses[0].id);
-    } else if (programCourses.length === 0 && listCourseId !== '') {
+      setListProgramId('TOUS');
+    }
+  }, [listPrograms, listProgramId]);
+
+  useEffect(() => {
+    if (
+      listCourses.length > 0 &&
+      !listCourses.some((c) => c.id === listCourseId)
+    ) {
+      setListCourseId(listCourses[0].id);
+    } else if (listCourses.length === 0 && listCourseId !== '') {
       setListCourseId('');
     }
-  }, [programCourses, listCourseId]);
+  }, [listCourses, listCourseId]);
 
   const listResultStudents = useMemo(() => {
-    const base = availableStudents;
+    const base =
+      activeScope === 'DREG' && dregListEntityFilter !== 'TOUTES'
+        ? availableStudents.filter((s) => s.entityId === dregListEntityFilter)
+        : availableStudents;
     if (listMode === 'PAYES') return base.filter((s) => s.fraisAcquittes);
     if (listMode === 'PASSAGE_OK')
       return base.filter((s) => s.conditionsPassageRemplies);
     if (listMode === 'PASSAGE_KO')
       return base.filter((s) => !s.conditionsPassageRemplies);
-    if (listMode === 'PAR_PROGRAMME')
-      return base.filter((s) => s.programId === activeProgramId);
+    if (listMode === 'PAR_PROGRAMME') {
+      if (listProgramId && listProgramId !== 'TOUS') {
+        return base.filter((s) => s.programId === listProgramId);
+      }
+      return [...base].sort((a, b) =>
+        a.programId.localeCompare(b.programId, 'fr')
+      );
+    }
     if (listMode === 'PAR_COURS') {
+      if (!listCourseId) return [];
       const enrolledStu = new Set(
         db.enrollments
           .filter(
@@ -241,8 +347,10 @@ export const EnrollmentWizardModule: React.FC = () => {
     return base;
   }, [
     availableStudents,
+    activeScope,
+    dregListEntityFilter,
     listMode,
-    activeProgramId,
+    listProgramId,
     listCourseId,
     db.enrollments,
   ]);
@@ -267,10 +375,11 @@ export const EnrollmentWizardModule: React.FC = () => {
     if (selectedOptionals.includes(courseId)) {
       setSelectedOptionals((prev) => prev.filter((id) => id !== courseId));
     } else {
-      if (optionalCredits + credits > entityConfig.creditsOptionnelsMaxParPeriode) {
+      const maxOptCredits = entityConfig?.creditsOptionnelsMaxParPeriode ?? 6;
+      if (optionalCredits + credits > maxOptCredits) {
         pushToast({
           titre: 'Plafond de crédits optionnels atteint',
-          message: `Maximum autorisé pour ${entityConfig.sigle} : ${entityConfig.creditsOptionnelsMaxParPeriode} crédits optionnels.`,
+          message: `Maximum autorisé pour ${entityConfig?.sigle || selectedStudent?.entityId || 'l’entité'} : ${maxOptCredits} crédits optionnels.`,
           type: 'ALERTE',
         });
         return;
@@ -584,7 +693,7 @@ export const EnrollmentWizardModule: React.FC = () => {
                       </span>
                       <span
                         className={`font-mono-tabular font-bold ${
-                          g.moyenneCours >= entityConfig.seuilSucces
+                          g.moyenneCours >= (entityConfig?.seuilSucces ?? 60)
                             ? 'text-[#0E9F6E] dark:text-emerald-400'
                             : 'text-[#C8102E] dark:text-rose-400'
                         }`}
@@ -602,7 +711,7 @@ export const EnrollmentWizardModule: React.FC = () => {
           {step === 1 && (
             <div className="space-y-4 rounded-xl border border-[#E3E8EF] bg-white p-5 dark:border-slate-800 dark:bg-[#11192C]">
               <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
-                ② Sélection du programme ({entityConfig.sigle})
+                ② Sélection du programme ({entityConfig?.sigle || selectedStudent.entityId})
               </h2>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {entityPrograms.map((p) => (
@@ -752,12 +861,12 @@ export const EnrollmentWizardModule: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
-                    ④ Cours optionnels (Max {entityConfig.creditsOptionnelsMaxParPeriode} crédits)
+                    ④ Cours optionnels (Max {entityConfig?.creditsOptionnelsMaxParPeriode ?? 6} crédits)
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-slate-400">
                     Crédits optionnels sélectionnés :{' '}
                     <strong className="font-mono-tabular text-[#14307A] dark:text-blue-400">
-                      {optionalCredits} / {entityConfig.creditsOptionnelsMaxParPeriode}
+                      {optionalCredits} / {entityConfig?.creditsOptionnelsMaxParPeriode ?? 6}
                     </strong>
                   </p>
                 </div>
@@ -849,14 +958,16 @@ export const EnrollmentWizardModule: React.FC = () => {
                 </button>
               </div>
 
-              <A4DocumentPreview
-                mode="FICHE_INSCRIPTION"
-                entityConfig={entityConfig}
-                student={selectedStudent}
-                program={db.programs.find((p) => p.id === activeProgramId)}
-                enrollment={latestEnrollment}
-                coursesById={coursesById}
-              />
+              {entityConfig && (
+                <A4DocumentPreview
+                  mode="FICHE_INSCRIPTION"
+                  entityConfig={entityConfig}
+                  student={selectedStudent}
+                  program={db.programs.find((p) => p.id === activeProgramId)}
+                  enrollment={latestEnrollment}
+                  coursesById={coursesById}
+                />
+              )}
             </div>
           )}
         </div>
@@ -867,6 +978,21 @@ export const EnrollmentWizardModule: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3E8EF] bg-white p-4 dark:border-slate-800 dark:bg-[#11192C]">
             <div className="flex flex-wrap items-center gap-2">
+              {activeScope === 'DREG' && (
+                <select
+                  value={dregListEntityFilter}
+                  onChange={(e) => setDregListEntityFilter(e.target.value)}
+                  aria-label="Filtrer la liste réglementaire par entité"
+                  className="w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="TOUTES">Toutes les entités (DReg)</option>
+                  {Object.values(db.entityConfigs).map((cfg) => (
+                    <option key={cfg.id} value={cfg.id}>
+                      {cfg.sigle} — {cfg.nomComplet}
+                    </option>
+                  ))}
+                </select>
+              )}
               {(
                 [
                   { id: 'PAYES', label: 'Frais acquittés' },
@@ -890,17 +1016,35 @@ export const EnrollmentWizardModule: React.FC = () => {
                   {m.label}
                 </button>
               ))}
+              {listMode === 'PAR_PROGRAMME' && (
+                <select
+                  value={listProgramId}
+                  onChange={(e) => setListProgramId(e.target.value)}
+                  className="w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="TOUS">Tous les programmes ({listPrograms.length})</option>
+                  {listPrograms.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} — {p.nom}
+                    </option>
+                  ))}
+                </select>
+              )}
               {listMode === 'PAR_COURS' && (
                 <select
                   value={listCourseId}
                   onChange={(e) => setListCourseId(e.target.value)}
                   className="w-full rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 >
-                  {programCourses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.titre}
-                    </option>
-                  ))}
+                  {listCourses.length === 0 ? (
+                    <option value="">Aucun cours disponible</option>
+                  ) : (
+                    listCourses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.titre}
+                      </option>
+                    ))
+                  )}
                 </select>
               )}
             </div>
@@ -919,7 +1063,7 @@ export const EnrollmentWizardModule: React.FC = () => {
                       Statut: FR.statutsEtudiant[s.statut],
                     })),
                     'Liste_Reglementaire',
-                    `GP7_Liste_${listMode}.xlsx`
+                    `GP7_Liste_${listMode}_${listEntityConfig?.sigle || activeScope}.xlsx`
                   )
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#E3E8EF] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -929,13 +1073,14 @@ export const EnrollmentWizardModule: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={!listEntityConfig}
                 onClick={() =>
                   printDocument({
-                    title: `Liste réglementaire (${listMode}) — ${entityConfig.sigle}`,
-                    fileName: `GP7_Liste_${listMode}_${entityConfig.sigle}.html`,
+                    title: `Liste réglementaire (${listMode}) — ${listEntityConfig?.sigle || activeScope}`,
+                    fileName: `GP7_Liste_${listMode}_${listEntityConfig?.sigle || activeScope}.html`,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#14307A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2561] disabled:opacity-45"
               >
                 <Printer className="h-3.5 w-3.5" />
                 Imprimer ({listResultStudents.length})
@@ -943,12 +1088,20 @@ export const EnrollmentWizardModule: React.FC = () => {
             </div>
           </div>
 
-          <A4DocumentPreview
-            mode="LISTE_PROGRAMME"
-            entityConfig={entityConfig}
-            listStudents={listResultStudents}
-            listTitle={`Liste réglementaire (${listMode}) — ${entityConfig.sigle}`}
-          />
+          {!listEntityConfig ? (
+            <EmptyState
+              icon={<AlertCircle className="h-6 w-6" />}
+              title="Entité introuvable dans la base de données"
+              description="Aucune configuration d’entité n’est disponible pour générer cette liste réglementaire."
+            />
+          ) : (
+            <A4DocumentPreview
+              mode="LISTE_PROGRAMME"
+              entityConfig={listEntityConfig}
+              listStudents={listResultStudents}
+              listTitle={`Liste réglementaire (${listMode}) — ${listEntityConfig.sigle}`}
+            />
+          )}
         </div>
       )}
 
@@ -974,7 +1127,7 @@ export const EnrollmentWizardModule: React.FC = () => {
           </button>
         }
       >
-        {selectedStudent && (
+        {selectedStudent && entityConfig && (
           <A4DocumentPreview
             mode="ACT"
             entityConfig={entityConfig}
